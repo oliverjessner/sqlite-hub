@@ -10,7 +10,7 @@ import {
     renderQueryHistoryTabs,
 } from './queryHistoryList.js';
 
-export function renderQueryHistoryListItem(item, activeHistoryId, selectedHistoryId) {
+export function renderQueryHistoryListItem(item, activeHistoryId, selectedHistoryId, executing = false) {
     const isActive = Number(activeHistoryId) === Number(item.id);
     const isSelected = Number(selectedHistoryId) === Number(item.id);
     const badgesMarkup = renderQueryHistoryBadgeRow(
@@ -32,6 +32,7 @@ export function renderQueryHistoryListItem(item, activeHistoryId, selectedHistor
             historyId: item.id,
             icon: 'play_arrow',
             title: 'Run query',
+            attrs: executing ? 'disabled' : '',
         }),
         renderQueryHistoryIconButton({
             action: 'select-query-history-item',
@@ -64,6 +65,7 @@ export function renderQueryHistoryListItem(item, activeHistoryId, selectedHistor
 
 export function renderQueryHistoryPanel({
     items = [],
+    executing = false,
     loading = false,
     loadingMore = false,
     error = null,
@@ -149,7 +151,7 @@ export function renderQueryHistoryPanel({
                 : ''
         }
           <div class="query-history-list">
-          ${items.map(item => renderQueryHistoryListItem(item, activeHistoryId, selectedHistoryId)).join('')}
+          ${items.map(item => renderQueryHistoryListItem(item, activeHistoryId, selectedHistoryId, executing)).join('')}
         </div>
         ${
             loading

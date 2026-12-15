@@ -816,13 +816,19 @@ function syncQueryHistoryUi(historyId) {
     if (historyItem && listItemNode instanceof HTMLElement) {
         replaceElementFromRenderedMarkup(
             listItemNode,
-            renderQueryHistoryListItem(historyItem, state.editor.historyActiveId, state.editor.historySelectedId),
+            renderQueryHistoryListItem(
+                historyItem,
+                state.editor.historyActiveId,
+                state.editor.historySelectedId,
+                state.editor.executing,
+            ),
         );
     }
 
     if (state.editor.historySelectedId === numericId) {
         const panelMarkup = renderQueryHistoryDetail({
             item: state.editor.historyDetail,
+            executing: state.editor.executing,
             runs: state.editor.historyRuns,
             loading: state.editor.historyDetailLoading,
             error: state.editor.historyDetailError,
@@ -2019,10 +2025,11 @@ const router = createRouter(route => {
     setRoute(route);
 });
 
-async function executeEditorQueryAndNavigate() {
-    const success = await executeCurrentQuery();
-    const activeTab = getState().editor.activeTab;
-    router.navigate(success && activeTab === 'results' ? '/editor/results' : '/editor');
+async function executeEditorQueryAndNavigate(historyId) {
+    const origin = window.location.hash;
+    const success = await (historyId ? runQueryHistoryItem(historyId) : executeCurrentQuery());
+    if (!success || window.location.hash !== origin) return;
+    router.navigate(getState().editor.activeTab === 'results' ? '/editor/results' : '/editor');
 }
 
 function quoteSqlIdentifier(identifier) {
@@ -3484,9 +3491,7 @@ async function handleAction(actionNode) {
             return;
         case 'run-query-history':
             if (actionNode.dataset.historyId) {
-                const success = await runQueryHistoryItem(actionNode.dataset.historyId);
-                const activeTab = getState().editor.activeTab;
-                router.navigate(success && activeTab === 'results' ? '/editor/results' : '/editor');
+                await executeEditorQueryAndNavigate(actionNode.dataset.historyId);
             }
             return;
         case 'toggle-query-history-saved':

@@ -276,6 +276,7 @@ function authenticateDatabaseRequest(req, tokenService, databaseId) {
 
 function createExternalApiRouter({
   databaseService,
+  queryService = databaseService,
   tokenService,
   appStateStore = null,
   appInfoService = buildAppInfo,
@@ -301,7 +302,7 @@ function createExternalApiRouter({
 
   router.post(
     "/query",
-    route((req, res) => {
+    route(async (req, res) => {
       const databaseId = readDatabaseId(req);
       const sql = readSqlText(req);
       const storeName = readStoreName(req);
@@ -312,7 +313,7 @@ function createExternalApiRouter({
 
       authenticateDatabaseRequest(req, tokenService, databaseId);
 
-      const { result } = databaseService.executeRawQuery(databaseId, sql, {
+      const { result } = await queryService.executeRawQuery(databaseId, sql, {
         storeName,
         executedBy: "api",
       });
@@ -508,8 +509,8 @@ function createExternalApiRouter({
 
   router.post(
     "/databases/:databaseId/queries/:queryName/execute",
-    route((req, res) => {
-      const { query, result } = databaseService.executeSavedQuery(
+    route(async (req, res) => {
+      const { query, result } = await queryService.executeSavedQuery(
         req.params.databaseId,
         req.params.queryName,
         { executedBy: "api" }
@@ -531,8 +532,8 @@ function createExternalApiRouter({
 
   router.get(
     "/databases/:databaseId/queries/:queryName/export",
-    route((req, res) => {
-      const { query, result } = databaseService.exportSavedQuery(
+    route(async (req, res) => {
+      const { query, result } = await queryService.exportSavedQuery(
         req.params.databaseId,
         req.params.queryName,
         req.query.format || "csv"

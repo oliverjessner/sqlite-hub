@@ -142,9 +142,10 @@ function readQuickCheckResult(db) {
 }
 
 class BackupService {
-  constructor({ connectionManager, appStateStore, backupRootDirectory = null }) {
+  constructor({ connectionManager, appStateStore, backupRootDirectory = null, queryWorker = null }) {
     this.connectionManager = connectionManager;
     this.appStateStore = appStateStore;
+    this.queryWorker = queryWorker;
     this.backupRootDirectory = path.resolve(
       backupRootDirectory ?? path.join(appStateStore.stateDirectory, "backups")
     );
@@ -642,18 +643,61 @@ class BackupService {
         throw new ValidationError(verified.errorMessage || "Backup verification failed.");
       }
 
-      const targetPath = activeConnection.path;
-      const rollbackPath = `${targetPath}.sqlite-hub-restore-${Date.now()}.bak`;
-      const temporaryRestorePath = `${targetPath}.sqlite-hub-restore-${Date.now()}.sqlite`;
-      let restored = null;
+      const replace = () => this.replaceActiveDatabase(backup, activeConnection);
+      return this.queryWorker ? this.queryWorker.withRestore(replace) : replace();
+    });
+  }
 
+  replaceActiveDatabase(backup, activeConnection) {
+    const targetPath = activeConnection.path;
+    const rollbackPath = `${targetPath}.sqlite-hub-restore-${Date.now()}.bak`;
+    const temporaryRestorePath = `${targetPath}.sqlite-hub-restore-${Date.now()}.sqlite`;
+    let restored = null;
+
+    try {
+      fs.copyFileSync(backup.path, temporaryRestorePath, fs.constants.COPYFILE_EXCL);
+      validateSqlitePath(temporaryRestorePath, { mustExist: true });
+
+      this.connectionManager.closeCurrent();
+      fs.renameSync(targetPath, rollbackPath);
+      fs.renameSync(temporaryRestorePath, targetPath);
+
+      this.connectionManager.openConnection({
+        filePath: targetPath,
+        label: activeConnection.label,
+        id: activeConnection.id,
+        makeActive: true,
+        readOnly: false,
+        logoPath: activeConnection.logoPath ?? null,
+      });
+
+      const db = this.connectionManager.getActiveDatabase();
+      const quickCheck = readQuickCheckResult(db);
+
+      if (quickCheck !== "ok") {
+        throw new ValidationError(`Restored database verification failed: ${quickCheck}`);
+      }
+
+      fs.rmSync(rollbackPath, { force: true });
+      restored = this.appStateStore.updateBackupRecord(backup.id, {
+        status: "verified",
+        lastRestoredAt: new Date().toISOString(),
+        errorMessage: null,
+      });
+      this.updateManifestForBackup(restored);
+      return this.decorateBackupFileState(restored);
+    } catch (error) {
       try {
-        fs.copyFileSync(backup.path, temporaryRestorePath, fs.constants.COPYFILE_EXCL);
-        validateSqlitePath(temporaryRestorePath, { mustExist: true });
+        if (fs.existsSync(temporaryRestorePath)) {
+          fs.rmSync(temporaryRestorePath, { force: true });
+        }
 
-        this.connectionManager.closeCurrent();
-        fs.renameSync(targetPath, rollbackPath);
-        fs.renameSync(temporaryRestorePath, targetPath);
+        if (fs.existsSync(rollbackPath)) {
+          if (fs.existsSync(targetPath)) {
+            fs.rmSync(targetPath, { force: true });
+          }
+          fs.renameSync(rollbackPath, targetPath);
+        }
 
         this.connectionManager.openConnection({
           filePath: targetPath,
@@ -663,50 +707,12 @@ class BackupService {
           readOnly: false,
           logoPath: activeConnection.logoPath ?? null,
         });
-
-        const db = this.connectionManager.getActiveDatabase();
-        const quickCheck = readQuickCheckResult(db);
-
-        if (quickCheck !== "ok") {
-          throw new ValidationError(`Restored database verification failed: ${quickCheck}`);
-        }
-
-        fs.rmSync(rollbackPath, { force: true });
-        restored = this.appStateStore.updateBackupRecord(backup.id, {
-          status: "verified",
-          lastRestoredAt: new Date().toISOString(),
-          errorMessage: null,
-        });
-        this.updateManifestForBackup(restored);
-        return this.decorateBackupFileState(restored);
-      } catch (error) {
-        try {
-          if (fs.existsSync(temporaryRestorePath)) {
-            fs.rmSync(temporaryRestorePath, { force: true });
-          }
-
-          if (fs.existsSync(rollbackPath)) {
-            if (fs.existsSync(targetPath)) {
-              fs.rmSync(targetPath, { force: true });
-            }
-            fs.renameSync(rollbackPath, targetPath);
-          }
-
-          this.connectionManager.openConnection({
-            filePath: targetPath,
-            label: activeConnection.label,
-            id: activeConnection.id,
-            makeActive: true,
-            readOnly: false,
-            logoPath: activeConnection.logoPath ?? null,
-          });
-        } catch (reopenError) {
-          console.warn(`Failed to reopen database after restore failure: ${reopenError.message}`);
-        }
-
-        throw mapSqliteError(error);
+      } catch (reopenError) {
+        console.warn(`Failed to reopen database after restore failure: ${reopenError.message}`);
       }
-    });
+
+      throw mapSqliteError(error);
+    }
   }
 }
 

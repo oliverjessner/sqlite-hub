@@ -141,6 +141,8 @@ Write queries in a syntax-highlighted editor, execute them with the Run button o
 
 Query drafts survive reloads, query history can be searched and saved, and direct single-table `SELECT` results can be edited or deleted from the result grid when a stable row identity is available.
 
+You can navigate to another view while a query runs. Leaving the editor does not cancel the query. The server runs SQL, chart queries, and exports in submission order on a background worker. The editor keeps its transaction and temporary tables across runs until you switch or close the database. The data browser uses a separate connection and sees committed changes.
+
 [![SQLite Hub query export](./frontend/assets/mockups/sql_editor_3_query_export_modal.webp)](./frontend/assets/mockups/sql_editor_3_query_export_modal.webp)
 
 Result column menus include copy actions for a full column, a column with header, or the first 10 values. The same modal can preview the output, copy it, export it as TXT, or turn a column into Markdown todo items.

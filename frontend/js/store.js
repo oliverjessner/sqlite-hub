@@ -148,6 +148,7 @@ function createClosedTableDesignerConstraintsDrawer() {
 }
 
 let routeLoadVersion = 0;
+let editorExecutionVersion = 0;
 let queryHistoryLoadVersion = 0;
 let queryHistoryDetailLoadVersion = 0;
 let queryHistorySearchTimer = null;
@@ -1263,6 +1264,7 @@ function clearQueryHistorySearchTimer() {
 }
 
 function resetQueryHistoryState({ preserveSearch = true } = {}) {
+    queryHistoryLoadVersion += 1;
     state.editor.history = [];
     state.editor.historyLoading = false;
     state.editor.historyLoadingMore = false;
@@ -1692,6 +1694,11 @@ async function refreshConnectionsState() {
             api.getConnectionTags(),
         ]);
 
+        if (getConnectionIdentity(state.connections.active) !== getConnectionIdentity(activeResponse.data) ||
+            state.connections.active?.path !== activeResponse.data?.path) {
+            clearEditorExecutionState();
+            resetQueryHistoryState({ preserveSearch: false });
+        }
         state.connections.recent = recentResponse.data ?? [];
         state.connections.active = activeResponse.data ?? null;
         state.connections.tags = tagsResponse.data ?? [];
@@ -6741,7 +6748,7 @@ async function createSafetyBackupFromModal(modal) {
 export async function submitBackupSafetyChoice(choice) {
     const modal = state.modal;
 
-    if (modal?.kind !== 'backup-safety') {
+    if (modal?.kind !== 'backup-safety' || modal.submitting) {
         return false;
     }
 
@@ -6760,7 +6767,13 @@ export async function submitBackupSafetyChoice(choice) {
         if (modal.operation === 'restore') {
             await restoreBackupById(modal.backupId);
         } else if (modal.operation === 'sql') {
-            await executeCurrentQuery({ skipSafety: true });
+            if (state.modal !== modal) return false;
+            closeModalInternal();
+            if (modal.sqlText !== state.editor.sqlText || modal.executionVersion !== editorExecutionVersion) {
+                pushToast('The query or active database changed. Review it before running again.', 'alert');
+                return false;
+            }
+            return executeCurrentQuery({ skipSafety: true });
         } else if (modal.operation === 'import') {
             await submitImportSql({
                 ...(modal.importPayload ?? {}),
@@ -6799,12 +6812,14 @@ function updateActiveQueryTab(updates = {}) {
     );
 }
 
-function clearEditorExecutionState() {
+function clearEditorExecutionState({ keepHistoryDetail = false } = {}) {
+    editorExecutionVersion += 1;
+    state.editor.executing = false;
     state.editor.result = null;
     state.editor.lastExecutedSql = '';
     resetEditorResultSort();
     state.editor.error = null;
-    clearQueryHistoryDetailState();
+    if (!keepHistoryDetail) clearQueryHistoryDetailState();
     state.editor.selectedRowIndex = null;
     state.editor.saving = false;
     state.editor.deleting = false;
@@ -6920,13 +6935,7 @@ export async function insertAdvisorQuery(sql, options = {}) {
 }
 
 export function clearEditorResults() {
-    state.editor.result = null;
-    state.editor.lastExecutedSql = '';
-    resetEditorResultSort();
-    state.editor.error = null;
-    state.editor.selectedRowIndex = null;
-    state.editor.saving = false;
-    state.editor.saveError = null;
+    clearEditorExecutionState({ keepHistoryDetail: true });
     emitChange();
 }
 
@@ -6953,7 +6962,11 @@ export function setEditorTab(tab) {
 }
 
 export async function executeCurrentQuery(options = {}) {
-    const riskyOperations = detectRiskySqlOperations(state.editor.sqlText);
+    if (state.editor.executing) return false;
+
+    const { sqlText, activeQueryTabId } = state.editor;
+    const connectionId = getConnectionIdentity(state.connections.active);
+    const riskyOperations = detectRiskySqlOperations(sqlText);
 
     if (!options.skipSafety && riskyOperations.length) {
         const context = buildRiskySqlBackupContext(riskyOperations);
@@ -6962,9 +6975,10 @@ export async function executeCurrentQuery(options = {}) {
             operation: 'sql',
             backupType: context.type,
             backupName: context.name,
-            notes: state.editor.sqlText.slice(0, 600),
+            notes: sqlText.slice(0, 600),
             description: context.description,
-            sqlText: state.editor.sqlText,
+            sqlText,
+            executionVersion: editorExecutionVersion,
             error: null,
             submitting: false,
         };
@@ -6972,8 +6986,15 @@ export async function executeCurrentQuery(options = {}) {
         return false;
     }
 
+    const version = ++editorExecutionVersion;
+    const route = state.route;
+    const isCurrent = () => version === editorExecutionVersion &&
+        connectionId === getConnectionIdentity(state.connections.active) &&
+        activeQueryTabId === state.editor.activeQueryTabId && sqlText === state.editor.sqlText;
+
     state.editor.executing = true;
-    state.editor.lastExecutedSql = state.editor.sqlText;
+    state.editor.lastExecutedSql = sqlText;
+    state.editor.result = null;
     state.editor.error = null;
     state.editor.selectedRowIndex = null;
     state.editor.saving = false;
@@ -6981,23 +7002,31 @@ export async function executeCurrentQuery(options = {}) {
     emitChange();
 
     try {
-        const response = await api.executeSql(state.editor.sqlText);
+        const response = await api.executeSql(sqlText);
+        if (!isCurrent()) return false;
         state.editor.result = response.data;
         resetEditorResultSort();
         state.editor.error = null;
-        invalidateDatabaseCaches({ preserveDataBrowserState: true });
+        // A background completion must not clear drafts in the workspace the user opened.
+        if (state.route === route && (route.name === 'editor' || route.name === 'editorResults')) {
+            invalidateDatabaseCaches({ preserveDataBrowserState: true });
+        }
         await refreshQueryHistoryState();
+        if (!isCurrent()) return false;
         pushToast(response.message || `Executed ${response.data.statementCount} SQL statement(s).`, 'success');
         return true;
     } catch (error) {
+        if (!isCurrent()) return false;
         state.editor.error = normalizeError(error);
         state.editor.activeTab = 'messages';
         storeEditorActiveTab('messages');
         await refreshQueryHistoryState();
         return false;
     } finally {
-        state.editor.executing = false;
-        emitChange();
+        if (version === editorExecutionVersion) {
+            state.editor.executing = false;
+            emitChange();
+        }
     }
 }
 
@@ -7146,6 +7175,7 @@ export function openQueryHistoryInEditor(historyId, options = {}) {
 }
 
 export async function runQueryHistoryItem(historyId) {
+    if (state.editor.executing) return false;
     const loaded = openQueryHistoryInEditor(historyId);
 
     if (!loaded) {

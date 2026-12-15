@@ -466,8 +466,11 @@ class AppStateStore {
         fs.mkdirSync(this.stateDirectory, { recursive: true });
         fs.mkdirSync(this.logoDirectory, { recursive: true });
 
-        this.db = new Database(this.filePath);
+        this.db = new Database(this.filePath, { fileMustExist: Boolean(options.alreadyInitialized) });
         this.configureDatabase();
+        // The HTTP runtime owns schema setup and migrations. Workers only need a second handle.
+        if (options.alreadyInitialized) return;
+
         this.ensureSchema();
         this.seedDefaultSettings();
 
@@ -1565,7 +1568,8 @@ class AppStateStore {
     }
 
     recordQueryExecution(entry = {}) {
-        return this.db.transaction(() => this.recordQueryExecutionInTransaction(entry))();
+        // Reserve the write before reading history so a concurrent UI update cannot invalidate the snapshot.
+        return this.db.transaction(() => this.recordQueryExecutionInTransaction(entry)).immediate();
     }
 
     createStoredQuery({ databaseKey, rawSql, title, notes } = {}) {

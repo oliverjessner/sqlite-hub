@@ -56,13 +56,13 @@ function createChartsRouter({ appStateStore, chartImageService, connectionManage
 
   router.post(
     "/query-history/:historyId/execute",
-    route((req, res) => {
+    route(async (req, res) => {
       const databaseKey = requireActiveDatabaseKey(connectionManager);
       const item = appStateStore.getChartQueryHistoryItemForDatabase(
         req.params.historyId,
         databaseKey
       );
-      const result = sqlExecutor.execute(item.rawSql, {
+      const result = await sqlExecutor.execute(item.rawSql, {
         persistHistory: false,
         requireReader: true,
       });

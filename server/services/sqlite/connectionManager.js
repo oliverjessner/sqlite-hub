@@ -1,5 +1,6 @@
 const path = require("node:path");
 const crypto = require("node:crypto");
+const { EventEmitter } = require("node:events");
 const Database = require("better-sqlite3");
 const {
   ConflictError,
@@ -18,9 +19,12 @@ const {
   validateSqlitePath,
 } = require("../../utils/fileValidation");
 
-class ConnectionManager {
-  constructor({ appStateStore }) {
+class ConnectionManager extends EventEmitter {
+  constructor({ appStateStore, shouldFailFast = null }) {
+    super();
     this.appStateStore = appStateStore;
+    this.shouldFailFast = shouldFailFast;
+    this.savedBusyTimeout = null;
     this.current = null;
   }
 
@@ -44,6 +48,7 @@ class ConnectionManager {
         filePath: recent.path,
         label: recent.label,
         id: recent.id,
+        readOnly: recent.readOnly,
         logoPath: recent.logoPath ?? null,
         makeActive: true,
       });
@@ -100,6 +105,8 @@ class ConnectionManager {
   closeCurrent() {
     if (this.current?.db) {
       this.current.db.close();
+      this.savedBusyTimeout = null;
+      this.emit("close");
     }
 
     this.current = null;
@@ -334,7 +341,18 @@ class ConnectionManager {
       throw new DatabaseRequiredError();
     }
 
-    return this.current.db;
+    // Foreground requests must not block the HTTP event loop waiting for the query worker.
+    const { db } = this.current;
+    if (this.shouldFailFast?.()) {
+      if (this.savedBusyTimeout === null) {
+        this.savedBusyTimeout = db.pragma("busy_timeout", { simple: true });
+        db.pragma("busy_timeout = 0");
+      }
+    } else if (this.savedBusyTimeout !== null) {
+      db.pragma(`busy_timeout = ${this.savedBusyTimeout}`);
+      this.savedBusyTimeout = null;
+    }
+    return db;
   }
 
   assertWritable() {

@@ -124,6 +124,7 @@ export function renderQueryEditor({
       class="signature-button"
       data-action="execute-query"
       type="button"
+      ${executing ? 'disabled aria-busy="true"' : ''}
     >
       ${executing ? "RUNNING..." : "EXECUTE"}
     </button>

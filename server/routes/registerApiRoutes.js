@@ -48,6 +48,7 @@ function registerApiRoutes(app, services) {
   app.use("/api/text-to-struct", createTextToStructRouter(services));
   app.use("/api/v1", createExternalApiRouter({
     databaseService: databaseCommandService,
+    queryService: services.queryWorker,
     tokenService: apiTokenService,
     appStateStore,
   }));

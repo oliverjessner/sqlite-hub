@@ -12,7 +12,11 @@ function createRuntime(paths = resolveAppStatePaths(PACKAGE_ROOT)) {
     legacyFilePath: paths.legacyStatePath,
     legacyDatabasePaths: paths.legacyDatabasePaths,
   });
-  const connectionManager = new ConnectionManager({ appStateStore });
+  let services;
+  const connectionManager = new ConnectionManager({
+    appStateStore,
+    shouldFailFast: () => services?.queryWorker.busy,
+  });
 
   function close() {
     try {
@@ -20,10 +24,11 @@ function createRuntime(paths = resolveAppStatePaths(PACKAGE_ROOT)) {
     } finally {
       if (appStateStore.db.open) appStateStore.db.close();
     }
+    return services?.queryWorker.close();
   }
 
   try {
-    const services = createServices({ appStateStore, connectionManager });
+    services = createServices({ appStateStore, connectionManager });
     connectionManager.initialize();
     const app = createApp(services);
     return { app, services, close };
