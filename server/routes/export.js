@@ -45,9 +45,9 @@ function createExportRouter({ exportService }) {
 
   router.post(
     "/query",
-    route((req, res) => {
+    route(async (req, res) => {
       assertJsonExportFormat(req.body?.format);
-      const result = exportService.exportQuery(req.body?.sql, {
+      const result = await exportService.exportQuery(req.body?.sql, {
         format: req.body?.format || "csv",
       });
 
@@ -103,9 +103,9 @@ function createExportRouter({ exportService }) {
 
   router.post(
     "/table",
-    route((req, res) => {
+    route(async (req, res) => {
       assertJsonExportFormat(req.body?.format);
-      const result = exportService.exportTable(req.body?.tableName, {
+      const result = await exportService.exportTable(req.body?.tableName, {
         sortColumn: req.body?.sortColumn,
         sortDirection: req.body?.sortDirection,
         filterColumn: req.body?.filterColumn,

@@ -59,6 +59,7 @@ function renderRunItem(run) {
 
 export function renderQueryHistoryDetail({
   item = null,
+  executing = false,
   runs = [],
   loading = false,
   error = null,
@@ -188,7 +189,9 @@ export function renderQueryHistoryDetail({
     chartButton,
     '<button class="standard-button" data-action="run-query-history" data-history-id="',
     escapeHtml(item.id),
-    '" type="button">Run Now</button>',
+    '" type="button"',
+    executing ? ' disabled' : '',
+    '>Run Now</button>',
     '<button class="standard-button" data-action="toggle-query-history-saved" data-history-id="',
     escapeHtml(item.id),
     '" data-next-value="',

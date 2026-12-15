@@ -321,6 +321,7 @@ export function renderEditorView(state, { isResultsRoute = false } = {}) {
             state.editor.historyPanelVisible
                 ? renderQueryHistoryPanel({
                       items: state.editor.history,
+                      executing: state.editor.executing,
                       loading: state.editor.historyLoading,
                       loadingMore: state.editor.historyLoadingMore,
                       error: state.editor.historyError,
@@ -342,6 +343,7 @@ export function renderEditorView(state, { isResultsRoute = false } = {}) {
                 : state.editor.historySelectedId
                   ? renderQueryHistoryDetail({
                         item: state.editor.historyDetail,
+                        executing: state.editor.executing,
                         runs: state.editor.historyRuns,
                         loading: state.editor.historyDetailLoading,
                         error: state.editor.historyDetailError,

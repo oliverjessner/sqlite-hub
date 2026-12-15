@@ -1,5 +1,6 @@
 # v2.8.0
 
+- Moved SQL editor queries, chart queries, exports and HTTP API queries to a background worker so you can keep using the app during long queries.
 - Updated Cytoscape, ELK, Marked, Material Symbols, Helmet and Express Rate Limit.
 - Updated the MCP SDK's transitive `cross-spawn` dependency to 7.1.2 to address three Windows command and argument injection advisories.
 - Hardened column creation and renaming in Sheets. Column names must be non-empty strings and can still contain quotes and punctuation.

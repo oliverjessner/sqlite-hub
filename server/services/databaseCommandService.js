@@ -265,14 +265,15 @@ function buildRowJsonObject({ row, columns = [] } = {}) {
 }
 
 class DatabaseCommandService {
-  constructor({ appStateStore, runtimeFactory } = {}) {
+  constructor({ appStateStore, runtimeFactory, pinnedConnection } = {}) {
     this.appStateStore = appStateStore;
+    this.pinnedConnection = pinnedConnection;
     this.runtimeFactory = runtimeFactory ?? ((connection, options) => this.createRuntime(connection, options));
     this.typeGenerationService = new TypeGenerationService();
   }
 
   listDatabases() {
-    return this.appStateStore.getRecentConnections();
+    return this.pinnedConnection ? [this.pinnedConnection] : this.appStateStore.getRecentConnections();
   }
 
   getDatabase(databaseReference) {
