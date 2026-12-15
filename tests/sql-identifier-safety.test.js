@@ -5,7 +5,7 @@ const { DataBrowserService } = require("../server/services/sqlite/dataBrowserSer
 const { ExportService } = require("../server/services/sqlite/exportService");
 const { getTableDetail } = require("../server/services/sqlite/introspection");
 const { StructureService } = require("../server/services/sqlite/structureService");
-const { NotFoundError } = require("../server/utils/errors");
+const { NotFoundError, ValidationError } = require("../server/utils/errors");
 const { quoteIdentifier } = require("../server/utils/identifier");
 
 test("data browser mutations preserve quoted dynamic identifiers", () => {
@@ -194,6 +194,47 @@ test("data browser mutations preserve quoted dynamic identifiers", () => {
   } finally {
     db.close();
   }
+});
+
+test("adding and renaming columns keeps punctuation and quotes inside the identifier", (t) => {
+  const db = new Database(":memory:");
+  t.after(() => db.close());
+  db.exec('CREATE TABLE "order"" history" (id INTEGER PRIMARY KEY)');
+  db.exec('INSERT INTO "order"" history" VALUES (42)');
+  const service = new DataBrowserService({
+    connectionManager: { assertWritable() {}, getActiveDatabase: () => db },
+  });
+  const table = 'order" history';
+  const added = 'total"; 100% "€';
+  const renamed = 'über "" %w; --';
+  const columns = db.prepare("SELECT name FROM pragma_table_info(?) ORDER BY cid").pluck();
+
+  assert.equal(service.addTableColumn(table, { name: " " + added + " " }).columnName, added);
+  assert.deepEqual(columns.all(table), ["id", added]);
+  db.prepare('UPDATE "order"" history" SET "total""; 100% ""€" = ?').run("kept");
+  assert.equal(service.renameTableColumn(table, added, { name: renamed }).renamed, true);
+  assert.deepEqual(columns.all(table), ["id", renamed]);
+  assert.deepEqual(db.prepare('SELECT * FROM "order"" history"').get(), { id: 42, [renamed]: "kept" });
+  assert.equal(service.renameTableColumn(table, renamed, { name: renamed }).renamed, false);
+});
+
+test("invalid column changes leave the schema intact", (t) => {
+  const db = new Database(":memory:");
+  t.after(() => db.close());
+  db.exec("CREATE TABLE items (id INTEGER PRIMARY KEY, label TEXT)");
+  const service = new DataBrowserService({
+    connectionManager: { assertWritable() {}, getActiveDatabase: () => db },
+  });
+
+  for (const name of [" ", "new\0column", ["title"], 123, "ID"]) {
+    assert.throws(() => service.addTableColumn("items", { name }), ValidationError);
+    assert.throws(() => service.renameTableColumn("items", "label", { name }), ValidationError);
+  }
+  assert.throws(() => service.renameTableColumn("items", "missing", { name: "valid" }), ValidationError);
+  assert.deepEqual(db.prepare("SELECT name FROM pragma_table_info('items') ORDER BY cid").pluck().all(), [
+    "id",
+    "label",
+  ]);
 });
 
 test("data browser rejects unknown table names as not found", () => {

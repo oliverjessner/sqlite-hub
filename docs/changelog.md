@@ -2,6 +2,7 @@
 
 - Updated Cytoscape, ELK, Marked, Material Symbols, Helmet and Express Rate Limit.
 - Updated the MCP SDK's transitive `cross-spawn` dependency to 7.1.2 to address three Windows command and argument injection advisories.
+- Hardened column creation and renaming in Sheets. Column names must be non-empty strings and can still contain quotes and punctuation.
 
 # v2.7.4
 

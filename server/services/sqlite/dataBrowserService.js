@@ -1,5 +1,5 @@
 const { NotFoundError, ValidationError, mapSqliteError } = require("../../utils/errors");
-const { ensureKnownIdentifier, quoteIdentifier } = require("../../utils/identifier");
+const { assertValidIdentifier, ensureKnownIdentifier, quoteIdentifier } = require("../../utils/identifier");
 const {
   deserializeSqliteValue,
   serializeRow,
@@ -89,6 +89,17 @@ function assertDataTableWritable(tableDetail) {
       `Shadow table ${tableDetail.name} is read-only in Data.`
     );
   }
+}
+
+function normalizeNewColumnName(tableDetail, name, currentName) {
+  const columnName = assertValidIdentifier(name, "Column name").trim();
+  if (
+    columnName !== currentName &&
+    tableDetail.columns.some((column) => column.name.toLowerCase() === columnName.toLowerCase())
+  ) {
+    throw new ValidationError(`Column already exists: ${columnName}`);
+  }
+  return columnName;
 }
 
 class DataBrowserService {
@@ -367,22 +378,17 @@ class DataBrowserService {
 
     const db = this.connectionManager.getActiveDatabase();
     const tableDetail = getTableDetail(db, tableName, { includeRowCount: false });
-    const columnName = String(payload.name ?? "").trim();
 
     assertDataTableWritable(tableDetail);
-
-    if (!columnName) {
-      throw new ValidationError("Column name is required.");
-    }
-
-    if (tableDetail.columns.some((column) => column.name.toLowerCase() === columnName.toLowerCase())) {
-      throw new ValidationError(`Column already exists: ${columnName}`);
-    }
+    const columnName = normalizeNewColumnName(tableDetail, payload.name);
 
     try {
-      db.exec(
-        `ALTER TABLE ${quoteIdentifier(tableDetail.name)} ADD COLUMN ${quoteIdentifier(columnName)} TEXT`
-      );
+      // ALTER TABLE cannot bind identifiers. SQLite's %w doubles quotes inside each quoted name.
+      const sql = db
+        .prepare(`SELECT printf('ALTER TABLE "%w" ADD COLUMN "%w" TEXT', ?, ?)`)
+        .pluck()
+        .get(tableDetail.name, columnName);
+      db.prepare(sql).run();
     } catch (error) {
       throw mapSqliteError(error);
     }
@@ -404,30 +410,17 @@ class DataBrowserService {
       tableDetail.columns.map((column) => column.name),
       "Column name"
     );
-    const nextColumnName = String(payload.name ?? "").trim();
 
     assertDataTableWritable(tableDetail);
-
-    if (!nextColumnName) {
-      throw new ValidationError("Column name is required.");
-    }
-
-    if (
-      currentColumnName !== nextColumnName &&
-      tableDetail.columns.some(
-        (column) => column.name.toLowerCase() === nextColumnName.toLowerCase()
-      )
-    ) {
-      throw new ValidationError(`Column already exists: ${nextColumnName}`);
-    }
+    const nextColumnName = normalizeNewColumnName(tableDetail, payload.name, currentColumnName);
 
     if (currentColumnName !== nextColumnName) {
       try {
-        db.exec(
-          `ALTER TABLE ${quoteIdentifier(tableDetail.name)} RENAME COLUMN ${quoteIdentifier(
-            currentColumnName
-          )} TO ${quoteIdentifier(nextColumnName)}`
-        );
+        const sql = db
+          .prepare(`SELECT printf('ALTER TABLE "%w" RENAME COLUMN "%w" TO "%w"', ?, ?, ?)`)
+          .pluck()
+          .get(tableDetail.name, currentColumnName, nextColumnName);
+        db.prepare(sql).run();
       } catch (error) {
         throw mapSqliteError(error);
       }
