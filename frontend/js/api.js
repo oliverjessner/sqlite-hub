@@ -1,50 +1,90 @@
-async function parseResponse(response) {
-  const contentType = response.headers.get("content-type") ?? "";
-  const isJson = contentType.includes("application/json");
-  const payload = isJson ? await response.json() : await response.text();
+function requestError(response, message, error = {}, warnings = []) {
+  const diagnostics = { ...error.diagnostics };
+  const requestId = response?.headers.get("x-request-id");
+  if (requestId) diagnostics.requestId ??= requestId;
+  return Object.assign(new Error(message), {
+    status: response?.status ?? 0,
+    code: typeof error.code === "string" && error.code ? error.code : "REQUEST_FAILED",
+    details: error.details ?? null,
+    sqliteCode: typeof error.sqliteCode === "string" ? error.sqliteCode : null,
+    warnings: Array.isArray(warnings) ? warnings : [],
+    diagnostics,
+  });
+}
 
-  if (!response.ok || !payload?.success) {
-    const error = new Error(
-      payload?.message || payload?.error?.message || response.statusText || "Request failed."
-    );
-    error.status = response.status;
-    error.code = payload?.error?.code ?? "REQUEST_FAILED";
-    error.details = payload?.error?.details ?? null;
-    error.sqliteCode = payload?.error?.sqliteCode ?? null;
-    error.warnings = payload?.warnings ?? [];
-    throw error;
+function networkError(response) {
+  return requestError(response, "Could not connect to SQLite Hub. Check that the server is running.", {
+    code: "NETWORK_ERROR",
+    diagnostics: { category: "network", hint: "Check for changes before trying again." },
+  });
+}
+
+function unexpectedResponse(response) {
+  return requestError(response, "SQLite Hub returned an unexpected response.", {
+    code: "INVALID_RESPONSE",
+    diagnostics: { category: "response", hint: "Check the server connection and verify any changes before trying again." },
+  });
+}
+
+async function parseResponse(response, validateData) {
+  const contentType = response.headers.get("content-type") ?? "";
+  if (!contentType.toLowerCase().includes("application/json")) {
+    throw unexpectedResponse(response);
   }
 
+  let payload;
+  try {
+    payload = await response.json();
+  } catch (error) {
+    throw error instanceof SyntaxError ? unexpectedResponse(response) : networkError(response);
+  }
+
+  if (payload?.success === false) {
+    const message = [payload.message, payload.error?.message].find(
+      value => typeof value === "string" && value.trim()
+    );
+    throw requestError(response, message || "Request failed.", payload.error ?? {}, payload.warnings);
+  }
+  if (!response.ok || payload?.success !== true || (validateData && !validateData(payload.data))) {
+    throw unexpectedResponse(response);
+  }
   return payload;
 }
 
-async function request(path, options = {}) {
-  const response = await fetch(path, {
+async function fetchResponse(path, options) {
+  const init = {
     method: options.method ?? "GET",
     headers: {
       ...(options.body ? { "Content-Type": "application/json" } : {}),
       ...(options.headers ?? {}),
     },
     body: options.body ? JSON.stringify(options.body) : undefined,
-  });
+  };
+  try {
+    return await fetch(path, init);
+  } catch {
+    throw networkError();
+  }
+}
 
-  return parseResponse(response);
+async function request(path, options = {}) {
+  return parseResponse(await fetchResponse(path, options), options.validateData);
 }
 
 async function download(path, options = {}) {
-  const response = await fetch(path, {
-    method: options.method ?? "GET",
-    headers: options.body ? { "Content-Type": "application/json" } : undefined,
-    body: options.body ? JSON.stringify(options.body) : undefined,
-  });
-
-  if (!response.ok) {
-    const payload = await parseResponse(response);
-    return payload;
+  const response = await fetchResponse(path, options);
+  const disposition = response.headers.get("content-disposition") ?? "";
+  // JSON exports are attachments too. Only parse the API envelope for non-file responses.
+  if (!response.ok || !/^attachment\b/i.test(disposition)) {
+    return parseResponse(response, () => false);
   }
 
-  const blob = await response.blob();
-  const disposition = response.headers.get("content-disposition") ?? "";
+  let blob;
+  try {
+    blob = await response.blob();
+  } catch {
+    throw networkError(response);
+  }
   const match = disposition.match(/filename="([^"]+)"/i);
   const filename = String(options.filename ?? "").trim() || match?.[1] || options.fallbackFilename || "export.csv";
   const url = URL.createObjectURL(blob);
@@ -293,6 +333,11 @@ export function executeSql(sql) {
   return request("/api/sql/execute", {
     method: "POST",
     body: { sql },
+    validateData: data =>
+      Array.isArray(data?.statements) &&
+      data.statements.every(statement => statement && typeof statement === "object") &&
+      Array.isArray(data.rows ?? []) &&
+      Array.isArray(data.columns ?? []),
   });
 }
 

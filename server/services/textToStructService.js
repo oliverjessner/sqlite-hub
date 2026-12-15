@@ -353,13 +353,12 @@ function normalizeLibraryError(error) {
     ? {
         row: error.row,
         property: error.property,
-        value: error.value,
         code: error.code,
       }
     : null;
 
-  return new ValidationError(error?.message || "Text conversion failed.", {
-    code: error?.code || "TEXT_TO_STRUCT_CONVERSION_ERROR",
+  return new ValidationError("Text conversion failed. Check the input and field types.", {
+    code: details?.code || "TEXT_TO_STRUCT_CONVERSION_ERROR",
     details,
   });
 }

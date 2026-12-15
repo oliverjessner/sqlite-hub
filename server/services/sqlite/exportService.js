@@ -57,8 +57,10 @@ const EXPORT_FORMATS = {
 function normalizeExportFormat(format) {
   const normalized = String(format ?? "csv").toLowerCase();
 
-  if (!EXPORT_FORMATS[normalized]) {
-    throw new Error(`Unsupported export format: ${format}`);
+  if (!Object.hasOwn(EXPORT_FORMATS, normalized)) {
+    throw new ValidationError("Unsupported export format. Use CSV, TSV, Markdown, JSON or Parquet.", {
+      code: "UNSUPPORTED_EXPORT_FORMAT",
+    });
   }
 
   return normalized;

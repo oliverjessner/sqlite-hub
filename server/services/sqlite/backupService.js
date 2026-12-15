@@ -10,6 +10,7 @@ const {
   NotFoundError,
   ReadOnlyError,
   ValidationError,
+  errorResponse,
   mapSqliteError,
 } = require("../../utils/errors");
 const {
@@ -350,7 +351,7 @@ class BackupService {
         const normalized = mapSqliteError(error);
         const failed = this.appStateStore.updateBackupRecord(record.id, {
           status: "failed",
-          errorMessage: normalized.message,
+          errorMessage: errorResponse(normalized).message,
         });
         this.updateManifestForBackup(failed);
         throw normalized;
@@ -440,7 +441,7 @@ class BackupService {
       const normalized = mapSqliteError(error);
       return this.appStateStore.updateBackupRecord(backup.id, {
         status: "failed",
-        errorMessage: normalized.message,
+        errorMessage: errorResponse(normalized).message,
       });
     } finally {
       db?.close();

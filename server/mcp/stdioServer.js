@@ -7,6 +7,7 @@ const { DatabaseCommandService } = require("../services/databaseCommandService")
 const { McpStatusService } = require("../services/mcpStatusService");
 const { MCP_TOOL_DEFINITIONS, McpToolService } = require("../services/mcpToolService");
 const { resolveAppStatePaths } = require("../utils/appPaths");
+const { errorResponse, ValidationError } = require("../utils/errors");
 
 function createAppStateStore() {
   const packageRoot = path.resolve(__dirname, "../..");
@@ -24,6 +25,13 @@ function createMcpServices({ appStateStore = createAppStateStore() } = {}) {
   return { appStateStore, databaseService, statusService, toolService };
 }
 
+function toMcpError(error) {
+  const problem = errorResponse(error).error;
+  const unknownMethod = problem.code === "MCP_TOOL_NOT_FOUND" || problem.code === "MCP_METHOD_NOT_FOUND";
+  const code = unknownMethod ? ErrorCode.MethodNotFound : ErrorCode.InternalError;
+  return new McpError(code, problem.message, problem);
+}
+
 function createMcpServer({ services }) {
   // The SDK's low-level Server accepts the existing JSON Schema tool definitions.
   const server = new Server(
@@ -32,7 +40,13 @@ function createMcpServer({ services }) {
   );
   const activeCalls = new Set();
   server.oninitialized = () => services.statusService.markConnected();
-  server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: services.toolService.listTools() }));
+  server.setRequestHandler(ListToolsRequestSchema, () => {
+    try {
+      return { tools: services.toolService.listTools() };
+    } catch (error) {
+      throw toMcpError(error);
+    }
+  });
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const call = Promise.resolve().then(() => services.toolService.callTool(request.params.name, request.params.arguments ?? {}));
     activeCalls.add(call);
@@ -43,8 +57,7 @@ function createMcpServer({ services }) {
         structuredContent: result,
       };
     } catch (error) {
-      const code = error?.code === "MCP_TOOL_NOT_FOUND" ? ErrorCode.MethodNotFound : ErrorCode.InternalError;
-      throw new McpError(code, error.message, { code: error?.code ?? error?.name ?? "MCP_ERROR" });
+      throw toMcpError(error);
     } finally {
       activeCalls.delete(call);
     }
@@ -53,7 +66,7 @@ function createMcpServer({ services }) {
     // Some clients probe resource discovery even though only tools are advertised.
     if (request.method === "resources/list") return { resources: [] };
     if (request.method === "resources/templates/list") return { resourceTemplates: [] };
-    throw new McpError(ErrorCode.MethodNotFound, `Unsupported MCP method: ${request.method}`, { code: "MCP_METHOD_NOT_FOUND" });
+    throw toMcpError(new ValidationError("Unsupported MCP method.", { code: "MCP_METHOD_NOT_FOUND" }));
   };
   return { server, activeCalls };
 }
@@ -66,13 +79,19 @@ async function startMcpStdioServer({ input = process.stdin, output = process.std
   let resolveClosed;
   const closed = new Promise((resolve) => { resolveClosed = resolve; });
 
-  function reportError(error, request = null) {
+  function reportError(problem, request = null) {
     try {
-      services.statusService.markRequestError(error, request);
+      services.statusService.markRequestError(problem, request);
     } catch {
       // Diagnostics still reach stderr if the state database is unavailable.
     }
-    diagnostics.write(`SQLite Hub MCP error${request?.method ? ` (${request.method})` : ""}: ${error.message}\n`);
+    const method = request?.method ? ` (${request.method})` : "";
+    const hint = problem.diagnostics?.hint ? ` ${problem.diagnostics.hint}` : "";
+    diagnostics.write(`SQLite Hub MCP error${method} [${problem.code}]: ${problem.message}${hint}\n`);
+  }
+
+  function reportTransportError(error) {
+    reportError(errorResponse(error).error);
   }
 
   // Observe the SDK transport without implementing framing or JSON-RPC dispatch.
@@ -101,10 +120,11 @@ async function startMcpStdioServer({ input = process.stdin, output = process.std
   transport.send = async (message) => {
     const isResponse = message.id !== undefined && !message.method;
     if (isResponse && message.error) {
-      reportError(
-        { message: message.error.message, code: message.error.data?.code ?? message.error.code },
-        requests.get(message.id)?.message
-      );
+      // SDK validation messages may quote request contents. Log only public tool errors.
+      const problem = message.error.data?.diagnostics
+        ? message.error.data
+        : { code: message.error.code, message: "Invalid MCP request. Check the method and parameters." };
+      reportError(problem, requests.get(message.id)?.message);
     }
     try {
       await send(message);
@@ -112,7 +132,7 @@ async function startMcpStdioServer({ input = process.stdin, output = process.std
       if (isResponse) finishRequest(message.id);
     }
   };
-  server.onerror = reportError;
+  server.onerror = reportTransportError;
 
   function stop() {
     if (stopping) return stopping;
@@ -138,13 +158,13 @@ async function startMcpStdioServer({ input = process.stdin, output = process.std
     })().finally(resolveClosed);
     return stopping;
   }
-  function onEnd() { stop().catch(reportError); }
-  function onSignal() { stop().catch(reportError); }
+  function onEnd() { stop().catch(reportTransportError); }
+  function onSignal() { stop().catch(reportTransportError); }
   function onTransportClosed() {
     for (const id of requests.keys()) finishRequest(id);
     onEnd();
   }
-  function onOutputError(error) { reportError(error); onTransportClosed(); }
+  function onOutputError(error) { reportTransportError(error); onTransportClosed(); }
   server.onclose = onTransportClosed;
   input.once("end", onEnd);
   input.once("close", onEnd);
@@ -157,7 +177,7 @@ async function startMcpStdioServer({ input = process.stdin, output = process.std
     await server.connect(transport);
     if (input.readableEnded || input.destroyed) await stop();
   } catch (error) {
-    reportError(error);
+    reportTransportError(error);
     await stop();
     throw error;
   }

@@ -1,4 +1,4 @@
-const { ValidationError } = require("../../utils/errors");
+const { ValidationError, withStatementContext } = require("../../utils/errors");
 const { getFirstKeyword, getPragmaName } = require("./sqlStatements");
 const { withWriteTransaction } = require("./writeTransaction");
 
@@ -61,6 +61,7 @@ function executeSqlBatch(db, statements, execute) {
     // SQLite itself may already have rolled back (e.g. INSERT OR ROLLBACK).
     if (openedHere && db.inTransaction) db.exec("ROLLBACK");
     if (foreignKeys !== null && !db.inTransaction) db.pragma(`foreign_keys = ${foreignKeys}`);
+    if (index < statements.length) throw withStatementContext(error, index, statements.length);
     throw error;
   }
 }

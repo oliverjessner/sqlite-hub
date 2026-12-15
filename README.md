@@ -165,6 +165,12 @@ Multi-statement SQL is reported statement by statement, including returned rows,
 - SQL file imports treat the entire dump as one operation. Even completed `BEGIN` and `COMMIT` blocks within the file roll back if a later statement fails.
 - Query history lives in a separate database. A history warning after successful SQL execution means the SQL already ran. Retrying a write could duplicate it.
 
+### Error diagnostics
+
+On failure, HTTP clients can use `error.code` for branching and `error.message` for display. The optional `error.sqliteCode` identifies the SQLite driver error. The `error.diagnostics` object includes the category, HTTP status, retry guidance and a hint when available. Use its `requestId` (also in `X-Request-Id`) to correlate an error with server diagnostics.
+
+The editor shows which statement failed when SQLite can identify it. For example, `statementIndex: 2` and `statementCount: 3` indicate the second statement in a three-statement batch. Check for earlier explicit commits before retrying a write. CLI commands with JSON output report failures on stderr. MCP tool errors preserve the JSON-RPC error code and include diagnostics in the error data.
+
 ### Query history
 
 [![SQLite Hub query history details](./frontend/assets/mockups/sql_editor_2_query_detail.webp)](./frontend/assets/mockups/sql_editor_2_query_detail.webp)

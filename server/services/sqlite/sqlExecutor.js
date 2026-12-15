@@ -1,4 +1,4 @@
-const { ValidationError, mapSqliteError } = require("../../utils/errors");
+const { ValidationError, errorResponse, mapSqliteError } = require("../../utils/errors");
 const { serializeRows } = require("../../utils/sqliteTypes");
 const { getTableDetail } = require("./introspection");
 const { splitSqlStatements } = require("./sqlStatements");
@@ -339,7 +339,7 @@ class SqlExecutor {
             // Attempted changes may have rolled back. Explicit commits can also
             // have taken effect, so there is no reliable count for a failed run.
             affectedRows: null,
-            errorMessage: normalizedError.message,
+            errorMessage: errorResponse(normalizedError).message,
             executedBy: options.executedBy,
           });
         } catch (recordingError) {

@@ -45,16 +45,16 @@ class QueryWorker {
       }
     });
 
-    worker.once("error", (error) => this.fail(worker, error.message));
-    worker.once("exit", (code) => this.fail(worker, `SQLite worker exited (code ${code}).`));
+    worker.once("error", () => this.fail(worker));
+    worker.once("exit", () => this.fail(worker));
   }
 
-  fail(worker, message) {
+  fail(worker) {
     if (worker !== this.worker) return;
     this.worker = null;
     this.hasSession = false;
     this.inTransaction = false;
-    const error = new AppError(message, 500, { code: "SQLITE_WORKER_EXIT" });
+    const error = new AppError("The SQL worker stopped before responding.", 500, { code: "SQLITE_WORKER_EXIT" });
     for (const job of this.pending.splice(0)) job.reject(error);
   }
 
@@ -69,7 +69,7 @@ class QueryWorker {
   }
 
   async run(operation, args, databaseId) {
-    if (this.closed) throw new AppError("SQLite worker is closed.", 503);
+    if (this.closed) throw new AppError("The SQL worker has shut down.", 503, { code: "SQLITE_WORKER_CLOSED" });
     if (this.restoring || this.pending.length >= MAX_PENDING) {
       throw new BusyError("The SQLite query queue is busy. Please try again.");
     }

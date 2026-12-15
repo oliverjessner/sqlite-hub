@@ -9,9 +9,9 @@ function createConnectionsRouter({ connectionManager, importService, backupServi
     "/open",
     route((req, res) => {
       const connection = connectionManager.openConnection({
-        filePath: req.body.path,
-        label: req.body.label,
-        readOnly: Boolean(req.body.readOnly),
+        filePath: req.body?.path,
+        label: req.body?.label,
+        readOnly: Boolean(req.body?.readOnly),
         makeActive: true,
       });
 
@@ -29,8 +29,8 @@ function createConnectionsRouter({ connectionManager, importService, backupServi
     "/create",
     route((req, res) => {
       const connection = connectionManager.createConnection({
-        filePath: req.body.path,
-        label: req.body.label,
+        filePath: req.body?.path,
+        label: req.body?.label,
       });
 
       res.json(
@@ -162,7 +162,7 @@ function createConnectionsRouter({ connectionManager, importService, backupServi
     "/import-sql/preview",
     route((req, res) => {
       const result = importService.inspectSqlImport({
-        sqlFilePath: req.body.sqlFilePath,
+        sqlFilePath: req.body?.sqlFilePath,
       });
 
       res.json(
@@ -180,11 +180,11 @@ function createConnectionsRouter({ connectionManager, importService, backupServi
     "/import-sql",
     route((req, res) => {
       const result = importService.importSql({
-        sqlFilePath: req.body.sqlFilePath,
-        targetPath: req.body.targetPath,
-        targetConnectionId: req.body.targetConnectionId,
-        createNew: Boolean(req.body.createNew),
-        label: req.body.label,
+        sqlFilePath: req.body?.sqlFilePath,
+        targetPath: req.body?.targetPath,
+        targetConnectionId: req.body?.targetConnectionId,
+        createNew: Boolean(req.body?.createNew),
+        label: req.body?.label,
       });
 
       res.json(
@@ -260,12 +260,12 @@ function createConnectionsRouter({ connectionManager, importService, backupServi
     "/recent/:id",
     route((req, res) => {
       const connection = connectionManager.updateRecentConnection(req.params.id, {
-        filePath: req.body.path,
-        label: req.body.label,
-        readOnly: Boolean(req.body.readOnly),
-        logoUpload: req.body.logoUpload ?? null,
-        clearLogo: Boolean(req.body.clearLogo),
-        tags: Array.isArray(req.body.tags) ? req.body.tags : null,
+        filePath: req.body?.path,
+        label: req.body?.label,
+        readOnly: Boolean(req.body?.readOnly),
+        logoUpload: req.body?.logoUpload ?? null,
+        clearLogo: Boolean(req.body?.clearLogo),
+        tags: Array.isArray(req.body?.tags) ? req.body?.tags : null,
       });
 
       res.json(
@@ -281,7 +281,7 @@ function createConnectionsRouter({ connectionManager, importService, backupServi
   router.post(
     "/select-active",
     route((req, res) => {
-      const connection = connectionManager.selectActiveConnection(req.body.id);
+      const connection = connectionManager.selectActiveConnection(req.body?.id);
       res.json(
         successResponse({
           message: "Active SQLite database changed.",
