@@ -158,3 +158,87 @@ test("a second reader blocking COMMIT leaves no imported rows or dangling writer
     reader.close();
   }
 });
+
+test("dumps must close their own savepoints and cannot release or roll back caller scopes", t => {
+  const { db, load } = fixture(t);
+  const ids = () => db.prepare("SELECT id FROM items ORDER BY id").pluck().all();
+  assert.throws(() => load("INSERT INTO items(id) VALUES(1); SAVEPOINT x; INSERT INTO items(id) VALUES(2)"), {
+    code: "SQL_TRANSACTION_OPEN", statementIndex: 2, statementCount: 3,
+  });
+  assert.deepEqual(ids(), []);
+  assert.equal(db.inTransaction, false);
+
+  db.exec("BEGIN; INSERT INTO items(id) VALUES(3); SAVEPOINT caller; INSERT INTO items(id) VALUES(4)");
+  for (const boundary of ["RELEASE caller", "ROLLBACK TO caller", "COMMIT", "ROLLBACK"]) {
+    assert.throws(() => load(`INSERT INTO items(id) VALUES(5); ${boundary}`), /Unmatched/);
+    assert.deepEqual(ids(), [3, 4]);
+  }
+  load(`SAVEPOINT caller;
+    INSERT INTO items(id) VALUES(5);
+    SAVEPOINT "quoted; ""name";
+    INSERT INTO items(id) VALUES(6);
+    SAVEPOINT [quoted; "name];
+    INSERT INTO items(id) VALUES(7);
+    ROLLBACK TRANSACTION block TO /* target */ SAVEPOINT 'QUOTED; "name';
+    RELEASE SAVEPOINT [quoted; "name];
+    RELEASE caller;
+    SAVEPOINT another; INSERT INTO items(id) VALUES(8); ROLLBACK;`);
+  assert.deepEqual(ids(), [3, 4, 5, 6]);
+  db.exec("ROLLBACK TO caller; RELEASE caller; COMMIT");
+  assert.deepEqual(ids(), [3]);
+});
+
+test("disabling foreign keys for a dump cannot introduce or exchange orphans across committed blocks", t => {
+  const { db, load } = fixture(t);
+  db.exec(`CREATE TABLE child (pid REFERENCES items(id));
+    PRAGMA foreign_keys=OFF;
+    INSERT INTO child(rowid, pid) VALUES(9007199254740992, 99);
+    PRAGMA foreign_keys=ON;`);
+  const dump = 'PRAGMA [main]."foreign_keys" = OFF; BEGIN; INSERT INTO items(id) VALUES(1); COMMIT;';
+  for (const sql of [
+    "INSERT INTO child VALUES(2)",
+    "DELETE FROM child; INSERT INTO child(rowid, pid) VALUES(9007199254740993, 2)",
+  ]) {
+    assert.throws(() => load(dump + sql), { code: "SQLITE_CONSTRAINT_FOREIGNKEY" });
+    assert.equal(db.pragma("foreign_keys", { simple: true }), 1);
+    assert.equal(db.inTransaction, false);
+    assert.deepEqual(db.prepare("SELECT id FROM items").all(), []);
+    assert.deepEqual(db.prepare("SELECT pid FROM child").pluck().all(), [99]);
+  }
+  load(dump + "INSERT INTO child VALUES(2); INSERT INTO items(id) VALUES(2);");
+  assert.equal(db.pragma("foreign_keys", { simple: true }), 1);
+  assert.deepEqual(db.prepare("SELECT pid FROM child ORDER BY pid").pluck().all(), [2, 99]);
+  db.pragma("foreign_keys = OFF");
+  load("PRAGMA foreign_keys=ON; INSERT INTO child VALUES(1);");
+  assert.equal(db.pragma("foreign_keys", { simple: true }), 0);
+});
+
+test("nested dumps validate out-of-order rows before releasing their savepoint and restore deferral", t => {
+  const { db, load } = fixture(t);
+  db.exec(`CREATE TABLE child (id TEXT PRIMARY KEY, pid REFERENCES items(id)) WITHOUT ROWID;
+    BEGIN; INSERT INTO items(id) VALUES(1);`);
+  const dump = "PRAGMA foreign_keys=OFF; INSERT INTO child VALUES('a', 2);";
+  assert.throws(() => load(dump), { code: "SQLITE_CONSTRAINT_FOREIGNKEY" });
+  assert.equal(db.pragma("defer_foreign_keys", { simple: true }), 0);
+  assert.equal(db.inTransaction, true);
+  assert.deepEqual(db.prepare("SELECT id FROM items").pluck().all(), [1]);
+  load(dump + "INSERT INTO items(id) VALUES(2)");
+  assert.equal(db.pragma("defer_foreign_keys", { simple: true }), 0);
+  assert.deepEqual(db.pragma("foreign_key_check"), []);
+  db.exec("ROLLBACK");
+  assert.equal(db.prepare("SELECT count(*) FROM child").pluck().get(), 0);
+});
+
+test("nested dumps leave the caller's pending deferred constraint checks intact", t => {
+  const { db, load } = fixture(t);
+  db.exec("CREATE TABLE child (pid REFERENCES items(id) DEFERRABLE INITIALLY DEFERRED)");
+  for (const mode of [0, 1]) {
+    db.exec(`BEGIN; PRAGMA defer_foreign_keys=${mode}; INSERT INTO child VALUES(23)`);
+    load("PRAGMA foreign_keys=OFF; INSERT INTO items(id) VALUES(1)");
+    assert.throws(() => load('PRAGMA main."defer_foreign_keys"(OFF)'), /Cannot change foreign key deferral/);
+    assert.throws(() => load("EXPLAIN PRAGMA defer_foreign_keys = OFF"), /Cannot change foreign key deferral/);
+    assert.equal(db.pragma("defer_foreign_keys", { simple: true }), mode);
+    assert.throws(() => db.exec("COMMIT"), { code: "SQLITE_CONSTRAINT_FOREIGNKEY" });
+    db.exec("ROLLBACK");
+  }
+});

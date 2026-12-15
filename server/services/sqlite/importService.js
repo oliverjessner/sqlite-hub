@@ -1,77 +1,123 @@
 const fs = require("node:fs");
-const { randomBytes } = require("node:crypto");
+const { quoteIdentifier } = require("../../utils/identifier");
 const { ReadOnlyError, ValidationError, mapSqliteError, withStatementContext } = require("../../utils/errors");
 const { resolveUserPath, validateSqlDumpPath } = require("../../utils/fileValidation");
-const { getFirstKeyword, getPragmaName, skipSqlComments, splitSqlStatements } = require("./sqlStatements");
+const {
+  getFirstKeyword, getPragmaDetails, getPragmaName, getSavepointName, splitSqlStatements, transactionControls,
+} = require("./sqlStatements");
 const { withWriteTransaction } = require("./writeTransaction");
 
 const LARGE_IMPORT_ROW_THRESHOLD = 1000;
 const LARGE_IMPORT_FILE_SIZE_THRESHOLD = 5 * 1024 * 1024;
 
-function rollsBackToSavepoint(statement) {
-  const body = skipSqlComments(statement).slice("ROLLBACK".length);
-  const rest = skipSqlComments(body).replace(/^TRANSACTION\b/i, "");
-  return getFirstKeyword(rest) === "TO";
+// Never execute a dump boundary against the caller's transaction. Keep a local
+// stack so duplicate names resolve to the innermost matching savepoint.
+function applyBoundary(db, scopes, statement, keyword, index) {
+  const name = getSavepointName(statement);
+  if (keyword === "BEGIN" || keyword === "SAVEPOINT") {
+    if (keyword === "BEGIN" && scopes.length) throw new ValidationError("Nested BEGIN in SQL dump.");
+    const id = `sqlite_hub_dump_${index}`;
+    db.exec(`SAVEPOINT ${id}`);
+    scopes.push({ name, id, keyword, index });
+    return;
+  }
+
+  const target = name === null ? 0 : scopes.findLastIndex(scope => scope.name === name);
+  const scope = scopes[target];
+  if (!scope) throw new ValidationError(`Unmatched ${keyword} in SQL dump.`);
+  if (keyword === "ROLLBACK") db.exec(`ROLLBACK TO ${scope.id}`);
+  // ROLLBACK TO retains the named savepoint. All other endings release it.
+  const keep = keyword === "ROLLBACK" && name !== null;
+  if (!keep) db.exec(`RELEASE ${scope.id}`);
+  scopes.length = keep ? target + 1 : target;
 }
 
-// A dump is one operation, even when it contains several BEGIN/COMMIT blocks.
-// Validate the original SQL with SQLite and scope each block to a savepoint.
-function executeDump(db, statements, start = 0) {
-  const nested = db.inTransaction;
-  const block = "sqlite_hub_" + randomBytes(16).toString("hex");
-  return withWriteTransaction(db, () => {
-    let inBlock = false;
-    for (let index = start; index < statements.length; index += 1) {
-      try {
-        const statement = statements[index];
-        const keyword = getFirstKeyword(statement);
-        const prepared = db.prepare(statement);
-        const rollbackTo = keyword === "ROLLBACK" && rollsBackToSavepoint(statement);
-        if (keyword === "BEGIN") {
-          if (inBlock) throw new ValidationError("Nested BEGIN in SQL dump.");
-          db.exec(`SAVEPOINT ${block}`);
-          inBlock = true;
-        } else if (keyword === "COMMIT" || keyword === "END" || (keyword === "ROLLBACK" && !rollbackTo)) {
-          if (!inBlock) throw new ValidationError(`Unmatched ${keyword} in SQL dump.`);
-          if (keyword === "ROLLBACK") db.exec(`ROLLBACK TO ${block}`);
-          db.exec(`RELEASE ${block}`);
-          inBlock = false;
-        } else {
-          if (nested && (rollbackTo || keyword === "RELEASE")) {
-            throw new ValidationError("Cannot modify named savepoints during a nested import.");
-          }
-          if (prepared.reader) {
-            // Consume all rows so a late expression error aborts the import.
-            for (const _row of prepared.iterate()) { /* discard output */ }
-          } else {
-            prepared.run();
-          }
+function executeDump(db, statements, start, protectDeferred) {
+  const scopes = [];
+  for (let index = start; index < statements.length; index += 1) {
+    try {
+      const statement = statements[index];
+      const keyword = getFirstKeyword(statement);
+      // SQLite applies this pragma at prepare time. Even setting OFF when
+      // already OFF discards pending DEFERRABLE checks in the caller.
+      if (protectDeferred && (keyword === "PRAGMA" || keyword === "EXPLAIN")) {
+        const { name, hasArgument } = getPragmaDetails(statement);
+        if (name === "DEFER_FOREIGN_KEYS" && hasArgument) {
+          throw new ValidationError("Cannot change foreign key deferral with pending foreign key violations.");
         }
-      } catch (error) {
-        throw withStatementContext(error, index, statements.length);
       }
+      const prepared = db.prepare(statement);
+      if (transactionControls.has(keyword)) {
+        applyBoundary(db, scopes, statement, keyword, index);
+      } else if (prepared.reader) {
+        // Consume all rows so a late expression error aborts the import.
+        for (const _row of prepared.iterate()) { /* discard output */ }
+      } else {
+        prepared.run();
+      }
+    } catch (error) {
+      throw withStatementContext(error, index, statements.length);
     }
-    if (inBlock) throw new ValidationError("Unclosed BEGIN in SQL dump.");
-  });
+  }
+  if (scopes.length) {
+    const { keyword, index } = scopes[0];
+    const error = new ValidationError(`Unclosed ${keyword} in SQL dump.`, { code: "SQL_TRANSACTION_OPEN" });
+    throw withStatementContext(error, index, statements.length);
+  }
+}
+
+// Compare SQLite's violation identities, not just totals. WITHOUT ROWID tables
+// return NULL rowids, so repeated violations of the same key must be counted.
+function foreignKeyViolations(db) {
+  const counts = new Map();
+  for (const { name } of db.pragma("database_list")) {
+    const check = db.prepare(`PRAGMA ${quoteIdentifier(name)}.foreign_key_check`).raw().safeIntegers();
+    for (const [table, rowid, parent, key] of check.iterate()) {
+      const id = JSON.stringify([name, table, rowid?.toString(), parent, Number(key)]);
+      counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
+  }
+  return counts;
 }
 
 function importStatements(db, statements) {
-  // SQLite dumps disable foreign keys while loading tables out of dependency
-  // order. This pragma only takes effect outside a transaction.
-  const first = statements[0];
-  if (db.inTransaction || getPragmaName(first) !== "FOREIGN_KEYS") {
-    return executeDump(db, statements);
-  }
+  const nested = db.inTransaction;
   const foreignKeys = db.pragma("foreign_keys", { simple: true });
+  const deferred = db.pragma("defer_foreign_keys", { simple: true });
+  const configuresKeys = getPragmaName(statements[0]) === "FOREIGN_KEYS";
+  const start = configuresKeys && !nested ? 1 : 0;
   try {
-    try {
-      db.prepare(first).run();
-    } catch (error) {
-      throw withStatementContext(error, 0, statements.length);
+    // A leading FK pragma must run outside the transaction to take effect.
+    if (start) {
+      try {
+        db.prepare(statements[0]).run();
+      } catch (error) {
+        throw withStatementContext(error, 0, statements.length);
+      }
     }
-    return executeDump(db, statements, 1);
+    const verify = foreignKeys && (configuresKeys || nested ||
+      statements.some(statement => getPragmaName(statement) === "DEFER_FOREIGN_KEYS"));
+    return withWriteTransaction(db, () => {
+      const before = verify ? foreignKeyViolations(db) : null;
+      // SQLite cannot switch enforcement off in a caller transaction. Defer
+      // row checks instead, so children may precede their parents.
+      const protectDeferred = nested && before?.size > 0;
+      if (nested && configuresKeys && foreignKeys && !protectDeferred) db.pragma("defer_foreign_keys = ON");
+      executeDump(db, statements, start, protectDeferred);
+      if (!before) return;
+      for (const [id, count] of foreignKeyViolations(db)) {
+        if (count > (before.get(id) ?? 0)) {
+          throw new ValidationError("The SQL dump introduces a foreign key violation.", {
+            code: "SQLITE_CONSTRAINT_FOREIGNKEY", sqliteCode: "SQLITE_CONSTRAINT_FOREIGNKEY",
+          });
+        }
+      }
+    });
   } finally {
-    db.pragma(`foreign_keys = ${foreignKeys}`);
+    if (start) db.pragma(`foreign_keys = ${foreignKeys}`);
+    if (db.pragma("defer_foreign_keys", { simple: true }) !== deferred) {
+      db.pragma(`defer_foreign_keys = ${deferred}`);
+    }
   }
 }
 

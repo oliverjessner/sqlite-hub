@@ -79,6 +79,53 @@ test("SQL preserves explicit transaction ownership across requests and cleans up
   assert.deepEqual(ids(), [1]);
 });
 
+test("a failed boundary rolls back the current editor request and preserves earlier pending work", t => {
+  const { db, ids, execute } = fixture(t);
+  execute("BEGIN; INSERT INTO items(id) VALUES(1)");
+  for (const boundary of ["RELEASE missing", "ROLLBACK TO missing", "BEGIN", "COMMIT nonsense !"]) {
+    assert.throws(() => execute(`INSERT INTO items(id) VALUES(2); ${boundary}`), {
+      statementIndex: 2, statementCount: 2,
+    });
+    assert.equal(db.inTransaction, true);
+    assert.deepEqual(ids(), [1]);
+  }
+  assert.throws(() => execute(`INSERT INTO items(id) VALUES(2); SAVEPOINT "A;B";
+    INSERT INTO items(id) VALUES(3); RELEASE [a;b]; INSERT INTO items(id) VALUES(1)`), /UNIQUE/);
+  assert.deepEqual(ids(), [1]);
+  execute("COMMIT");
+  assert.equal(db.inTransaction, false);
+  assert.deepEqual(ids(), [1]);
+});
+
+test("a deferred constraint failure on a later COMMIT or RELEASE leaves a usable transaction", t => {
+  const { db, ids, execute } = fixture(t);
+  execute("PRAGMA foreign_keys=ON; CREATE TABLE child (parent REFERENCES items(id) DEFERRABLE INITIALLY DEFERRED)");
+  for (const [open, close] of [["BEGIN", "COMMIT"], ["SAVEPOINT root", "RELEASE root"]]) {
+    execute(`${open}; INSERT INTO items(id) VALUES(1)`);
+    assert.throws(() => execute(`INSERT INTO child VALUES(2); ${close}`), {
+      sqliteCode: "SQLITE_CONSTRAINT_FOREIGNKEY", statementIndex: 2,
+    });
+    assert.equal(db.inTransaction, true);
+    assert.deepEqual(db.prepare("SELECT * FROM child").all(), []);
+    assert.deepEqual(ids(), [1]);
+    execute(close);
+    assert.equal(db.inTransaction, false);
+    execute("DELETE FROM items");
+  }
+});
+
+test("named editor savepoints can span requests, rewind older work and continue after errors", t => {
+  const { db, ids, execute } = fixture(t);
+  execute("BEGIN; INSERT INTO items(id) VALUES(1)");
+  execute("INSERT INTO items(id) VALUES(2); SAVEPOINT kept; INSERT INTO items(id) VALUES(3)");
+  assert.throws(() => execute(`INSERT INTO items(id) VALUES(4); ROLLBACK TO kept;
+    INSERT INTO items(id) VALUES(5); INSERT INTO items(id) VALUES(1)`), /UNIQUE/);
+  assert.deepEqual(ids(), [1, 2]);
+  execute("INSERT INTO items(id) VALUES(6); RELEASE kept; END");
+  assert.deepEqual(ids(), [1, 2, 6]);
+  assert.equal(db.inTransaction, false);
+});
+
 test("SQLite FAIL and automatic ROLLBACK both preserve the constraint error and leave no partial writes", (t) => {
   const { db, ids, execute } = fixture(t);
   for (const sql of [

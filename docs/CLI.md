@@ -129,6 +129,8 @@ sqlite-hub query run "SELECT * FROM companies LIMIT 10" --db Unit-00
 sqlite-hub query run "SELECT COUNT(*) AS total FROM companies" --db Unit-00 --json
 ```
 
+Each command opens its own connection. Close any explicit transaction in the same command. An unfinished transaction rolls back and the CLI reports `SQL_TRANSACTION_OPEN`. Earlier explicit commits remain in effect.
+
 Run raw SQL and save the resulting history entry under a name:
 
 ```bash
