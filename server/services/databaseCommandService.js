@@ -714,8 +714,12 @@ class DatabaseCommandService {
     let storedQuery = null;
 
     if (normalizedStoreName && result.historyId) {
-      this.appStateStore.renameQuery(result.historyId, normalizedStoreName, connection.id);
-      storedQuery = this.appStateStore.toggleSaved(result.historyId, true, connection.id);
+      try {
+        storedQuery = this.appStateStore.saveQueryHistoryItem(result.historyId, normalizedStoreName, connection.id);
+      } catch (error) {
+        result.warnings = ["SQL executed successfully, but the named query could not be saved."];
+        console.warn(`Failed to save query for ${connection.id}: ${error.message}`);
+      }
     }
 
     return {

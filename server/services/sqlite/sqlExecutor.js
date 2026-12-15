@@ -1,6 +1,8 @@
 const { ValidationError, mapSqliteError } = require("../../utils/errors");
 const { serializeRows } = require("../../utils/sqliteTypes");
 const { getTableDetail } = require("./introspection");
+const { splitSqlStatements } = require("./sqlStatements");
+const { executeSqlBatch } = require("./sqlBatch");
 
 const DEFAULT_RESULT_ROW_LIMIT = 5000;
 
@@ -47,157 +49,6 @@ function getSerializedMemoryBytes(value) {
   } catch {
     return 0;
   }
-}
-
-function getFirstKeyword(statement) {
-  const trimmed = statement.trim().replace(/^--.*$/gm, "").trim();
-  const match = trimmed.match(/^[A-Za-z]+/);
-  return match ? match[0].toUpperCase() : "";
-}
-
-function splitSqlStatements(sql) {
-  const statements = [];
-  let current = "";
-  let inSingleQuote = false;
-  let inDoubleQuote = false;
-  let inBacktick = false;
-  let inBracket = false;
-  let inLineComment = false;
-  let inBlockComment = false;
-  let token = "";
-  let recentTokens = [];
-  let inTrigger = false;
-  let blockDepth = 0;
-
-  function pushToken() {
-    if (!token) {
-      return;
-    }
-
-    const upperToken = token.toUpperCase();
-    recentTokens.push(upperToken);
-    recentTokens = recentTokens.slice(-4);
-
-    const looksLikeCreateTrigger =
-      upperToken === "TRIGGER" &&
-      recentTokens.includes("CREATE");
-
-    if (looksLikeCreateTrigger) {
-      inTrigger = true;
-    }
-
-    if (inTrigger) {
-      if (upperToken === "BEGIN" || upperToken === "CASE") {
-        blockDepth += 1;
-      } else if (upperToken === "END" && blockDepth > 0) {
-        blockDepth -= 1;
-      }
-    }
-
-    token = "";
-  }
-
-  for (let index = 0; index < sql.length; index += 1) {
-    const char = sql[index];
-    const nextChar = sql[index + 1];
-
-    current += char;
-
-    if (inLineComment) {
-      if (char === "\n") {
-        inLineComment = false;
-      }
-      continue;
-    }
-
-    if (inBlockComment) {
-      if (char === "*" && nextChar === "/") {
-        current += nextChar;
-        index += 1;
-        inBlockComment = false;
-      }
-      continue;
-    }
-
-    if (!inSingleQuote && !inDoubleQuote && !inBacktick && !inBracket) {
-      if (char === "-" && nextChar === "-") {
-        inLineComment = true;
-        continue;
-      }
-
-      if (char === "/" && nextChar === "*") {
-        inBlockComment = true;
-        continue;
-      }
-    }
-
-    if (char === "'" && !inDoubleQuote && !inBacktick && !inBracket) {
-      inSingleQuote = !inSingleQuote;
-      pushToken();
-      continue;
-    }
-
-    if (char === '"' && !inSingleQuote && !inBacktick && !inBracket) {
-      inDoubleQuote = !inDoubleQuote;
-      pushToken();
-      continue;
-    }
-
-    if (char === "`" && !inSingleQuote && !inDoubleQuote && !inBracket) {
-      inBacktick = !inBacktick;
-      pushToken();
-      continue;
-    }
-
-    if (char === "[" && !inSingleQuote && !inDoubleQuote && !inBacktick) {
-      inBracket = true;
-      pushToken();
-      continue;
-    }
-
-    if (char === "]" && inBracket) {
-      inBracket = false;
-      pushToken();
-      continue;
-    }
-
-    if (inSingleQuote || inDoubleQuote || inBacktick || inBracket) {
-      continue;
-    }
-
-    if (/[A-Za-z_]/.test(char)) {
-      token += char;
-      continue;
-    }
-
-    if (token) {
-      pushToken();
-    }
-
-    if (char === ";") {
-      if (!inTrigger || blockDepth === 0) {
-        const statement = current.trim();
-        if (statement) {
-          statements.push(statement);
-        }
-        current = "";
-        token = "";
-        recentTokens = [];
-        inTrigger = false;
-        blockDepth = 0;
-      }
-    }
-  }
-
-  if (token) {
-    pushToken();
-  }
-
-  if (current.trim()) {
-    statements.push(current.trim());
-  }
-
-  return statements.filter((statement) => statement.trim() && getFirstKeyword(statement));
 }
 
 function buildRowIdentity(tableDetail, row) {
@@ -415,9 +266,8 @@ class SqlExecutor {
     let lastResultSet = null;
     let totalChanges = 0;
     try {
-      statements.forEach((statement, index) => {
+      executeSqlBatch(db, statements, (statement, index, keyword) => {
         const prepared = db.prepare(statement);
-        const keyword = getFirstKeyword(statement);
 
         if (options.requireReader && !prepared.reader) {
           throw new ValidationError(
@@ -486,7 +336,9 @@ class SqlExecutor {
             status: "error",
             durationMs: Date.now() - startedAt,
             rowCount: lastResultSet?.rowCount ?? null,
-            affectedRows: totalChanges,
+            // Attempted changes may have rolled back. Explicit commits can also
+            // have taken effect, so there is no reliable count for a failed run.
+            affectedRows: null,
             errorMessage: normalizedError.message,
             executedBy: options.executedBy,
           });
@@ -518,15 +370,21 @@ class SqlExecutor {
     let historyId = null;
 
     if (options.persistHistory !== false) {
-      historyId = this.appStateStore.recordQueryExecution({
-        databaseKey: connection.id,
-        rawSql: sql,
-        status: "success",
-        durationMs: timingMs,
-        rowCount: lastResultSet?.rowCount ?? null,
-        affectedRows: totalChanges,
-        executedBy: options.executedBy,
-      });
+      try {
+        historyId = this.appStateStore.recordQueryExecution({
+          databaseKey: connection.id,
+          rawSql: sql,
+          status: "success",
+          durationMs: timingMs,
+          rowCount: lastResultSet?.rowCount ?? null,
+          affectedRows: totalChanges,
+          executedBy: options.executedBy,
+        });
+      } catch (error) {
+        // History lives in another database. Do not report a committed write as failed.
+        payload.warnings = ["SQL executed successfully, but the query history could not be saved."];
+        console.warn(`Failed to record query history for ${connection.id}: ${error.message}`);
+      }
     }
 
     return {

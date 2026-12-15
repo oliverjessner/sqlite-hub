@@ -4943,7 +4943,7 @@ document.addEventListener('submit', async event => {
             }
 
             const result = await submitImportSql(payload);
-            if (result) {
+            if (result && result.importedInto?.isActive !== false) {
                 router.navigate('/overview');
             }
             return;

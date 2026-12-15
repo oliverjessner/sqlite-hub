@@ -14,6 +14,7 @@ const {
 const { analyzeTable } = require("./tableAdvisor");
 const { normalizeTableFilter } = require("./tableFilter");
 const { buildTableOrderClause, normalizeTableSort } = require("./tableSort");
+const { withWriteTransaction } = require("./writeTransaction");
 
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 250;
@@ -100,6 +101,17 @@ function normalizeNewColumnName(tableDetail, name, currentName) {
     throw new ValidationError(`Column already exists: ${columnName}`);
   }
   return columnName;
+}
+
+function withDataWrite(connectionManager, operation) {
+  connectionManager.assertWritable();
+  const db = connectionManager.getActiveDatabase();
+
+  try {
+    return withWriteTransaction(db, () => operation(db));
+  } catch (error) {
+    throw mapSqliteError(error);
+  }
 }
 
 class DataBrowserService {
@@ -250,23 +262,25 @@ class DataBrowserService {
   }
 
   updateTableRow(tableName, payload = {}) {
-    this.connectionManager.assertWritable();
+    return withDataWrite(this.connectionManager, (db) => {
+      const updatePlan = this.buildUpdatePlan(db, tableName, payload);
 
-    const db = this.connectionManager.getActiveDatabase();
-    const updatePlan = this.buildUpdatePlan(db, tableName, payload);
+      const result = db.prepare(updatePlan.sql).run(...updatePlan.params);
+      if (result.changes !== 1) {
+        throw new ValidationError("A row update must affect exactly one row.");
+      }
 
-    db.prepare(updatePlan.sql).run(...updatePlan.params);
+      const updatedRow = this.getRowByIdentity(db, updatePlan.tableDetail, updatePlan.where);
 
-    const updatedRow = this.getRowByIdentity(db, updatePlan.tableDetail, updatePlan.where);
+      if (!updatedRow) {
+        throw new NotFoundError(`Row not found in table: ${tableName}`);
+      }
 
-    if (!updatedRow) {
-      throw new NotFoundError(`Row not found in table: ${tableName}`);
-    }
-
-    return {
-      tableName,
-      row: updatedRow,
-    };
+      return {
+        tableName,
+        row: updatedRow,
+      };
+    });
   }
 
   previewTableRowUpdate(tableName, payload = {}) {
@@ -288,184 +302,169 @@ class DataBrowserService {
   }
 
   deleteTableRow(tableName, payload = {}) {
-    this.connectionManager.assertWritable();
+    return withDataWrite(this.connectionManager, (db) => {
+      const allowedTableNames = getRawStructureEntries(db)
+        .filter((entry) => entry.type === "table")
+        .map((entry) => entry.name);
+      let safeTableName;
 
-    const db = this.connectionManager.getActiveDatabase();
-    const allowedTableNames = getRawStructureEntries(db)
-      .filter((entry) => entry.type === "table")
-      .map((entry) => entry.name);
-    let safeTableName;
+      try {
+        safeTableName = ensureKnownIdentifier(tableName, allowedTableNames, "Table name");
+      } catch (error) {
+        if (error instanceof ValidationError) {
+          throw new NotFoundError(`Table not found: ${String(tableName ?? "")}`);
+        }
 
-    try {
-      safeTableName = ensureKnownIdentifier(tableName, allowedTableNames, "Table name");
-    } catch (error) {
-      if (error instanceof ValidationError) {
-        throw new NotFoundError(`Table not found: ${String(tableName ?? "")}`);
+        throw error;
       }
 
-      throw error;
-    }
+      const tableDetail = getTableDetail(db, safeTableName, { includeRowCount: false });
+      const identity = payload.identity ?? null;
 
-    const tableDetail = getTableDetail(db, safeTableName, { includeRowCount: false });
-    const identity = payload.identity ?? null;
+      assertDataTableWritable(tableDetail);
 
-    assertDataTableWritable(tableDetail);
+      if (tableDetail.notSafelyUpdatable) {
+        throw new ValidationError(
+          `Table ${tableName} cannot be safely updated because it has no stable row identity.`
+        );
+      }
 
-    if (tableDetail.notSafelyUpdatable) {
-      throw new ValidationError(
-        `Table ${tableName} cannot be safely updated because it has no stable row identity.`
-      );
-    }
+      const where = this.buildWhereClause(tableDetail, identity);
+      const result = db
+        .prepare(
+          ["DELETE FROM", quoteIdentifier(safeTableName), "WHERE", where.clause].join(" ")
+        )
+        .run(...where.params);
 
-    const where = this.buildWhereClause(tableDetail, identity);
-    const result = db
-      .prepare(
-        ["DELETE FROM", quoteIdentifier(safeTableName), "WHERE", where.clause].join(" ")
-      )
-      .run(...where.params);
+      if (!result.changes) {
+        throw new NotFoundError(`Row not found in table: ${tableName}`);
+      }
 
-    if (!result.changes) {
-      throw new NotFoundError(`Row not found in table: ${tableName}`);
-    }
+      if (result.changes !== 1) {
+        throw new ValidationError("A row deletion must affect exactly one row.");
+      }
 
-    return {
-      tableName: safeTableName,
-      deleted: true,
-      identity,
-      affectedRowCount: result.changes,
-    };
+      return {
+        tableName: safeTableName,
+        deleted: true,
+        identity,
+        affectedRowCount: result.changes,
+      };
+    });
   }
 
   insertTableRow(tableName) {
-    this.connectionManager.assertWritable();
+    return withDataWrite(this.connectionManager, (db) => {
+      const tableDetail = getTableDetail(db, tableName, { includeRowCount: false });
 
-    const db = this.connectionManager.getActiveDatabase();
-    const tableDetail = getTableDetail(db, tableName, { includeRowCount: false });
+      assertDataTableWritable(tableDetail);
 
-    assertDataTableWritable(tableDetail);
-
-    const selectExpression =
-      tableDetail.identityStrategy?.type === "rowid" ? "rowid AS __rowid__, *" : "*";
-    let rawRow;
-
-    try {
-      rawRow = db
+      const selectExpression =
+        tableDetail.identityStrategy?.type === "rowid" ? "rowid AS __rowid__, *" : "*";
+      const rawRow = db
         .prepare(
           `INSERT INTO ${quoteIdentifier(tableDetail.name)} DEFAULT VALUES RETURNING ${selectExpression}`
         )
         .get();
-    } catch (error) {
-      throw mapSqliteError(error);
-    }
 
-    const serialized = serializeRow(rawRow);
-    const identity = buildRowIdentity(tableDetail, serialized);
+      if (!rawRow) {
+        throw new ValidationError(`No row was inserted into table: ${tableName}`);
+      }
 
-    delete serialized.__rowid__;
+      const serialized = serializeRow(rawRow);
+      const identity = buildRowIdentity(tableDetail, serialized);
 
-    return {
-      tableName: tableDetail.name,
-      inserted: true,
-      row: {
-        ...serialized,
-        __identity: identity,
-      },
-    };
+      delete serialized.__rowid__;
+
+      return {
+        tableName: tableDetail.name,
+        inserted: true,
+        row: {
+          ...serialized,
+          __identity: identity,
+        },
+      };
+    });
   }
 
   addTableColumn(tableName, payload = {}) {
-    this.connectionManager.assertWritable();
+    return withDataWrite(this.connectionManager, (db) => {
+      const tableDetail = getTableDetail(db, tableName, { includeRowCount: false });
 
-    const db = this.connectionManager.getActiveDatabase();
-    const tableDetail = getTableDetail(db, tableName, { includeRowCount: false });
+      assertDataTableWritable(tableDetail);
+      const columnName = normalizeNewColumnName(tableDetail, payload.name);
 
-    assertDataTableWritable(tableDetail);
-    const columnName = normalizeNewColumnName(tableDetail, payload.name);
-
-    try {
       // ALTER TABLE cannot bind identifiers. SQLite's %w doubles quotes inside each quoted name.
       const sql = db
         .prepare(`SELECT printf('ALTER TABLE "%w" ADD COLUMN "%w" TEXT', ?, ?)`)
         .pluck()
         .get(tableDetail.name, columnName);
       db.prepare(sql).run();
-    } catch (error) {
-      throw mapSqliteError(error);
-    }
 
-    return {
-      tableName: tableDetail.name,
-      columnName,
-      added: true,
-    };
+      return {
+        tableName: tableDetail.name,
+        columnName,
+        added: true,
+      };
+    });
   }
 
   renameTableColumn(tableName, columnName, payload = {}) {
-    this.connectionManager.assertWritable();
+    return withDataWrite(this.connectionManager, (db) => {
+      const tableDetail = getTableDetail(db, tableName, { includeRowCount: false });
+      const currentColumnName = ensureKnownIdentifier(
+        columnName,
+        tableDetail.columns.map((column) => column.name),
+        "Column name"
+      );
 
-    const db = this.connectionManager.getActiveDatabase();
-    const tableDetail = getTableDetail(db, tableName, { includeRowCount: false });
-    const currentColumnName = ensureKnownIdentifier(
-      columnName,
-      tableDetail.columns.map((column) => column.name),
-      "Column name"
-    );
+      assertDataTableWritable(tableDetail);
+      const nextColumnName = normalizeNewColumnName(tableDetail, payload.name, currentColumnName);
 
-    assertDataTableWritable(tableDetail);
-    const nextColumnName = normalizeNewColumnName(tableDetail, payload.name, currentColumnName);
-
-    if (currentColumnName !== nextColumnName) {
-      try {
+      if (currentColumnName !== nextColumnName) {
         const sql = db
           .prepare(`SELECT printf('ALTER TABLE "%w" RENAME COLUMN "%w" TO "%w"', ?, ?, ?)`)
           .pluck()
           .get(tableDetail.name, currentColumnName, nextColumnName);
         db.prepare(sql).run();
-      } catch (error) {
-        throw mapSqliteError(error);
       }
-    }
 
-    return {
-      tableName: tableDetail.name,
-      previousColumnName: currentColumnName,
-      columnName: nextColumnName,
-      renamed: currentColumnName !== nextColumnName,
-    };
+      return {
+        tableName: tableDetail.name,
+        previousColumnName: currentColumnName,
+        columnName: nextColumnName,
+        renamed: currentColumnName !== nextColumnName,
+      };
+    });
   }
 
   deleteTableColumn(tableName, columnName) {
-    this.connectionManager.assertWritable();
+    return withDataWrite(this.connectionManager, (db) => {
+      const tableDetail = getTableDetail(db, tableName, { includeRowCount: false });
+      const currentColumnName = ensureKnownIdentifier(
+        columnName,
+        tableDetail.columns.map((column) => column.name),
+        "Column name"
+      );
 
-    const db = this.connectionManager.getActiveDatabase();
-    const tableDetail = getTableDetail(db, tableName, { includeRowCount: false });
-    const currentColumnName = ensureKnownIdentifier(
-      columnName,
-      tableDetail.columns.map((column) => column.name),
-      "Column name"
-    );
+      assertDataTableWritable(tableDetail);
 
-    assertDataTableWritable(tableDetail);
+      if (tableDetail.columns.filter((column) => column.visible).length <= 1) {
+        throw new ValidationError("A table must keep at least one column.");
+      }
 
-    if (tableDetail.columns.filter((column) => column.visible).length <= 1) {
-      throw new ValidationError("A table must keep at least one column.");
-    }
-
-    try {
       db.exec(
         `ALTER TABLE ${quoteIdentifier(tableDetail.name)} DROP COLUMN ${quoteIdentifier(
           currentColumnName
         )}`
       );
-    } catch (error) {
-      throw mapSqliteError(error);
-    }
 
-    return {
-      tableName: tableDetail.name,
-      columnName: currentColumnName,
-      deleted: true,
-    };
+      return {
+        tableName: tableDetail.name,
+        columnName: currentColumnName,
+        deleted: true,
+      };
+    });
   }
 
   previewSyntheticRows(tableName, payload = {}) {
@@ -484,14 +483,13 @@ class DataBrowserService {
   }
 
   insertSyntheticRows(tableName, payload = {}) {
-    this.connectionManager.assertWritable();
+    return withDataWrite(this.connectionManager, (db) => {
+      const tableDetail = getTableDetail(db, tableName, { includeRowCount: false });
 
-    const db = this.connectionManager.getActiveDatabase();
-    const tableDetail = getTableDetail(db, tableName, { includeRowCount: false });
+      assertDataTableWritable(tableDetail);
 
-    assertDataTableWritable(tableDetail);
-
-    return insertSyntheticRows(db, tableDetail, payload);
+      return insertSyntheticRows(db, tableDetail, payload);
+    });
   }
 
   analyzeTable(tableName) {

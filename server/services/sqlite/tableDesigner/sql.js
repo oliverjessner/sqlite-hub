@@ -1,8 +1,15 @@
-const { quoteIdentifier, quoteIdentifierList } = require("../../../utils/identifier");
+const { assertValidIdentifier } = require("../../../utils/identifier");
 const { normalizeSqlFragment } = require("./validation");
 
-function buildColumnDefinition(column) {
-  const parts = [quoteIdentifier(column.name)];
+// SQLite cannot bind an identifier in DDL. Bind it to SQLite's %w formatter
+// and use only its double-quoted output for table and column names.
+function identifierQuoter(db) {
+  const statement = db.prepare(`SELECT printf('"%w"', ?)`).pluck();
+  return (name) => statement.get(assertValidIdentifier(name));
+}
+
+function buildColumnDefinition(column, quote) {
+  const parts = [quote(column.name)];
   const type = normalizeSqlFragment(column.type);
   const defaultValue = normalizeSqlFragment(column.defaultValue);
 
@@ -28,7 +35,7 @@ function buildColumnDefinition(column) {
 
   if (column.referencesTable && column.referencesColumn) {
     parts.push(
-      `REFERENCES ${quoteIdentifier(column.referencesTable)}(${quoteIdentifier(column.referencesColumn)})`
+      `REFERENCES ${quote(column.referencesTable)}(${quote(column.referencesColumn)})`
     );
   }
 
@@ -57,43 +64,47 @@ function buildCheckConstraintSql(constraint) {
   return normalizeCheckExpressionSql(constraint.expression);
 }
 
-function buildCreateTableSql(draft) {
+function buildCreateTableSql(db, draft) {
+  const quote = identifierQuoter(db);
   const columnSql = draft.columns
     .filter((column) => !column.deleted)
-    .map((column) => `  ${buildColumnDefinition(column)}`);
+    .map((column) => `  ${buildColumnDefinition(column, quote)}`);
   const checkSql = (draft.checkConstraints ?? [])
     .map(buildCheckConstraintSql)
     .filter(Boolean)
     .map((constraintSql) => `  ${constraintSql}`);
   const definitionSql = [...columnSql, ...checkSql].join(",\n");
 
-  return `CREATE TABLE ${quoteIdentifier(draft.tableName)} (\n${definitionSql}\n);`;
+  return `CREATE TABLE ${quote(draft.tableName)} (\n${definitionSql}\n);`;
 }
 
-function buildAlterTableRenameSql(fromName, toName) {
+function buildAlterTableRenameSql(db, fromName, toName) {
+  const quote = identifierQuoter(db);
   return [
     "ALTER TABLE",
-    quoteIdentifier(fromName),
+    quote(fromName),
     "RENAME TO",
-    quoteIdentifier(toName),
+    quote(toName),
   ].join(" ") + ";";
 }
 
-function buildAlterTableAddColumnSql(tableName, column) {
+function buildAlterTableAddColumnSql(db, tableName, column) {
+  const quote = identifierQuoter(db);
   return [
     "ALTER TABLE",
-    quoteIdentifier(tableName),
+    quote(tableName),
     "ADD COLUMN",
-    buildColumnDefinition(column),
+    buildColumnDefinition(column, quote),
   ].join(" ") + ";";
 }
 
-function buildInsertRowsSql(tableName, columns) {
+function buildInsertRowsSql(db, tableName, columns) {
+  const quote = identifierQuoter(db);
   const placeholders = columns.map(() => "?").join(", ");
   return [
     "INSERT INTO",
-    quoteIdentifier(tableName),
-    "(" + quoteIdentifierList(columns) + ")",
+    quote(tableName),
+    "(" + columns.map(quote).join(", ") + ")",
     "VALUES",
     "(" + placeholders + ");",
   ].join(" ");
@@ -102,7 +113,6 @@ function buildInsertRowsSql(tableName, columns) {
 module.exports = {
   buildAlterTableAddColumnSql,
   buildAlterTableRenameSql,
-  buildColumnDefinition,
   buildCreateTableSql,
   buildInsertRowsSql,
 };

@@ -6390,7 +6390,11 @@ export async function submitImportSql(payload) {
         const { skipSafety, ...requestPayload } = payload ?? {};
         const response = await api.importSql(requestPayload);
         closeModalInternal();
-        pushToast(response.message || 'SQL dump imported.', 'success');
+        if (response.warnings?.length) {
+            pushToast(response.warnings.join(' '), 'alert');
+        } else {
+            pushToast(response.message || 'SQL dump imported.', 'success');
+        }
         await refreshConnectionsState();
         invalidateDatabaseCaches();
         return response.data;
@@ -7013,7 +7017,11 @@ export async function executeCurrentQuery(options = {}) {
         }
         await refreshQueryHistoryState();
         if (!isCurrent()) return false;
-        pushToast(response.message || `Executed ${response.data.statementCount} SQL statement(s).`, 'success');
+        if (response.warnings?.length) {
+            pushToast(response.warnings.join(' '), 'alert');
+        } else {
+            pushToast(response.message || `Executed ${response.data.statementCount} SQL statement(s).`, 'success');
+        }
         return true;
     } catch (error) {
         if (!isCurrent()) return false;

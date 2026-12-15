@@ -58,6 +58,7 @@ function createSqlRouter({ appStateStore, chartImageService, connectionManager, 
         successResponse({
           message: "SQL executed successfully.",
           data: result,
+          warnings: result.warnings,
           timingMs: result.timingMs,
         })
       );

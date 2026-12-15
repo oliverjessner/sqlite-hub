@@ -1,6 +1,6 @@
 const { mapSqliteError, ValidationError } = require("../../utils/errors");
-const { quoteIdentifier } = require("../../utils/identifier");
 const { getTableDetail } = require("./introspection");
+const { withWriteTransaction } = require("./writeTransaction");
 const { analyzeTableDesignerChanges } = require("./tableDesigner/changeAnalysis");
 const {
   SUPPORTED_TABLE_DESIGNER_TYPES,
@@ -71,6 +71,39 @@ function coerceImportedCellValue(column, value) {
   return textValue;
 }
 
+function insertImportedRows(db, draft) {
+  const importRows = getImportedRows(draft);
+
+  if (!draft.fillImportedRows || !importRows.length) {
+    return;
+  }
+
+  const importedColumns = getImportedFillColumns(draft);
+
+  if (!importedColumns.length) {
+    return;
+  }
+
+  const insertStatement = db.prepare(
+    buildInsertRowsSql(
+      db,
+      draft.tableName,
+      importedColumns.map((column) => column.name)
+    )
+  );
+
+  importRows.forEach((row, index) => {
+    const result = insertStatement.run(
+      importedColumns.map((column) =>
+        coerceImportedCellValue(column, row[column.importedValueIndex])
+      )
+    );
+    if (result.changes !== 1) {
+      throw new ValidationError(`Imported row ${index + 1} was not inserted.`);
+    }
+  });
+}
+
 function normalizeCheckExpressionSql(expression) {
   const normalized = String(expression ?? "").trim();
 
@@ -129,98 +162,65 @@ class TableDesignerService {
 
     const db = this.connectionManager.getActiveDatabase();
     const draft = normalizeDraftPayload(payload.draft ?? payload);
-    const catalogTables = listDesignerTables(db);
-    const originalDraft =
-      draft.mode === "edit"
-        ? buildTableDesignerDraft(
-            getTableDetail(db, draft.originalTableName, { includeRowCount: false })
-          )
-        : null;
-
-    validateTableDesignerDraft(draft, {
-      catalogTables,
-      originalDraft,
-    });
-
-    const analysis = analyzeTableDesignerChanges({ draft, originalDraft });
-
-    if (!analysis.dirty) {
-      return {
-        savedTableName: draft.mode === "edit" ? draft.originalTableName : draft.tableName,
-        executedSql: [],
-        draft: originalDraft ?? draft,
-        tables: catalogTables,
-      };
-    }
-
-    if (!analysis.executable) {
-      throw new ValidationError(
-        "This schema change set would require a SQLite table rebuild. Table Designer v2 keeps the SQL preview available but will not execute those changes automatically.",
-        {
-          code: "TABLE_DESIGNER_REBUILD_REQUIRED",
-          warnings: analysis.warnings,
-        }
-      );
-    }
-
-    const executeStatements = db.transaction((statements) => {
-      statements.forEach((statement) => {
-        db.exec(statement);
-      });
-    });
-
-    const executeCreateWithImport = db.transaction((nextDraft) => {
-      db.exec(buildCreateTableSql(nextDraft));
-
-      const importRows = getImportedRows(nextDraft);
-
-      if (!nextDraft.fillImportedRows || !importRows.length) {
-        return;
-      }
-
-      const importedColumns = getImportedFillColumns(nextDraft);
-
-      if (!importedColumns.length) {
-        return;
-      }
-
-      const insertStatement = db.prepare(
-        buildInsertRowsSql(
-          nextDraft.tableName,
-          importedColumns.map((column) => column.name)
-        )
-      );
-
-      importRows.forEach((row) => {
-        insertStatement.run(
-          importedColumns.map((column) =>
-            coerceImportedCellValue(column, row[column.importedValueIndex])
-          )
-        );
-      });
-    });
 
     try {
-      if (draft.mode === "create") {
-        executeCreateWithImport(draft);
-      } else {
-        executeStatements(analysis.statements);
-      }
+      return withWriteTransaction(db, () => {
+        const catalogTables = listDesignerTables(db);
+        const originalDraft =
+          draft.mode === "edit"
+            ? buildTableDesignerDraft(
+                getTableDetail(db, draft.originalTableName, { includeRowCount: false })
+              )
+            : null;
+
+        validateTableDesignerDraft(draft, {
+          catalogTables,
+          originalDraft,
+        });
+
+        const analysis = analyzeTableDesignerChanges({ db, draft, originalDraft });
+
+        if (!analysis.dirty) {
+          return {
+            savedTableName: draft.mode === "edit" ? draft.originalTableName : draft.tableName,
+            executedSql: [],
+            draft: originalDraft ?? draft,
+            tables: catalogTables,
+          };
+        }
+
+        if (!analysis.executable) {
+          throw new ValidationError(
+            "This schema change set would require a SQLite table rebuild. Table Designer v2 keeps the SQL preview available but will not execute those changes automatically.",
+            {
+              code: "TABLE_DESIGNER_REBUILD_REQUIRED",
+              warnings: analysis.warnings,
+            }
+          );
+        }
+
+        for (const statement of analysis.statements) {
+          db.prepare(statement).run();
+        }
+        if (draft.mode === "create") {
+          insertImportedRows(db, draft);
+        }
+
+        const savedTableName = draft.tableName;
+        const nextDraft = buildTableDesignerDraft(
+          getTableDetail(db, savedTableName, { includeRowCount: false })
+        );
+
+        return {
+          savedTableName,
+          executedSql: analysis.statements,
+          draft: nextDraft,
+          tables: listDesignerTables(db),
+        };
+      });
     } catch (error) {
       throw mapSqliteError(error);
     }
-
-    const savedTableName = draft.tableName;
-    const nextDraft = buildTableDesignerDraft(
-      getTableDetail(db, savedTableName, { includeRowCount: false })
-    );
-
-    return {
-      savedTableName,
-      executedSql: analysis.statements,
-      draft: nextDraft,
-      tables: listDesignerTables(db),
-    };
   }
 
   validateCheckExpression(payload = {}) {
@@ -258,24 +258,16 @@ class TableDesignerService {
         },
       ],
     };
-    const createSql = buildCreateTableSql(tempDraft).replace(/^CREATE TABLE\s+/i, "CREATE TEMP TABLE ");
-    const dropSql = `DROP TABLE IF EXISTS ${quoteIdentifier(tempTableName)};`;
+    const createSql = buildCreateTableSql(db, tempDraft).replace(/^CREATE TABLE\s+/i, "CREATE TEMP TABLE ");
 
     try {
-      db.exec(dropSql);
-      db.exec(createSql);
-      db.exec(dropSql);
+      // SQLite resolves CHECK expressions at prepare time, without changing the temp schema.
+      db.prepare(createSql);
       return {
         valid: true,
         generatedSql: normalizeCheckExpressionSql(expression),
       };
     } catch (error) {
-      try {
-        db.exec(dropSql);
-      } catch {
-        // Ignore cleanup failures; the validation error below is the useful signal.
-      }
-
       throw mapSqliteError(error);
     }
   }

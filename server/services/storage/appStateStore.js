@@ -3,6 +3,7 @@ const crypto = require('node:crypto');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const Database = require('better-sqlite3');
+const { withWriteTransaction } = require('../sqlite/writeTransaction');
 const { ConflictError, NotFoundError, ValidationError } = require('../../utils/errors');
 const { resolvePathInsideDirectory, resolveUserPath } = require('../../utils/fileValidation');
 const {
@@ -467,20 +468,26 @@ class AppStateStore {
         fs.mkdirSync(this.logoDirectory, { recursive: true });
 
         this.db = new Database(this.filePath, { fileMustExist: Boolean(options.alreadyInitialized) });
-        this.configureDatabase();
-        // The HTTP runtime owns schema setup and migrations. Workers only need a second handle.
-        if (options.alreadyInitialized) return;
+        try {
+            this.configureDatabase();
+            // The HTTP runtime owns schema setup and migrations. Workers only need a second handle.
+            if (options.alreadyInitialized) return;
 
-        this.ensureSchema();
-        this.seedDefaultSettings();
+            withWriteTransaction(this.db, () => {
+                this.ensureSchema();
+                this.seedDefaultSettings();
 
-        const importedLegacyDatabase = this.importFirstLegacyDatabase();
+                // Legacy imports have their own savepoints so a failed source can be skipped safely.
+                if (!this.importFirstLegacyDatabase() && this.shouldImportLegacyState()) {
+                    this.tryImportLegacyState();
+                }
 
-        if (!importedLegacyDatabase && this.shouldImportLegacyState()) {
-            this.tryImportLegacyState();
+                this.migrateSettings();
+            });
+        } catch (error) {
+            this.db.close();
+            throw error;
         }
-
-        this.migrateSettings();
     }
 
     configureDatabase() {
@@ -802,7 +809,7 @@ class AppStateStore {
             return;
         }
 
-        this.db.transaction(() => this.db.exec(`
+        withWriteTransaction(this.db, () => this.db.exec(`
       DROP TABLE IF EXISTS access_log_source_migration;
       DROP INDEX IF EXISTS idx_access_log_started;
       DROP INDEX IF EXISTS idx_access_log_source_started;
@@ -861,7 +868,7 @@ class AppStateStore {
 
       CREATE INDEX IF NOT EXISTS idx_access_log_database_started
       ON access_log(database_key, started_at DESC, id DESC);
-    `))();
+    `));
     }
 
     ensureQueryRunsSchema() {
@@ -1031,7 +1038,7 @@ class AppStateStore {
         logoPath = excluded.logoPath
     `);
 
-        this.db.transaction(() => {
+        withWriteTransaction(this.db, () => {
             for (const [key, value] of Object.entries(legacyState.settings ?? {})) {
                 if (REMOVED_SETTING_KEYS.has(key)) {
                     continue;
@@ -1057,7 +1064,7 @@ class AppStateStore {
 
             this.setMetaValue('activeConnectionId', legacyState.activeConnectionId ?? null);
             this.setMetaValue('legacyImportSource', path.relative(path.dirname(this.filePath), sourcePath));
-        })();
+        });
     }
 
     importFirstLegacyDatabase() {
@@ -1141,7 +1148,7 @@ class AppStateStore {
       WHERE database_key = ?
     `);
 
-        this.db.transaction(() => {
+        withWriteTransaction(this.db, () => {
             for (const row of rows) {
                 const parsedConfig = this.parseStoredValue(row.config_json);
                 const normalizedConfig = normalizeMediaTaggingConfigRecord(
@@ -1161,7 +1168,7 @@ class AppStateStore {
                     row.database_key,
                 );
             }
-        })();
+        });
     }
 
     buildMediaTaggingConfigRecord(row = {}) {
@@ -1230,13 +1237,15 @@ class AppStateStore {
     }
 
     patchMcpStatus(patch, defaultStatus = {}) {
-        return this.setMcpStatus(
-            {
-                ...this.getMcpStatus(defaultStatus),
-                ...(patch && typeof patch === 'object' && !Array.isArray(patch) ? patch : {}),
-            },
-            defaultStatus,
-        );
+        return withWriteTransaction(this.db, () => {
+            return this.setMcpStatus(
+                {
+                    ...this.getMcpStatus(defaultStatus),
+                    ...(patch && typeof patch === 'object' && !Array.isArray(patch) ? patch : {}),
+                },
+                defaultStatus,
+            );
+        });
     }
 
     normalizeQueryHistoryText(value) {
@@ -1569,7 +1578,7 @@ class AppStateStore {
 
     recordQueryExecution(entry = {}) {
         // Reserve the write before reading history so a concurrent UI update cannot invalidate the snapshot.
-        return this.db.transaction(() => this.recordQueryExecutionInTransaction(entry)).immediate();
+        return withWriteTransaction(this.db, () => this.recordQueryExecutionInTransaction(entry));
     }
 
     createStoredQuery({ databaseKey, rawSql, title, notes } = {}) {
@@ -1596,7 +1605,7 @@ class AppStateStore {
         const destructive = isDestructiveQuery(normalizedRawSql) ? 1 : 0;
         const timestamp = new Date().toISOString();
 
-        return this.db.transaction(() => {
+        return withWriteTransaction(this.db, () => {
             const existing = this.db
                 .prepare(
                     `
@@ -1678,7 +1687,7 @@ class AppStateStore {
                 created: true,
                 query: this.getQueryHistoryItemById(insertResult.lastInsertRowid, normalizedDatabaseKey),
             };
-        })();
+        });
     }
 
     recordQueryExecutionInTransaction({
@@ -2205,38 +2214,40 @@ class AppStateStore {
         const errorMessage = normalizeAccessLogText(entry.errorMessage);
         const metadataJson = normalizeAccessLogMetadata(entry.metadata);
 
-        const result = this.db
-            .prepare(
-                `
-        INSERT INTO access_log (
-          source,
-          action,
-          database_key,
-          target_type,
-          target_name,
-          status,
-          started_at,
-          duration_ms,
-          error_message,
-          metadata_json
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `,
+        return withWriteTransaction(this.db, () => {
+            const result = this.db
+                .prepare(
+                    `
+            INSERT INTO access_log (
+              source,
+              action,
+              database_key,
+              target_type,
+              target_name,
+              status,
+              started_at,
+              duration_ms,
+              error_message,
+              metadata_json
             )
-            .run(
-                source,
-                action,
-                databaseKey,
-                targetType,
-                targetName,
-                status,
-                startedAt,
-                durationMs,
-                errorMessage,
-                metadataJson,
-            );
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `,
+                )
+                .run(
+                    source,
+                    action,
+                    databaseKey,
+                    targetType,
+                    targetName,
+                    status,
+                    startedAt,
+                    durationMs,
+                    errorMessage,
+                    metadataJson,
+                );
 
-        return this.getAccessLogEntry(result.lastInsertRowid);
+            return this.getAccessLogEntry(result.lastInsertRowid);
+        });
     }
 
     getAccessLogEntry(logId) {
@@ -2724,13 +2735,15 @@ class AppStateStore {
             throw new ValidationError(`Query history field cannot be updated: ${fieldName}`);
         }
 
-        const result = statement.run(value, Number(historyId), normalizedDatabaseKey);
+        return withWriteTransaction(this.db, () => {
+            const result = statement.run(value, Number(historyId), normalizedDatabaseKey);
 
-        if (!result.changes) {
-            throw new NotFoundError(`Query history item not found: ${historyId}`);
-        }
+            if (!result.changes) {
+                throw new NotFoundError(`Query history item not found: ${historyId}`);
+            }
 
-        return this.getQueryHistoryItemById(historyId, normalizedDatabaseKey);
+            return this.getQueryHistoryItemById(historyId, normalizedDatabaseKey);
+        });
     }
 
     resolveUniqueQueryHistoryChartName(queryHistoryId, candidateName, { excludeChartId = null } = {}) {
@@ -2764,7 +2777,11 @@ class AppStateStore {
         }
     }
 
-    createQueryHistoryChart({
+    createQueryHistoryChart(options = {}) {
+        return withWriteTransaction(this.db, () => this.#insertQueryHistoryChart(options));
+    }
+
+    #insertQueryHistoryChart({
         queryHistoryId,
         name,
         chartType,
@@ -2810,7 +2827,11 @@ class AppStateStore {
         return this.getQueryHistoryChartById(insertResult.lastInsertRowid);
     }
 
-    updateQueryHistoryChart(
+    updateQueryHistoryChart(chartId, changes = {}) {
+        return withWriteTransaction(this.db, () => this.#applyQueryHistoryChartChanges(chartId, changes));
+    }
+
+    #applyQueryHistoryChartChanges(
         chartId,
         { name, chartType, config, resultColumns, tableVisible, databaseKey = null } = {},
     ) {
@@ -2873,15 +2894,17 @@ class AppStateStore {
     }
 
     deleteQueryHistoryChart(chartId, databaseKey = null) {
-        this.getQueryHistoryChartForDatabase(chartId, databaseKey);
+        return withWriteTransaction(this.db, () => {
+            this.getQueryHistoryChartForDatabase(chartId, databaseKey);
 
-        const result = this.db.prepare('DELETE FROM query_history_chart WHERE id = ?').run(Number(chartId));
+            const result = this.db.prepare('DELETE FROM query_history_chart WHERE id = ?').run(Number(chartId));
 
-        if (!result.changes) {
-            throw new NotFoundError(`Query history chart not found: ${chartId}`);
-        }
+            if (!result.changes) {
+                throw new NotFoundError(`Query history chart not found: ${chartId}`);
+            }
 
-        return true;
+            return true;
+        });
     }
 
     toggleFavorite(historyId, nextValue, databaseKey) {
@@ -2890,6 +2913,25 @@ class AppStateStore {
 
     toggleSaved(historyId, nextValue, databaseKey) {
         return this.updateQueryHistoryField(historyId, 'is_saved', nextValue ? 1 : 0, databaseKey);
+    }
+
+    saveQueryHistoryItem(historyId, title, databaseKey) {
+        const normalizedDatabaseKey = this.normalizeQueryHistoryText(databaseKey);
+        if (!normalizedDatabaseKey) {
+            throw new ValidationError('Query history update requires a database key.');
+        }
+
+        return withWriteTransaction(this.db, () => {
+            const result = this.db
+                .prepare('UPDATE query_history SET title = ?, is_saved = 1 WHERE id = ? AND database_key = ?')
+                .run(this.normalizeQueryHistoryText(title), Number(historyId), normalizedDatabaseKey);
+
+            if (!result.changes) {
+                throw new NotFoundError(`Query history item not found: ${historyId}`);
+            }
+
+            return this.getQueryHistoryItemById(historyId, normalizedDatabaseKey);
+        });
     }
 
     renameQuery(historyId, title, databaseKey) {
@@ -2907,15 +2949,17 @@ class AppStateStore {
             throw new ValidationError('Query history delete requires a database key.');
         }
 
-        const result = this.db
-            .prepare('DELETE FROM query_history WHERE id = ? AND database_key = ?')
-            .run(Number(historyId), normalizedDatabaseKey);
+        return withWriteTransaction(this.db, () => {
+            const result = this.db
+                .prepare('DELETE FROM query_history WHERE id = ? AND database_key = ?')
+                .run(Number(historyId), normalizedDatabaseKey);
 
-        if (!result.changes) {
-            throw new NotFoundError(`Query history item not found: ${historyId}`);
-        }
+            if (!result.changes) {
+                throw new NotFoundError(`Query history item not found: ${historyId}`);
+            }
 
-        return true;
+            return true;
+        });
     }
 
     clearQueryHistoryForDatabase(databaseKey) {
@@ -2925,7 +2969,9 @@ class AppStateStore {
             return 0;
         }
 
-        return this.db.prepare('DELETE FROM query_history WHERE database_key = ?').run(normalizedDatabaseKey).changes;
+        return withWriteTransaction(this.db, () =>
+            this.db.prepare('DELETE FROM query_history WHERE database_key = ?').run(normalizedDatabaseKey).changes,
+        );
     }
 
     clearRecentQueryHistoryForDatabase(databaseKey) {
@@ -2935,9 +2981,11 @@ class AppStateStore {
             return 0;
         }
 
-        return this.db
-            .prepare('DELETE FROM query_history WHERE database_key = ? AND is_saved = 0')
-            .run(normalizedDatabaseKey).changes;
+        return withWriteTransaction(this.db, () =>
+            this.db
+                .prepare('DELETE FROM query_history WHERE database_key = ? AND is_saved = 0')
+                .run(normalizedDatabaseKey).changes,
+        );
     }
 
     decorateBackupRow(row = {}) {
@@ -3088,6 +3136,10 @@ class AppStateStore {
     }
 
     createBackupRecord(record = {}) {
+        return withWriteTransaction(this.db, () => this.#insertBackupRecord(record));
+    }
+
+    #insertBackupRecord(record = {}) {
         this.db
             .prepare(
                 `
@@ -3145,6 +3197,10 @@ class AppStateStore {
     }
 
     updateBackupRecord(backupId, changes = {}) {
+        return withWriteTransaction(this.db, () => this.#applyBackupRecordChanges(backupId, changes));
+    }
+
+    #applyBackupRecordChanges(backupId, changes = {}) {
         const backup = this.getBackup(backupId);
 
         if (!backup) {
@@ -3210,17 +3266,24 @@ class AppStateStore {
     }
 
     deleteBackupRecord(backupId) {
-        const backup = this.getBackup(backupId);
+        return withWriteTransaction(this.db, () => {
+            const backup = this.getBackup(backupId);
 
-        if (!backup) {
-            throw new NotFoundError(`Backup not found: ${backupId}`);
-        }
+            if (!backup) {
+                throw new NotFoundError(`Backup not found: ${backupId}`);
+            }
 
-        this.db.prepare('DELETE FROM backups WHERE id = ?').run(backup.id);
-        return backup;
+            this.db.prepare('DELETE FROM backups WHERE id = ?').run(backup.id);
+            return backup;
+        });
     }
 
     trimRecentConnections() {
+        const logos = withWriteTransaction(this.db, () => this.#trimRecentConnections());
+        this.#deleteUnusedConnectionLogos(logos);
+    }
+
+    #trimRecentConnections() {
         const maxRecentConnections = Number(
             this.getSettings().maxRecentConnections ?? DEFAULT_STATE.settings.maxRecentConnections,
         );
@@ -3237,7 +3300,7 @@ class AppStateStore {
             .all(maxRecentConnections);
 
         if (!staleRows.length) {
-            return;
+            return [];
         }
 
         const activeConnectionId = this.getActiveConnectionId();
@@ -3250,9 +3313,22 @@ class AppStateStore {
             this.setMetaValue('activeConnectionId', null);
         }
 
-        staleRows.forEach(row => {
-            this.deleteConnectionLogo(row.logoPath);
-        });
+        return staleRows.map(row => row.logoPath);
+    }
+
+    #deleteUnusedConnectionLogos(logoPaths) {
+        // A released savepoint can still roll back. Never remove a file before the outer commit.
+        if (this.db.inTransaction) return;
+
+        for (const logoPath of new Set(logoPaths.filter(Boolean))) {
+            try {
+                const used = this.db.prepare('SELECT 1 FROM recent_connections WHERE logoPath = ?').get(logoPath);
+                if (!used) this.deleteConnectionLogo(logoPath);
+            } catch (error) {
+                // Cleanup cannot undo a commit. Do not make the caller discard the newly persisted logo.
+                console.warn(`Could not remove unused connection logo: ${error.message}`);
+            }
+        }
     }
 
     getState() {
@@ -3435,10 +3511,10 @@ class AppStateStore {
     }
 
     setConnectionTags(connectionId, tagNames = []) {
-        const normalizedConnectionId = this.assertRecentConnectionExists(connectionId);
-        const normalizedTagNames = normalizeConnectionTagNames(tagNames);
+        return withWriteTransaction(this.db, () => {
+            const normalizedConnectionId = this.assertRecentConnectionExists(connectionId);
+            const normalizedTagNames = normalizeConnectionTagNames(tagNames);
 
-        this.db.transaction(() => {
             this.db.prepare('DELETE FROM connection_tags WHERE connectionId = ?').run(normalizedConnectionId);
 
             for (const tagName of normalizedTagNames) {
@@ -3453,128 +3529,53 @@ class AppStateStore {
                     )
                     .run(normalizedConnectionId, tag.id);
             }
-        })();
 
-        return this.getConnectionTags(normalizedConnectionId);
+            return this.getConnectionTags(normalizedConnectionId);
+        });
     }
 
     addConnectionTag(connectionId, tagName) {
-        const normalizedConnectionId = this.assertRecentConnectionExists(connectionId);
-        const tag = this.getOrCreateConnectionTag(tagName);
+        return withWriteTransaction(this.db, () => {
+            const normalizedConnectionId = this.assertRecentConnectionExists(connectionId);
+            const tag = this.getOrCreateConnectionTag(tagName);
 
-        this.db
-            .prepare(
-                `
-          INSERT OR IGNORE INTO connection_tags (connectionId, tagId)
-          VALUES (?, ?)
-        `,
-            )
-            .run(normalizedConnectionId, tag.id);
-
-        return this.getConnectionTags(normalizedConnectionId);
-    }
-
-    removeConnectionTag(connectionId, tagId) {
-        const normalizedConnectionId = this.assertRecentConnectionExists(connectionId);
-
-        this.db
-            .prepare(
-                `
-          DELETE FROM connection_tags
-          WHERE connectionId = ? AND tagId = ?
-        `,
-            )
-            .run(normalizedConnectionId, Number(tagId));
-
-        return this.getConnectionTags(normalizedConnectionId);
-    }
-
-    deleteConnectionTag(tagId) {
-        const result = this.db.prepare('DELETE FROM tags WHERE id = ?').run(Number(tagId));
-
-        return result.changes > 0;
-    }
-
-    upsertRecentConnection(connection, options = {}) {
-        const makeActive = options.makeActive !== false;
-        const existing = this.getRecentConnections().find(entry => entry.id === connection.id);
-        const nextLogoPath = this.normalizeLogoPath(connection.logoPath);
-
-        this.db.transaction(() => {
             this.db
                 .prepare(
                     `
-          INSERT INTO recent_connections (
-            id,
-            label,
-            path,
-            lastOpenedAt,
-            lastModifiedAt,
-            sizeBytes,
-            readOnly,
-            logoPath
-          )
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT(id) DO UPDATE SET
-            label = excluded.label,
-            path = excluded.path,
-            lastOpenedAt = excluded.lastOpenedAt,
-            lastModifiedAt = excluded.lastModifiedAt,
-            sizeBytes = excluded.sizeBytes,
-            readOnly = excluded.readOnly,
-            logoPath = excluded.logoPath
-        `,
+              INSERT OR IGNORE INTO connection_tags (connectionId, tagId)
+              VALUES (?, ?)
+            `,
                 )
-                .run(
-                    connection.id,
-                    connection.label,
-                    connection.path,
-                    connection.lastOpenedAt,
-                    connection.lastModifiedAt ?? null,
-                    connection.sizeBytes ?? null,
-                    connection.readOnly ? 1 : 0,
-                    nextLogoPath,
-                );
+                .run(normalizedConnectionId, tag.id);
 
-            if (makeActive) {
-                this.setMetaValue('activeConnectionId', connection.id);
-            }
-
-            this.trimRecentConnections();
-        })();
-
-        if (this.normalizeLogoPath(existing?.logoPath) !== nextLogoPath) {
-            this.deleteConnectionLogo(existing?.logoPath);
-        }
-
-        return this.getRecentConnections();
+            return this.getConnectionTags(normalizedConnectionId);
+        });
     }
 
-    removeRecentConnection(id) {
-        const existing = this.getRecentConnections().find(connection => connection.id === id);
+    removeConnectionTag(connectionId, tagId) {
+        return withWriteTransaction(this.db, () => {
+            const normalizedConnectionId = this.assertRecentConnectionExists(connectionId);
 
-        this.db.transaction(() => {
-            this.db.prepare('DELETE FROM recent_connections WHERE id = ?').run(id);
+            this.db
+                .prepare(
+                    `
+              DELETE FROM connection_tags
+              WHERE connectionId = ? AND tagId = ?
+            `,
+                )
+                .run(normalizedConnectionId, Number(tagId));
 
-            if (this.getActiveConnectionId() === id) {
-                this.setMetaValue('activeConnectionId', null);
-            }
-        })();
-
-        this.deleteConnectionLogo(existing?.logoPath);
-
-        return this.getRecentConnections();
+            return this.getConnectionTags(normalizedConnectionId);
+        });
     }
 
-    updateRecentConnection(id, updater) {
-        const existing = this.getRecentConnections().find(connection => connection.id === id);
+    deleteConnectionTag(tagId) {
+        return withWriteTransaction(this.db, () =>
+            this.db.prepare('DELETE FROM tags WHERE id = ?').run(Number(tagId)).changes > 0,
+        );
+    }
 
-        if (!existing) {
-            return this.getRecentConnections();
-        }
-
-        const nextConnection = updater(structuredClone(existing)) ?? existing;
-
+    #writeRecentConnection(connection, tags) {
         this.db
             .prepare(
                 `
@@ -3600,21 +3601,74 @@ class AppStateStore {
       `,
             )
             .run(
-                nextConnection.id,
-                nextConnection.label,
-                nextConnection.path,
-                nextConnection.lastOpenedAt ?? existing.lastOpenedAt,
-                nextConnection.lastModifiedAt ?? null,
-                nextConnection.sizeBytes ?? null,
-                nextConnection.readOnly ? 1 : 0,
-                this.normalizeLogoPath(nextConnection.logoPath),
+                connection.id,
+                connection.label,
+                connection.path,
+                connection.lastOpenedAt,
+                connection.lastModifiedAt ?? null,
+                connection.sizeBytes ?? null,
+                connection.readOnly ? 1 : 0,
+                this.normalizeLogoPath(connection.logoPath),
             );
 
-        if (this.normalizeLogoPath(nextConnection.logoPath) !== this.normalizeLogoPath(existing.logoPath)) {
-            this.deleteConnectionLogo(existing.logoPath);
+        if (Array.isArray(tags)) {
+            this.setConnectionTags(connection.id, tags);
         }
+    }
 
-        return this.getRecentConnections();
+    upsertRecentConnection(connection, options = {}) {
+        const { connections, logos } = withWriteTransaction(this.db, () => {
+            const previous = this.db.prepare('SELECT logoPath FROM recent_connections WHERE id = ?').get(connection.id);
+            this.#writeRecentConnection(connection, options.tags);
+            if (options.makeActive !== false) {
+                this.setMetaValue('activeConnectionId', connection.id);
+            }
+
+            const logos = this.#trimRecentConnections();
+            if (previous?.logoPath !== connection.logoPath) logos.push(previous?.logoPath);
+            return { connections: this.getRecentConnections(), logos };
+        });
+
+        this.#deleteUnusedConnectionLogos(logos);
+        return connections;
+    }
+
+    removeRecentConnection(id) {
+        const { connections, logoPath } = withWriteTransaction(this.db, () => {
+            const previous = this.db.prepare('SELECT logoPath FROM recent_connections WHERE id = ?').get(id);
+            this.db.prepare('DELETE FROM recent_connections WHERE id = ?').run(id);
+
+            if (this.getActiveConnectionId() === id) {
+                this.setMetaValue('activeConnectionId', null);
+            }
+
+            return { connections: this.getRecentConnections(), logoPath: previous?.logoPath };
+        });
+
+        this.#deleteUnusedConnectionLogos([logoPath]);
+        return connections;
+    }
+
+    updateRecentConnection(id, updater, options = {}) {
+        const { connections, logoPath } = withWriteTransaction(this.db, () => {
+            const recent = this.getRecentConnections();
+            const existing = recent.find(connection => connection.id === id);
+            if (!existing) return { connections: recent };
+
+            const next = updater(structuredClone(existing)) ?? existing;
+            this.#writeRecentConnection(
+                { ...next, lastOpenedAt: next.lastOpenedAt ?? existing.lastOpenedAt },
+                options.tags,
+            );
+
+            return {
+                connections: this.getRecentConnections(),
+                logoPath: existing.logoPath !== next.logoPath ? existing.logoPath : null,
+            };
+        });
+
+        this.#deleteUnusedConnectionLogos([logoPath]);
+        return connections;
     }
 
     getConnectionLogoUrl(logoPath) {
@@ -3657,10 +3711,10 @@ class AppStateStore {
         }
 
         const safeConnectionId = String(connectionId ?? 'connection').replace(/[^a-zA-Z0-9_-]/g, '_');
-        const storedFileName = `${safeConnectionId}-${Date.now()}.${extension}`;
+        const storedFileName = `${safeConnectionId}-${crypto.randomUUID()}.${extension}`;
         const logoFilePath = resolvePathInsideDirectory(this.logoDirectory, storedFileName, 'Connection logo path');
 
-        fs.writeFileSync(logoFilePath, buffer);
+        fs.writeFileSync(logoFilePath, buffer, { flag: 'wx' });
 
         return storedFileName;
     }
@@ -3706,8 +3760,10 @@ class AppStateStore {
     }
 
     setActiveConnectionId(id) {
-        this.setMetaValue('activeConnectionId', id ?? null);
-        return this.getActiveConnectionId();
+        return withWriteTransaction(this.db, () => {
+            this.setMetaValue('activeConnectionId', id ?? null);
+            return this.getActiveConnectionId();
+        });
     }
 
     getActiveConnectionId() {
@@ -3727,7 +3783,7 @@ class AppStateStore {
     patchSettings(partialSettings) {
         const entries = Object.entries(partialSettings ?? {});
 
-        this.db.transaction(() => {
+        return withWriteTransaction(this.db, () => {
             for (const [key, value] of entries) {
                 this.db
                     .prepare(
@@ -3739,9 +3795,9 @@ class AppStateStore {
                     )
                     .run(key, JSON.stringify(value));
             }
-        })();
 
-        return this.getSettings();
+            return this.getSettings();
+        });
     }
 
     decorateApiTokenRow(row = {}) {
@@ -3875,23 +3931,25 @@ class AppStateStore {
         const id = crypto.randomUUID();
         const createdAt = new Date().toISOString();
 
-        this.db
-            .prepare(
-                `
-          INSERT INTO api_tokens (
-            id,
-            database_key,
-            name,
-            token_hash,
-            token_prefix,
-            created_at
-          )
-          VALUES (?, ?, ?, ?, ?, ?)
-        `,
-            )
-            .run(id, normalizedDatabaseKey, name, tokenHash, tokenPrefix, createdAt);
+        return withWriteTransaction(this.db, () => {
+            this.db
+                .prepare(
+                    `
+              INSERT INTO api_tokens (
+                id,
+                database_key,
+                name,
+                token_hash,
+                token_prefix,
+                created_at
+              )
+              VALUES (?, ?, ?, ?, ?, ?)
+            `,
+                )
+                .run(id, normalizedDatabaseKey, name, tokenHash, tokenPrefix, createdAt);
 
-        return this.listApiTokens(normalizedDatabaseKey).find(token => token.id === id);
+            return this.listApiTokens(normalizedDatabaseKey).find(token => token.id === id);
+        });
     }
 
     findApiTokenByHash(tokenHash) {
@@ -4020,6 +4078,10 @@ class AppStateStore {
     }
 
     createDatabaseDocumentFolder(databaseKey, folder = {}) {
+        return withWriteTransaction(this.db, () => this.#insertDatabaseDocumentFolder(databaseKey, folder));
+    }
+
+    #insertDatabaseDocumentFolder(databaseKey, folder = {}) {
         const normalizedDatabaseKey = normalizeDocumentDatabaseKey(databaseKey);
         const name = normalizeDocumentFolderName(folder.name);
         const now = new Date().toISOString();
@@ -4160,6 +4222,10 @@ class AppStateStore {
     }
 
     createDatabaseDocument(databaseKey, document = {}) {
+        return withWriteTransaction(this.db, () => this.#insertDatabaseDocument(databaseKey, document));
+    }
+
+    #insertDatabaseDocument(databaseKey, document = {}) {
         const normalizedDatabaseKey = normalizeDocumentDatabaseKey(databaseKey);
         const filename = this.resolveUniqueDocumentFilename(
             normalizedDatabaseKey,
@@ -4197,6 +4263,10 @@ class AppStateStore {
     }
 
     updateDatabaseDocument(databaseKey, documentId, patch = {}) {
+        return withWriteTransaction(this.db, () => this.#applyDatabaseDocumentChanges(databaseKey, documentId, patch));
+    }
+
+    #applyDatabaseDocumentChanges(databaseKey, documentId, patch = {}) {
         const normalizedDatabaseKey = normalizeDocumentDatabaseKey(databaseKey);
         const existingDocument = this.getDatabaseDocument(normalizedDatabaseKey, documentId);
         const hasFilename = Object.prototype.hasOwnProperty.call(patch, 'filename');
@@ -4342,9 +4412,11 @@ class AppStateStore {
             assignments.join(', '),
         ].join(' ');
 
-        this.db.prepare(upsertSql).run(...values);
+        return withWriteTransaction(this.db, () => {
+            this.db.prepare(upsertSql).run(...values);
 
-        return this.getMediaTaggingConfig(normalizedDatabaseKey);
+            return this.getMediaTaggingConfig(normalizedDatabaseKey);
+        });
     }
 
     clearMediaTaggingConfig(databaseKey) {

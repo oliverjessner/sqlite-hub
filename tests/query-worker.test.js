@@ -38,7 +38,9 @@ test("HTTP stays responsive while SQLite waits for a lock, and does not retry th
     gate.exec("CREATE TABLE gate (id INTEGER PRIMARY KEY); BEGIN IMMEDIATE");
     // The first committed insert proves the batch started. Only this test can release the second.
     const sql = `ATTACH DATABASE '${gatePath.replaceAll("'", "''")}' AS other;
+      BEGIN;
       INSERT INTO items VALUES (1, 'started');
+      COMMIT;
       INSERT INTO other.gate VALUES (1);
       SELECT * FROM items;`;
     const running = post("/api/sql/execute", { sql });

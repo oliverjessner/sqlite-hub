@@ -1,6 +1,7 @@
 const { ValidationError, mapSqliteError } = require("../../utils/errors");
 const { assertValidIdentifier, quoteIdentifier } = require("../../utils/identifier");
 const { normalizeColumnValues, getMcpWritableTable } = require("./mcpWriteGuards");
+const { withWriteTransaction } = require("./writeTransaction");
 
 const MAX_INSERT_ROWS = 1000;
 
@@ -25,7 +26,7 @@ function insertRows(db, tableName, rows) {
     db.pragma("foreign_keys = ON");
     // Hold the write lock while checking the schema and inserting. A concurrent
     // schema change must not introduce a trigger after the checks below.
-    return db.transaction(() => {
+    return withWriteTransaction(db, () => {
       const { table, columns: tableColumns } = getMcpWritableTable(db, tableName, "INSERT");
       const columns = new Set(tableColumns.filter((column) => column.hidden === 0).map((column) => column.name));
       const statements = new Map();
@@ -52,7 +53,7 @@ function insertRows(db, tableName, rows) {
       }
 
       return { tableName: table.name, insertedRowCount: normalizedRows.length, lastInsertRowids };
-    }).immediate();
+    });
   } catch (error) {
     throw mapSqliteError(error);
   }
