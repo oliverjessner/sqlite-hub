@@ -29,8 +29,17 @@ jobs:
             - name: Build
               run: npm run build
 
-            - name: Test
+            - name: Run Node tests including migrations
               run: npm test
+
+            - name: Install Chromium for browser tests
+              run: npx playwright install --with-deps --only-shell chromium
+
+            - name: Test the browser UI
+              run: npm run test:browser
+
+            - name: Test the packaged installation
+              run: npm run test:install
 
             - name: Dependency audit
               run: npm run audit
