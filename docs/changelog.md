@@ -1,4 +1,4 @@
-# v2.8.0
+# v3.0.0
 
 - Preserved earlier editor work on failed commits, rejected unfinished CLI and API transactions, checked SQL dump savepoints and foreign keys, and blocked writes through chart and query exports.
 - Added automated Chromium, app-state migration and packaged npm installation tests to CI.
