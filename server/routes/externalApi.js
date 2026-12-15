@@ -322,6 +322,7 @@ function createExternalApiRouter({
         successResponse({
           message: "SQL executed successfully.",
           data: result,
+          warnings: result.warnings,
           metadata: {
             databaseId,
             stored: Boolean(result.storedQuery),
@@ -520,6 +521,7 @@ function createExternalApiRouter({
         successResponse({
           message: "Saved query executed successfully.",
           data: result,
+          warnings: result.warnings,
           metadata: {
             databaseId: req.params.databaseId,
             query,

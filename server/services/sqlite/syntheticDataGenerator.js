@@ -1,6 +1,7 @@
 const { randomUUID } = require("node:crypto");
 const { ValidationError } = require("../../utils/errors");
 const { quoteIdentifier } = require("../../utils/identifier");
+const { withWriteTransaction } = require("./writeTransaction");
 
 const DEFAULT_ROW_COUNT = 100;
 const MAX_ROW_COUNT = 10000;
@@ -668,53 +669,31 @@ function buildSyntheticRows(db, tableDetail, payload = {}, options = {}) {
 function insertSyntheticRows(db, tableDetail, payload = {}) {
   const rowCount = normalizeRowCount(payload.rowCount);
   const mappings = normalizeMappings(tableDetail, payload.mappings);
-  const foreignKeyPools = resolveForeignKeyPools(db, mappings);
-  const context = { foreignKeyPools };
-  const insertMappings = mappings.filter((mapping) => shouldInsertMapping(mapping, context));
-
-  if (!insertMappings.length) {
-    const insertDefault = db.prepare(
-      ["INSERT INTO", quoteIdentifier(tableDetail.name), "DEFAULT VALUES"].join(" ")
+  return withWriteTransaction(db, () => {
+    const context = { foreignKeyPools: resolveForeignKeyPools(db, mappings) };
+    const insertMappings = mappings.filter((mapping) => shouldInsertMapping(mapping, context));
+    const columnNames = insertMappings.map((mapping) => mapping.columnName);
+    const valuesClause = columnNames.length
+      ? `(${columnNames.map(quoteIdentifier).join(", ")}) VALUES (${columnNames.map(() => "?").join(", ")})`
+      : "DEFAULT VALUES";
+    const statement = db.prepare(
+      ["INSERT INTO", quoteIdentifier(tableDetail.name), valuesClause].join(" ")
     );
-    const insertManyDefaults = db.transaction(() => {
-      for (let index = 0; index < rowCount; index += 1) {
-        insertDefault.run();
-      }
-    });
 
-    insertManyDefaults();
+    for (let index = 0; index < rowCount; index += 1) {
+      const values = insertMappings.map((mapping) => generateValue(mapping, index, context));
+      const result = statement.run(values);
+      if (result.changes !== 1) {
+        throw new ValidationError(`Synthetic row ${index + 1} was not inserted.`);
+      }
+    }
 
     return {
       tableName: tableDetail.name,
       insertedRowCount: rowCount,
-      columns: [],
+      columns: columnNames,
     };
-  }
-
-  const columnNames = insertMappings.map((mapping) => mapping.columnName);
-  const placeholders = columnNames.map(() => "?").join(", ");
-  const statement = db.prepare(
-    [
-      "INSERT INTO",
-      quoteIdentifier(tableDetail.name),
-      `(${columnNames.map((columnName) => quoteIdentifier(columnName)).join(", ")})`,
-      "VALUES",
-      `(${placeholders})`,
-    ].join(" ")
-  );
-  const insertMany = db.transaction(() => {
-    for (let index = 0; index < rowCount; index += 1) {
-      statement.run(insertMappings.map((mapping) => generateValue(mapping, index, context)));
-    }
   });
-
-  insertMany();
-
-  return {
-    tableName: tableDetail.name,
-    insertedRowCount: rowCount,
-    columns: columnNames,
-  };
 }
 
 module.exports = {

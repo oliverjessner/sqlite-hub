@@ -708,6 +708,7 @@ function formatCellValue(value) {
 }
 
 function printExecutionResult(result) {
+    for (const warning of result.warnings ?? []) console.error(`Warning: ${warning}`);
     console.log(`\nStatement count: ${result.statementCount}`);
     console.log(`Timing: ${result.timingMs}ms`);
     result.statements.forEach((statement, index) => {

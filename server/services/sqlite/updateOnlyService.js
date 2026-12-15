@@ -1,6 +1,7 @@
 const { NotFoundError, ValidationError, mapSqliteError } = require("../../utils/errors");
 const { assertValidIdentifier, quoteIdentifier } = require("../../utils/identifier");
 const { normalizeColumnValues, getMcpWritableTable } = require("./mcpWriteGuards");
+const { withWriteTransaction } = require("./writeTransaction");
 
 const MAX_UPDATE_ROWS = 1000;
 
@@ -41,7 +42,7 @@ function updateRows(db, tableName, updates) {
   try {
     db.pragma("foreign_keys = ON");
     // Check keys, triggers, and foreign-key targets while holding the write lock.
-    return db.transaction(() => {
+    return withWriteTransaction(db, () => {
       const { table, tables, columns } = getMcpWritableTable(db, tableName, "UPDATE");
       const primaryKey = columns.filter((column) => column.pk > 0).sort((a, b) => a.pk - b.pk).map((column) => column.name);
       if (!primaryKey.length) {
@@ -100,7 +101,7 @@ function updateRows(db, tableName, updates) {
         }
       }
       return { tableName: table.name, updatedRowCount: normalizedUpdates.length };
-    }).immediate();
+    });
   } catch (error) {
     throw mapSqliteError(error);
   }

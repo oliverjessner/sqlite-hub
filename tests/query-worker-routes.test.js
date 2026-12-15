@@ -43,7 +43,7 @@ async function fixture(t) {
   }
 
   return {
-    request, json, db, blob, id,
+    request, json, db, blob, id, appStateStore,
     saved: `/v1/databases/${id}/queries`,
     runs: (historyId) => appStateStore.getQueryRunsByHistoryId(historyId, 8, id),
   };
@@ -86,6 +86,38 @@ test("raw API writes succeed once, saved execution stays read-only and export re
   ]);
   const failed = await json("/v1/query", { databaseId: id, sql: "SELECT * FROM missing" }, 400);
   assert.equal(failed.error.code, "SQLITE_ERROR");
+});
+
+test("editor and API batches roll back writes before returning the original error", async (t) => {
+  const { json, db, id } = await fixture(t);
+  const sql = "INSERT INTO files DEFAULT VALUES; INSERT INTO missing VALUES(1)";
+  for (const route of ["/sql/execute", "/v1/query"]) {
+    const failed = await json(route, { sql, databaseId: id }, 400);
+    assert.equal(failed.error.sqliteCode, "SQLITE_ERROR");
+    assert.equal(db.prepare("SELECT COUNT(*) FROM files").pluck().get(), 1);
+  }
+  const next = await json("/sql/execute", { sql: "INSERT INTO files DEFAULT VALUES" });
+  assert.equal(next.data.affectedRowCount, 1);
+  assert.equal(db.prepare("SELECT COUNT(*) FROM files").pluck().get(), 2);
+});
+
+test("a history-store failure after SQL commit warns the client without inviting a duplicate write", async (t) => {
+  const { json, db, id, appStateStore } = await fixture(t);
+  appStateStore.db.exec(`CREATE TRIGGER reject_run BEFORE INSERT ON query_runs
+    BEGIN SELECT RAISE(FAIL, 'history unavailable'); END`);
+  const sql = "INSERT INTO files DEFAULT VALUES";
+  const result = await json("/sql/execute", { sql });
+  assert.equal(result.data.historyId, null);
+  assert.match(result.warnings[0], /history could not be saved/);
+  assert.equal(appStateStore.findQueryHistoryItemBySql(id, sql), null);
+  assert.equal(db.prepare("SELECT COUNT(*) FROM files").pluck().get(), 2);
+  appStateStore.db.exec(`DROP TRIGGER reject_run;
+    CREATE TRIGGER reject_save BEFORE UPDATE OF is_saved ON query_history
+    BEGIN SELECT RAISE(FAIL, 'save unavailable'); END`);
+  const saved = await json("/v1/query", { databaseId: id, sql, storeName: "Add" });
+  assert.equal(saved.metadata.stored, false);
+  assert.match(saved.warnings[0], /named query could not be saved/);
+  assert.equal(db.prepare("SELECT COUNT(*) FROM files").pluck().get(), 3);
 });
 
 test("query and table exports preserve full BLOBs through JSON and Parquet downloads", async (t) => {

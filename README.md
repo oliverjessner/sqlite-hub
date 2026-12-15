@@ -157,6 +157,14 @@ Potentially destructive statements are tracked in query history, and SQLite Hub 
 
 Multi-statement SQL is reported statement by statement, including returned rows, affected rows, truncation warnings, executed SQL, errors, timing, and serialized result size.
 
+### Transactions and rollback
+
+- The SQL editor, CLI and HTTP API group ordinary writes in a single submission into one transaction. If a statement or the final commit fails, SQLite Hub rolls back the group, including schema changes and trigger effects.
+- Explicit transaction commands define your own boundaries. Earlier commits stand. If a run opens a transaction and then fails, SQLite Hub rolls it back. Within an existing editor transaction, ordinary writes use a savepoint so a failed run preserves earlier work. SQLite's own `OR ROLLBACK` conflict policy can end the entire transaction.
+- Run connection settings and maintenance commands such as `VACUUM` separately. File operations and connection settings generally cannot be rolled back with table changes.
+- SQL file imports treat the entire dump as one operation. Even completed `BEGIN` and `COMMIT` blocks within the file roll back if a later statement fails.
+- Query history lives in a separate database. A history warning after successful SQL execution means the SQL already ran. Retrying a write could duplicate it.
+
 ### Query history
 
 [![SQLite Hub query history details](./frontend/assets/mockups/sql_editor_2_query_detail.webp)](./frontend/assets/mockups/sql_editor_2_query_detail.webp)

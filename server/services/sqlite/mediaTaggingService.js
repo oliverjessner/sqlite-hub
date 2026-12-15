@@ -8,6 +8,7 @@ const { quoteIdentifier } = require("../../utils/identifier");
 const { stripTrailingSemicolons } = require("../../utils/sqlText");
 const { getRawStructureEntries, getTableDetail } = require("./introspection");
 const { serializeRow } = require("../../utils/sqliteTypes");
+const { withWriteTransaction } = require("./writeTransaction");
 
 const MEDIA_ROWID_ALIAS = "__sqlite_hub_media_rowid";
 const TAG_ROWID_ALIAS = "__sqlite_hub_tag_rowid";
@@ -716,55 +717,52 @@ class MediaTaggingService {
   saveConfig(config = {}, options = {}) {
     const normalizedConfig = normalizeMediaTaggingConfig(config);
 
-    this.appStateStore.setMediaTaggingConfig(this.getActiveDatabaseKey(), normalizedConfig);
-
-    return this.getViewState({
-      config: normalizedConfig,
-      skippedMediaKeys: options.skippedMediaKeys ?? [],
+    // Configuration belongs to the app state database, even for read-only media.
+    return withWriteTransaction(this.appStateStore.db, () => {
+      this.appStateStore.setMediaTaggingConfig(this.getActiveDatabaseKey(), normalizedConfig);
+      return this.getViewState({
+        config: normalizedConfig,
+        skippedMediaKeys: options.skippedMediaKeys ?? [],
+      });
     });
   }
 
-  createDefaultTagTable(payload = {}) {
+  withMediaWrite(operation) {
     this.connectionManager.assertWritable();
-
     const db = this.connectionManager.getActiveDatabase();
-    const tableCatalog = getTableCatalog(db);
-
-    if (findTableDetail(tableCatalog, DEFAULT_TAG_TABLE_NAME)) {
-      throw new ConflictError(`${DEFAULT_TAG_TABLE_NAME} already exists.`);
-    }
 
     try {
-      db.exec(DEFAULT_TAG_TABLE_CREATE_SQL);
+      return withWriteTransaction(db, () => operation(db));
     } catch (error) {
       throw mapSqliteError(error);
     }
+  }
 
-    return this.getViewState({
-      config: payload.config ?? this.getPersistedConfig()?.config ?? {},
-      skippedMediaKeys: payload.skippedMediaKeys ?? [],
+  createDefaultTagTable(payload = {}) {
+    return this.withMediaWrite((db) => {
+      if (findTableDetail(getTableCatalog(db), DEFAULT_TAG_TABLE_NAME)) {
+        throw new ConflictError(`${DEFAULT_TAG_TABLE_NAME} already exists.`);
+      }
+
+      db.exec(DEFAULT_TAG_TABLE_CREATE_SQL);
+      return this.getViewState({
+        config: payload.config ?? this.getPersistedConfig()?.config ?? {},
+        skippedMediaKeys: payload.skippedMediaKeys ?? [],
+      });
     });
   }
 
   createDefaultMappingTable(payload = {}) {
-    this.connectionManager.assertWritable();
+    return this.withMediaWrite((db) => {
+      if (findTableDetail(getTableCatalog(db), DEFAULT_MAPPING_TABLE_NAME)) {
+        throw new ConflictError(`${DEFAULT_MAPPING_TABLE_NAME} already exists.`);
+      }
 
-    const db = this.connectionManager.getActiveDatabase();
-    const tableCatalog = getTableCatalog(db);
-
-    if (findTableDetail(tableCatalog, DEFAULT_MAPPING_TABLE_NAME)) {
-      throw new ConflictError(`${DEFAULT_MAPPING_TABLE_NAME} already exists.`);
-    }
-
-    try {
       db.exec(DEFAULT_MAPPING_TABLE_CREATE_SQL);
-    } catch (error) {
-      throw mapSqliteError(error);
-    }
-
-    return this.getViewState({
-      config: payload.config ?? this.getPersistedConfig()?.config ?? {},
-      skippedMediaKeys: payload.skippedMediaKeys ?? [],
+      return this.getViewState({
+        config: payload.config ?? this.getPersistedConfig()?.config ?? {},
+        skippedMediaKeys: payload.skippedMediaKeys ?? [],
+      });
     });
   }
 
@@ -1383,18 +1381,7 @@ class MediaTaggingService {
     res.sendFile(mediaFile.fileName, { root: mediaFile.directory });
   }
 
-  createTag(payload = {}) {
-    this.connectionManager.assertWritable();
-
-    const db = this.connectionManager.getActiveDatabase();
-    const tableCatalog = getTableCatalog(db);
-    const config = normalizeMediaTaggingConfig(payload.config ?? {});
-    const tagTableDetail = findTableDetail(tableCatalog, config.tagTable);
-
-    if (!tagTableDetail) {
-      throw new ValidationError("Choose a valid tag table before creating tags.");
-    }
-
+  prepareTagInsert(db, tagTableDetail, values) {
     const insertColumns = getVisibleColumns(tagTableDetail).filter((column) => column.primaryKeyPosition === 0);
     const parentTagFeature = getParentTagFeatureColumns(tagTableDetail);
     const singleIdentityColumn = getSingleTagIdentityColumn(tagTableDetail);
@@ -1411,7 +1398,7 @@ class MediaTaggingService {
       );
     }
 
-    const normalizedValues = this.normalizeInsertValues(insertColumns, payload.values ?? {});
+    const normalizedValues = this.normalizeInsertValues(insertColumns, values);
     const tagLabelColumns = new Set(getTagLabelColumns(tagTableDetail));
 
     for (const columnName of tagLabelColumns) {
@@ -1472,19 +1459,36 @@ class MediaTaggingService {
       "(" + providedColumns.map(() => "?").join(", ") + ")",
     ].join(" ");
 
-    const providedColumnNames = providedColumns.map((column) => column.name);
-    const insertTag = db.transaction(() => {
-      const result = db
-        .prepare(sql)
-        .run(providedColumns.map((column) => normalizedValues[column.name]));
+    return {
+      sql,
+      params: providedColumns.map((column) => normalizedValues[column.name]),
+    };
+  }
+
+  createTag(payload = {}) {
+    return this.withMediaWrite((db) => {
+      const tableCatalog = getTableCatalog(db);
+      const config = normalizeMediaTaggingConfig(payload.config ?? {});
+      const tagTableDetail = findTableDetail(tableCatalog, config.tagTable);
+
+      if (!tagTableDetail) {
+        throw new ValidationError("Choose a valid tag table before creating tags.");
+      }
+
+      const { sql, params } = this.prepareTagInsert(db, tagTableDetail, payload.values ?? {});
+      const result = db.prepare(sql).run(params);
+      if (!result.changes) {
+        throw new ConflictError("The tag was not inserted.");
+      }
+
       const implicitPrimaryKey = getVisibleColumns(tagTableDetail).find((column) =>
         canBackfillPrimaryKeyFromRowId(tagTableDetail, column)
       );
 
       // Rowid tables can accept an omitted single-column PK. Backfill it from rowid so
       // the tag still ends up with a stable key for selection and mapping.
-      if (implicitPrimaryKey && !providedColumnNames.includes(implicitPrimaryKey.name)) {
-        db.prepare(
+      if (implicitPrimaryKey) {
+        const backfill = db.prepare(
           [
             "UPDATE",
             quoteIdentifier(tagTableDetail.name),
@@ -1495,47 +1499,50 @@ class MediaTaggingService {
             "IS NULL",
           ].join(" ")
         ).run(result.lastInsertRowid, result.lastInsertRowid);
+
+        // A trigger may already have populated the key. An ignored update must not leave it null.
+        if (!backfill.changes) {
+          const key = db.prepare([
+            "SELECT", quoteIdentifier(implicitPrimaryKey.name),
+            "FROM", quoteIdentifier(tagTableDetail.name), "WHERE rowid = ?",
+          ].join(" ")).pluck().get(result.lastInsertRowid);
+          if (key === null || key === undefined) {
+            throw new ConflictError("The tag did not receive a stable key.");
+          }
+        }
       }
-    });
 
-    try {
-      insertTag();
-    } catch (error) {
-      throw mapSqliteError(error);
-    }
-
-    return this.getViewState({
-      config,
-      skippedMediaKeys: payload.skippedMediaKeys ?? [],
+      return this.getViewState({
+        config,
+        skippedMediaKeys: payload.skippedMediaKeys ?? [],
+      });
     });
   }
 
   deleteTag(payload = {}) {
-    this.connectionManager.assertWritable();
+    return this.withMediaWrite((db) => {
+      const tableCatalog = getTableCatalog(db);
+      const config = normalizeMediaTaggingConfig(payload.config ?? {});
+      const tagTableDetail = findTableDetail(tableCatalog, config.tagTable);
+      const { candidates } = findMappingMatches(tableCatalog, config.mediaTable, config.tagTable);
+      const selectedMapping = inferSelectedMapping(candidates, config.mappingTable).selectedCandidate;
 
-    const db = this.connectionManager.getActiveDatabase();
-    const tableCatalog = getTableCatalog(db);
-    const config = normalizeMediaTaggingConfig(payload.config ?? {});
-    const tagTableDetail = findTableDetail(tableCatalog, config.tagTable);
-    const { candidates } = findMappingMatches(tableCatalog, config.mediaTable, config.tagTable);
-    const selectedMapping = inferSelectedMapping(candidates, config.mappingTable).selectedCandidate;
+      if (!tagTableDetail) {
+        throw new ValidationError("Choose a valid tag table before removing tags.");
+      }
 
-    if (!tagTableDetail) {
-      throw new ValidationError("Choose a valid tag table before removing tags.");
-    }
+      const keyColumns = selectedMapping
+        ? selectedMapping.tagForeignKey.mappings.map((mapping) => mapping.to)
+        : getTagIdentityQueryColumns(tagTableDetail);
 
-    const keyColumns = selectedMapping
-      ? selectedMapping.tagForeignKey.mappings.map((mapping) => mapping.to)
-      : getTagIdentityQueryColumns(tagTableDetail);
+      if (!keyColumns.length) {
+        throw new ValidationError(
+          `Tag table "${tagTableDetail.name}" does not expose a stable key for deletion.`
+        );
+      }
 
-    if (!keyColumns.length) {
-      throw new ValidationError(
-        `Tag table "${tagTableDetail.name}" does not expose a stable key for deletion.`
-      );
-    }
+      const keyValues = decodeKey(payload.tagKey, keyColumns.length);
 
-    const keyValues = decodeKey(payload.tagKey, keyColumns.length);
-    const deleteTagTransaction = db.transaction(() => {
       if (selectedMapping) {
         const mappingColumns = selectedMapping.tagForeignKey.mappings.map((mapping) => mapping.from);
         const mappingWhere = buildKeyWhereClause(mappingColumns, keyValues);
@@ -1560,17 +1567,11 @@ class MediaTaggingService {
       if (!result.changes) {
         throw new NotFoundError("The selected tag could not be found anymore.");
       }
-    });
 
-    try {
-      deleteTagTransaction();
-    } catch (error) {
-      throw mapSqliteError(error);
-    }
-
-    return this.getViewState({
-      config,
-      skippedMediaKeys: payload.skippedMediaKeys ?? [],
+      return this.getViewState({
+        config,
+        skippedMediaKeys: payload.skippedMediaKeys ?? [],
+      });
     });
   }
 
@@ -1609,145 +1610,94 @@ class MediaTaggingService {
   }
 
   applyTagging(payload = {}) {
-    this.connectionManager.assertWritable();
-
-    const db = this.connectionManager.getActiveDatabase();
-    const connection = this.getActiveConnection();
-    const tableCatalog = getTableCatalog(db);
-    const config = normalizeMediaTaggingConfig(payload.config ?? {});
-    const mediaTableDetail = findTableDetail(tableCatalog, config.mediaTable);
-    const { candidates } = findMappingMatches(tableCatalog, config.mediaTable, config.tagTable);
-    const selectedMapping = inferSelectedMapping(candidates, config.mappingTable).selectedCandidate;
-
-    if (!mediaTableDetail || !selectedMapping) {
-      throw new ValidationError("Media tagging configuration is incomplete.");
-    }
-
-    const viewState = this.getViewState({
-      config,
-      skippedMediaKeys: payload.skippedMediaKeys ?? [],
-    });
-    const currentItem = viewState.workflow?.currentItem ?? null;
-
-    if (!currentItem) {
-      throw new ValidationError("No current media item is available for tagging.");
-    }
-
-    if (payload.currentItemKey && payload.currentItemKey !== currentItem.key) {
-      throw new ValidationError("The current media item changed. Refresh the tagging view.");
-    }
-
-    const currentRow = this.loadCurrentMediaRow(
-      db,
-      config.untaggedQuery,
-      getMediaIdentityQueryColumns(mediaTableDetail),
-      payload.skippedMediaKeys ?? []
-    );
-
-    if (!currentRow) {
-      throw new ValidationError("No current media item is available for tagging.");
-    }
-
-    const selectedTagKeys = Array.isArray(payload.selectedTagKeys)
-      ? payload.selectedTagKeys.filter(Boolean)
-      : [];
-    const selectedTagOptions = viewState.tags.filter((tag) => selectedTagKeys.includes(tag.key));
-
-    const applyTransaction = db.transaction(() => {
-      selectedTagOptions.forEach((tagOption) => {
-        const tagValues = decodeKey(
-          tagOption.key,
-          selectedMapping.tagForeignKey.mappings.length
-        );
-        const mappingPayload = {};
-
-        selectedMapping.mediaForeignKey.mappings.forEach((mapping) => {
-          mappingPayload[mapping.from] = currentRow[mapping.to] ?? null;
-        });
-        selectedMapping.tagForeignKey.mappings.forEach((mapping, index) => {
-          mappingPayload[mapping.from] = tagValues[index] ?? null;
-        });
-
-        if (!this.mappingExists(db, selectedMapping.tableName, mappingPayload)) {
-          const columns = Object.keys(mappingPayload);
-          const insertSql = [
-            "INSERT INTO",
-            quoteIdentifier(selectedMapping.tableName),
-            "(" + columns.map((column) => quoteIdentifier(column)).join(", ") + ")",
-            "VALUES",
-            "(" + columns.map(() => "?").join(", ") + ")",
-          ].join(" ");
-
-          db.prepare(insertSql).run(columns.map((column) => mappingPayload[column]));
-        }
-      });
-
-      const shouldMarkTagged = payload.markTagged !== false;
-
-      if (shouldMarkTagged) {
-        this.markMediaRowTagged(db, mediaTableDetail, config.taggedColumn, currentRow);
-      }
-    });
-
-    try {
-      applyTransaction();
-    } catch (error) {
-      throw mapSqliteError(error);
-    }
-
-    return this.getViewState({
-      config,
-      skippedMediaKeys: payload.skippedMediaKeys ?? [],
-    });
+    return this.updateCurrentMedia(payload, { applyTags: true });
   }
 
   skipCurrentMedia(payload = {}) {
-    this.connectionManager.assertWritable();
+    return this.updateCurrentMedia(payload, { applyTags: false });
+  }
 
-    const db = this.connectionManager.getActiveDatabase();
-    const tableCatalog = getTableCatalog(db);
-    const config = normalizeMediaTaggingConfig(payload.config ?? {});
-    const mediaTableDetail = findTableDetail(tableCatalog, config.mediaTable);
+  updateCurrentMedia(payload, { applyTags }) {
+    return this.withMediaWrite((db) => {
+      const tableCatalog = getTableCatalog(db);
+      const config = normalizeMediaTaggingConfig(payload.config ?? {});
+      const mediaTableDetail = findTableDetail(tableCatalog, config.mediaTable);
+      const { candidates } = findMappingMatches(tableCatalog, config.mediaTable, config.tagTable);
+      const selectedMapping = inferSelectedMapping(candidates, config.mappingTable).selectedCandidate;
 
-    if (!mediaTableDetail || !config.taggedColumn) {
-      throw new ValidationError("Media tagging configuration is incomplete.");
-    }
+      if (!mediaTableDetail || !config.taggedColumn || (applyTags && !selectedMapping)) {
+        throw new ValidationError("Media tagging configuration is incomplete.");
+      }
 
-    const viewState = this.getViewState({
-      config,
-      skippedMediaKeys: payload.skippedMediaKeys ?? [],
+      const viewOptions = { config, skippedMediaKeys: payload.skippedMediaKeys ?? [] };
+      const viewState = this.getViewState(viewOptions);
+      const currentItem = viewState.workflow?.currentItem;
+
+      if (!currentItem) {
+        throw new ValidationError("No current media item is available for tagging.");
+      }
+
+      if (payload.currentItemKey && payload.currentItemKey !== currentItem.key) {
+        throw new ValidationError("The current media item changed. Refresh the tagging view.");
+      }
+
+      const identityColumns = getMediaIdentityQueryColumns(mediaTableDetail);
+      const currentRow = this.loadCurrentMediaRow(
+        db,
+        viewState.config.untaggedQuery,
+        identityColumns,
+        viewOptions.skippedMediaKeys
+      );
+
+      if (!currentRow || buildKeyFromRow(currentRow, identityColumns) !== currentItem.key) {
+        throw new ValidationError("The current media item changed. Refresh the tagging view.");
+      }
+
+      if (applyTags) {
+        const selectedTagKeys = Array.isArray(payload.selectedTagKeys) ? payload.selectedTagKeys : [];
+        const selectedTagOptions = viewState.tags.filter((tag) => selectedTagKeys.includes(tag.key));
+        for (const tagOption of selectedTagOptions) {
+          this.assignTag(db, selectedMapping, currentRow, tagOption);
+        }
+      }
+
+      if (!applyTags || payload.markTagged !== false) {
+        this.markMediaRowTagged(db, mediaTableDetail, config.taggedColumn, currentRow);
+      }
+
+      return this.getViewState(viewOptions);
     });
-    const currentItem = viewState.workflow?.currentItem ?? null;
+  }
 
-    if (!currentItem) {
-      throw new ValidationError("No current media item is available for tagging.");
-    }
-
-    if (payload.currentItemKey && payload.currentItemKey !== currentItem.key) {
-      throw new ValidationError("The current media item changed. Refresh the tagging view.");
-    }
-
-    const currentRow = this.loadCurrentMediaRow(
-      db,
-      config.untaggedQuery,
-      getMediaIdentityQueryColumns(mediaTableDetail),
-      payload.skippedMediaKeys ?? []
+  assignTag(db, selectedMapping, currentRow, tagOption) {
+    const tagValues = decodeKey(
+      tagOption.key,
+      selectedMapping.tagForeignKey.mappings.length
     );
+    const mappingPayload = {};
 
-    if (!currentRow) {
-      throw new ValidationError("No current media item is available for tagging.");
-    }
-
-    try {
-      this.markMediaRowTagged(db, mediaTableDetail, config.taggedColumn, currentRow);
-    } catch (error) {
-      throw mapSqliteError(error);
-    }
-
-    return this.getViewState({
-      config,
-      skippedMediaKeys: payload.skippedMediaKeys ?? [],
+    selectedMapping.mediaForeignKey.mappings.forEach((mapping) => {
+      mappingPayload[mapping.from] = currentRow[mapping.to] ?? null;
     });
+    selectedMapping.tagForeignKey.mappings.forEach((mapping, index) => {
+      mappingPayload[mapping.from] = tagValues[index] ?? null;
+    });
+
+    if (!this.mappingExists(db, selectedMapping.tableName, mappingPayload)) {
+      const columns = Object.keys(mappingPayload);
+      const insertSql = [
+        "INSERT INTO",
+        quoteIdentifier(selectedMapping.tableName),
+        "(" + columns.map((column) => quoteIdentifier(column)).join(", ") + ")",
+        "VALUES",
+        "(" + columns.map(() => "?").join(", ") + ")",
+      ].join(" ");
+
+      const result = db.prepare(insertSql).run(columns.map((column) => mappingPayload[column]));
+      if (!result.changes) {
+        throw new ConflictError("The tag was not assigned to the media item.");
+      }
+    }
   }
 
   mappingExists(db, mappingTableName, mappingPayload) {
@@ -1781,26 +1731,12 @@ class MediaTaggingService {
     );
     const identity = mediaTableDetail.identityStrategy ?? { type: "none", columns: [] };
 
+    let whereClause;
+    let values;
     if (identity.type === "primaryKey" && identity.columns.length) {
-      const whereClause = identity.columns
-        .map((column) => `${quoteIdentifier(column)} = ?`)
-        .join(" AND ");
-      const values = identity.columns.map((column) => currentRow[column] ?? null);
-
-      db.prepare(
-        [
-          "UPDATE",
-          quoteIdentifier(mediaTableDetail.name),
-          "SET",
-          quoteIdentifier(taggedColumnDetail.name),
-          "= 1 WHERE",
-          whereClause,
-        ].join(" ")
-      ).run(values);
-      return;
-    }
-
-    if (identity.type === "rowid") {
+      whereClause = identity.columns.map((column) => `${quoteIdentifier(column)} = ?`).join(" AND ");
+      values = identity.columns.map((column) => currentRow[column] ?? null);
+    } else if (identity.type === "rowid") {
       const rowIdValue = currentRow[MEDIA_ROWID_ALIAS];
 
       if (rowIdValue === null || rowIdValue === undefined) {
@@ -1809,21 +1745,27 @@ class MediaTaggingService {
         );
       }
 
-      db.prepare(
-        [
-          "UPDATE",
-          quoteIdentifier(mediaTableDetail.name),
-          "SET",
-          quoteIdentifier(taggedColumnDetail.name),
-          "= 1 WHERE rowid = ?",
-        ].join(" ")
-      ).run(rowIdValue);
-      return;
+      whereClause = "rowid = ?";
+      values = [rowIdValue];
+    } else {
+      throw new ValidationError(
+        `Media table "${mediaTableDetail.name}" cannot be updated safely because it has no identity column.`
+      );
     }
 
-    throw new ValidationError(
-      `Media table "${mediaTableDetail.name}" cannot be updated safely because it has no identity column.`
-    );
+    const result = db.prepare(
+      [
+        "UPDATE",
+        quoteIdentifier(mediaTableDetail.name),
+        "SET",
+        quoteIdentifier(taggedColumnDetail.name),
+        "= 1 WHERE",
+        whereClause,
+      ].join(" ")
+    ).run(values);
+    if (result.changes !== 1) {
+      throw new ConflictError("The media item could not be marked as tagged.");
+    }
   }
 }
 

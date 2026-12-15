@@ -1,5 +1,6 @@
 const path = require("node:path");
 const crypto = require("node:crypto");
+const fs = require("node:fs");
 const { EventEmitter } = require("node:events");
 const Database = require("better-sqlite3");
 const {
@@ -112,36 +113,28 @@ class ConnectionManager extends EventEmitter {
     this.current = null;
   }
 
-  openConnection({ filePath, label, id, makeActive = true, readOnly = false, logoPath }) {
+  openConnection({ filePath, label, id, makeActive = true, readOnly = false, logoPath, tags, initialize }) {
     const resolvedPath = validateSqlitePath(filePath, { mustExist: true });
     const db = this.openRawDatabase(resolvedPath, {
       fileMustExist: true,
       readOnly,
     });
 
+    // Keep the old handle (including the editor session) until persistence succeeds.
+    let connection;
+    try {
+      const options = { id, label, readOnly };
+      if (logoPath !== undefined) options.logoPath = logoPath;
+      connection = this.buildConnectionRecord(resolvedPath, options);
+      initialize?.(db, connection);
+      if (makeActive) this.appStateStore.upsertRecentConnection(connection, { tags });
+    } catch (error) {
+      db.close();
+      throw error;
+    }
+
     this.closeCurrent();
-
-    const connectionOptions = {
-      id,
-      label,
-      readOnly,
-    };
-
-    if (logoPath !== undefined) {
-      connectionOptions.logoPath = logoPath;
-    }
-
-    const connection = this.buildConnectionRecord(resolvedPath, connectionOptions);
-
-    this.current = {
-      ...connection,
-      db,
-    };
-
-    if (makeActive) {
-      this.appStateStore.upsertRecentConnection(connection);
-    }
-
+    this.current = { ...connection, db };
     return this.getActiveConnection();
   }
 
@@ -160,7 +153,7 @@ class ConnectionManager extends EventEmitter {
     };
   }
 
-  createConnection({ filePath, label, makeActive = true }) {
+  createConnection({ filePath, label, makeActive = true, initialize }) {
     const resolvedPath = resolveUserPath(filePath);
     ensureFileDoesNotExist(resolvedPath, "SQLite database");
     ensureParentDirectory(resolvedPath);
@@ -173,38 +166,27 @@ class ConnectionManager extends EventEmitter {
       );
     }
 
-    const db = this.openRawDatabase(resolvedPath, {
-      fileMustExist: false,
-      readOnly: false,
-    });
-
+    // Reserve the path exclusively. Failed imports must never delete an existing file.
+    fs.closeSync(fs.openSync(resolvedPath, "wx"));
     try {
-      db.exec("VACUUM;");
+      const db = this.openRawDatabase(resolvedPath, { fileMustExist: true });
+      try {
+        db.exec("VACUUM;");
+        initialize?.(db);
+      } finally {
+        db.close();
+      }
+
+      return makeActive
+        ? this.openConnection({ filePath: resolvedPath, label })
+        : this.rememberConnection({ filePath: resolvedPath, label });
     } catch (error) {
-      db.close();
+      if (this.current?.path !== resolvedPath) fs.rmSync(resolvedPath, { force: true });
       throw mapSqliteError(error);
     }
-
-    db.close();
-
-    if (!makeActive) {
-      return this.rememberConnection({
-        filePath: resolvedPath,
-        label,
-        makeActive: false,
-        readOnly: false,
-      });
-    }
-
-    return this.openConnection({
-      filePath: resolvedPath,
-      label,
-      makeActive: true,
-      readOnly: false,
-    });
   }
 
-  selectActiveConnection(id) {
+  selectActiveConnection(id, { initialize } = {}) {
     const recent = this.appStateStore
       .getRecentConnections()
       .find((connection) => connection.id === id);
@@ -220,6 +202,7 @@ class ConnectionManager extends EventEmitter {
       makeActive: true,
       readOnly: recent.readOnly,
       logoPath: recent.logoPath ?? null,
+      initialize,
     });
   }
 
@@ -262,23 +245,15 @@ class ConnectionManager extends EventEmitter {
 
     try {
       if (this.current?.id === id) {
-        const connection = this.openConnection({
+        return this.openConnection({
           filePath: resolvedPath,
           label: normalizedLabel,
           id,
           makeActive: true,
           readOnly: normalizedReadOnly,
           logoPath: nextLogoPath,
+          tags,
         });
-
-        if (Array.isArray(tags)) {
-          this.appStateStore.setConnectionTags(id, tags);
-        }
-
-        return {
-          ...connection,
-          tags: this.appStateStore.getConnectionTags(id),
-        };
       }
 
       const db = this.openRawDatabase(resolvedPath, {
@@ -300,11 +275,7 @@ class ConnectionManager extends EventEmitter {
         logoPath: nextLogoPath,
       };
 
-      this.appStateStore.updateRecentConnection(id, () => nextConnection);
-
-      if (Array.isArray(tags)) {
-        this.appStateStore.setConnectionTags(id, tags);
-      }
+      this.appStateStore.updateRecentConnection(id, () => nextConnection, { tags });
 
       return {
         ...nextConnection,
