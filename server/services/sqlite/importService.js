@@ -2,7 +2,7 @@ const fs = require("node:fs");
 const { randomBytes } = require("node:crypto");
 const { ReadOnlyError, ValidationError, mapSqliteError } = require("../../utils/errors");
 const { resolveUserPath, validateSqlDumpPath } = require("../../utils/fileValidation");
-const { getFirstKeyword, skipSqlComments, splitSqlStatements } = require("./sqlStatements");
+const { getFirstKeyword, getPragmaName, skipSqlComments, splitSqlStatements } = require("./sqlStatements");
 const { withWriteTransaction } = require("./writeTransaction");
 
 const LARGE_IMPORT_ROW_THRESHOLD = 1000;
@@ -53,8 +53,8 @@ function executeDump(db, statements) {
 function importStatements(db, statements) {
   // SQLite dumps disable foreign keys while loading tables out of dependency
   // order. This pragma only takes effect outside a transaction.
-  const first = skipSqlComments(statements[0]);
-  if (db.inTransaction || !/^PRAGMA\s+foreign_keys\b/i.test(first)) {
+  const first = statements[0];
+  if (db.inTransaction || getPragmaName(first) !== "FOREIGN_KEYS") {
     return executeDump(db, statements);
   }
   const foreignKeys = db.pragma("foreign_keys", { simple: true });

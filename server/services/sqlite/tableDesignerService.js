@@ -86,6 +86,7 @@ function insertImportedRows(db, draft) {
 
   const insertStatement = db.prepare(
     buildInsertRowsSql(
+      db,
       draft.tableName,
       importedColumns.map((column) => column.name)
     )
@@ -177,7 +178,7 @@ class TableDesignerService {
           originalDraft,
         });
 
-        const analysis = analyzeTableDesignerChanges({ draft, originalDraft });
+        const analysis = analyzeTableDesignerChanges({ db, draft, originalDraft });
 
         if (!analysis.dirty) {
           return {
@@ -199,7 +200,7 @@ class TableDesignerService {
         }
 
         for (const statement of analysis.statements) {
-          db.exec(statement);
+          db.prepare(statement).run();
         }
         if (draft.mode === "create") {
           insertImportedRows(db, draft);
@@ -257,7 +258,7 @@ class TableDesignerService {
         },
       ],
     };
-    const createSql = buildCreateTableSql(tempDraft).replace(/^CREATE TABLE\s+/i, "CREATE TEMP TABLE ");
+    const createSql = buildCreateTableSql(db, tempDraft).replace(/^CREATE TABLE\s+/i, "CREATE TEMP TABLE ");
 
     try {
       // SQLite resolves CHECK expressions at prepare time, without changing the temp schema.

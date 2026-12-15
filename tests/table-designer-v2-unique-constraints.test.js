@@ -60,7 +60,7 @@ test("table designer draft exposes v2 complex unique constraints", () => {
           : constraint
       ),
     };
-    const analysis = analyzeTableDesignerChanges({ draft: changedDraft, originalDraft: draft });
+    const analysis = analyzeTableDesignerChanges({ db, draft: changedDraft, originalDraft: draft });
     assert.equal(analysis.dirty, true);
     assert.equal(analysis.executable, false);
     assert.match(analysis.warnings[0].title, /Constraint Change Requires Rebuild/);

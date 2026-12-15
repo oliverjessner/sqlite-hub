@@ -92,6 +92,16 @@ test("SQLite FAIL and automatic ROLLBACK both preserve the constraint error and 
   }
 });
 
+test("qualified and quoted connection pragmas work outside implicit transactions", (t) => {
+  const { db, execute } = fixture(t);
+  execute("PRAGMA main.foreign_keys=OFF");
+  assert.equal(db.pragma("foreign_keys", { simple: true }), 0);
+  execute('PRAGMA /*schema*/ [main] . /*name*/ "foreign_keys" = ON');
+  assert.equal(db.pragma("foreign_keys", { simple: true }), 1);
+  assert.throws(() => execute("PRAGMA main.user_version=7; SELECT * FROM absent"), /no such table/);
+  assert.equal(db.pragma("user_version", { simple: true }), 0);
+});
+
 test("a failed migration restores the schema version and foreign key enforcement", (t) => {
   const { db, ids, execute } = fixture(t);
   execute("SELECT 1; VACUUM; PRAGMA foreign_keys=ON");

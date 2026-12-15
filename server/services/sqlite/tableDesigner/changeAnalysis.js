@@ -126,7 +126,7 @@ function buildRiskyChangeWarning(title, message) {
   });
 }
 
-function analyzeEditDraft(draft, originalDraft) {
+function analyzeEditDraft(db, draft, originalDraft) {
   const originalColumnsByName = new Map(
     originalDraft.columns.map((column) => [normalizeIdentifierKey(column.originalName || column.name), column])
   );
@@ -257,7 +257,7 @@ function analyzeEditDraft(draft, originalDraft) {
 
   if (tableRenameChanged) {
     executableStatements.push(
-      buildAlterTableRenameSql(originalDraft.tableName, draft.tableName)
+      buildAlterTableRenameSql(db, originalDraft.tableName, draft.tableName)
     );
   }
 
@@ -272,7 +272,7 @@ function analyzeEditDraft(draft, originalDraft) {
     }
 
     executableStatements.push(
-      buildAlterTableAddColumnSql(tableRenameChanged ? draft.tableName : originalDraft.tableName, column)
+      buildAlterTableAddColumnSql(db, tableRenameChanged ? draft.tableName : originalDraft.tableName, column)
     );
   });
 
@@ -300,18 +300,19 @@ function analyzeEditDraft(draft, originalDraft) {
   };
 }
 
-function analyzeTableDesignerChanges({ draft, originalDraft = null }) {
+function analyzeTableDesignerChanges({ db, draft, originalDraft = null }) {
   if (!originalDraft) {
+    const sql = buildCreateTableSql(db, draft);
     return {
       dirty: hasMeaningfulNewDraftContent(draft),
       executable: true,
-      statements: [buildCreateTableSql(draft)],
-      previewStatements: [buildCreateTableSql(draft)],
+      statements: [sql],
+      previewStatements: [sql],
       warnings: [],
     };
   }
 
-  return analyzeEditDraft(draft, originalDraft);
+  return analyzeEditDraft(db, draft, originalDraft);
 }
 
 module.exports = {

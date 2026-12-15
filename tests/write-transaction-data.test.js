@@ -92,6 +92,25 @@ test("synthetic batches roll back earlier rows when SQLite silently ignores a du
   }
 });
 
+test("table designer preserves quoted identifiers during creation, row import, rename and column addition", (t) => {
+  const { db, designer } = createServices(t);
+  const { draft } = designer.saveDraft({
+    tableName: 'team "A"; notes',
+    columns: [{ name: 'display "name"', type: "TEXT", importedValueIndex: 0 }],
+    fillImportedRows: true,
+    importRows: [["O'Brien"]],
+  });
+  designer.saveDraft({
+    ...draft,
+    tableName: 'team "B"; notes',
+    columns: [...draft.columns, { name: 'extra "field"', type: "TEXT", isNew: true }],
+  });
+  assert.deepEqual(db.prepare('SELECT * FROM "team ""B""; notes"').get(), {
+    'display "name"': "O'Brien",
+    'extra "field"': null,
+  });
+});
+
 test("table designer rolls back creation when a row is silently skipped during import", (t) => {
   const { db, designer } = createServices(t);
   const draft = {

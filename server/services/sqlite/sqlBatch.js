@@ -1,5 +1,5 @@
 const { ValidationError } = require("../../utils/errors");
-const { getFirstKeyword, skipSqlComments } = require("./sqlStatements");
+const { getFirstKeyword, getPragmaName } = require("./sqlStatements");
 const { withWriteTransaction } = require("./writeTransaction");
 
 const controls = new Set(["BEGIN", "COMMIT", "END", "ROLLBACK", "SAVEPOINT", "RELEASE"]);
@@ -12,7 +12,7 @@ const connectionPragmas = new Set([
 function isStandalone(statement, keyword) {
   if (keyword !== "PRAGMA") return standalone.has(keyword);
   // Database headers such as user_version must roll back with the migration.
-  return connectionPragmas.has(getFirstKeyword(skipSqlComments(statement).slice("PRAGMA".length)));
+  return connectionPragmas.has(getPragmaName(statement));
 }
 
 // Each run of ordinary statements is atomic. Explicit transaction commands

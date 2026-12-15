@@ -17,6 +17,22 @@ function getFirstKeyword(statement) {
   return skipSqlComments(statement).match(/^[A-Za-z_]+/)?.[0].toUpperCase() ?? "";
 }
 
+function getPragmaName(statement) {
+  if (getFirstKeyword(statement) !== "PRAGMA") return "";
+  let rest = skipSqlComments(skipSqlComments(statement).slice("PRAGMA".length));
+  // SQLite accepts a schema prefix and quoted names on either side of the dot.
+  for (let part = 0; part < 2; part += 1) {
+    const token = rest.match(/^(?:"(?:[^"]|"")*"|'(?:[^']|'')*'|`(?:[^`]|``)*`|\[[^\]]*\]|[\w$\u0080-\uFFFF]+)/)?.[0];
+    if (!token) return "";
+    rest = skipSqlComments(rest.slice(token.length));
+    if (!rest.startsWith(".")) {
+      return (/^["'`\[]/.test(token) ? token.slice(1, -1) : token).toUpperCase();
+    }
+    rest = skipSqlComments(rest.slice(1));
+  }
+  return "";
+}
+
 function splitSqlStatements(sql) {
   if (sql.includes("\0")) {
     throw new ValidationError("SQL text cannot contain a NUL character.");
@@ -173,4 +189,4 @@ function splitSqlStatements(sql) {
   });
 }
 
-module.exports = { getFirstKeyword, skipSqlComments, splitSqlStatements };
+module.exports = { getFirstKeyword, getPragmaName, skipSqlComments, splitSqlStatements };
