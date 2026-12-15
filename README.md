@@ -331,6 +331,14 @@ SQLite Hub also provides a local JSON API for app info, database metadata, table
 
 SQLite Hub includes a local MCP server for agents such as Codex. Clients launch it directly with `sqlite-hub mcp` over STDIO. No HTTP server, port, or tunnel is required. It exposes the shared API/CLI service layer as guarded tools for adding or creating database connections, schema inspection, Table Advisor analysis, read-only queries, inserting JSON rows, updating rows by primary key, query-plan explanation, backups, type generation, documents, and chart creation. MCP can insert new rows and update selected existing rows, while deleting rows and dropping tables remain blocked. See the [MCP documentation](./docs/MCP.md) for setup, tool names, and security boundaries.
 
+## Running the tests
+
+Use Node.js 26 and run `npm ci` and `npm run build` in the checkout. CI runs all the suites below on pull requests and pushes to `main`.
+
+- `npm test` runs the Node suite, including app-state migrations. Use `npm run test:migrations` to run just the upgrade scenarios.
+- `npm run test:browser` exercises the app in headless Chromium against a temporary database. Install the browser once with `npx playwright install --only-shell chromium`. On Linux, add `--with-deps` if system libraries are missing.
+- `npm run test:install` builds an npm tarball and installs it into a temporary prefix with its own cache. The test needs npm registry access and leaves the global SQLite Hub installation untouched.
+
 ## Changelog
 
 [Changelog](./docs/changelog.md)
