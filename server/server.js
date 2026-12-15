@@ -1,6 +1,6 @@
 const express = require('express');
 const helmet = require('helmet');
-const rateLimit = require('express-rate-limit');
+const { rateLimit } = require('express-rate-limit');
 const path = require('node:path');
 const { errorMiddleware } = require('./utils/errors');
 const { LOOPBACK_HOST, listenOnLoopback, localRequestSecurity } = require('./middleware/localRequestSecurity');

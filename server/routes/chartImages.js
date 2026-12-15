@@ -1,5 +1,5 @@
 const express = require("express");
-const rateLimit = require("express-rate-limit");
+const { rateLimit } = require("express-rate-limit");
 const { route } = require("../utils/errors");
 
 function createChartImagesRouter({ chartImageService }) {

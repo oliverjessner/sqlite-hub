@@ -1,5 +1,7 @@
 # v2.7.5
 
+- Updated Cytoscape, ELK, Marked, Material Symbols, Helmet and Express Rate Limit.
+
 # v2.7.4
 
 - deps update
