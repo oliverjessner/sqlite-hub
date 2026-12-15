@@ -109,13 +109,10 @@ function createSettingsRouter({ appStateStore, connectionManager, tokenService, 
             metadata: readSettingsMetadata(),
           })
         );
-      } catch (error) {
+      } catch {
         throw new AppError("Version check failed. Check your internet connection and try again.", 502, {
           code: "VERSION_CHECK_FAILED",
-          details: {
-            source: "npm",
-            message: error.message,
-          },
+          details: { source: "npm" },
         });
       }
     })

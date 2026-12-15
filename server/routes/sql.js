@@ -53,7 +53,7 @@ function createSqlRouter({ appStateStore, chartImageService, connectionManager, 
   router.post(
     "/execute",
     route(async (req, res) => {
-      const result = await sqlExecutor.execute(req.body.sql);
+      const result = await sqlExecutor.execute(req.body?.sql);
       res.json(
         successResponse({
           message: "SQL executed successfully.",

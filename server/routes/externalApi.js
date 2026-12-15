@@ -1,7 +1,7 @@
 const express = require("express");
 const { createApiTokenAuth } = require("../middleware/apiTokenAuth");
 const { readBearerToken } = require("../middleware/apiTokenAuth");
-const { AuthenticationError, ValidationError, route, successResponse } = require("../utils/errors");
+const { AuthenticationError, ValidationError, errorResponse, route, successResponse } = require("../utils/errors");
 const { buildAppInfo } = require("../services/appInfoService");
 
 function buildRequestBaseUrl(req) {
@@ -246,6 +246,8 @@ function createExternalApiAccessLogger(appStateStore) {
             path: req.path,
             route: req.route?.path ? String(req.route.path) : null,
             statusCode: res.statusCode,
+            errorCode: req.accessLogCode ?? null,
+            requestId: res.getHeader("X-Request-Id") ?? null,
             apiTokenId: req.apiToken?.id ?? null,
             apiTokenName: req.apiToken?.name ?? null,
           },
@@ -644,7 +646,9 @@ function createExternalApiRouter({
   );
 
   router.use((error, req, res, next) => {
-    req.accessLogError = error?.message ?? null;
+    const { code, message } = errorResponse(error).error;
+    req.accessLogCode = code;
+    req.accessLogError = message;
     next(error);
   });
 

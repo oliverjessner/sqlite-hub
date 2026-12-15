@@ -1,5 +1,6 @@
 # v2.8.0
 
+- Unified API, CLI and MCP error reporting. The SQL editor now shows the failing statement number, a troubleshooting hint when available and a request ID.
 - Added automatic rollback for failed SQL batches, imports, table edits, media tagging and app-state updates. Existing editor transactions use savepoints to preserve earlier work.
 - Moved SQL editor queries, chart queries, exports and HTTP API queries to a background worker so you can keep using the app during long queries.
 - Updated Cytoscape, ELK, Marked, Material Symbols, Helmet and Express Rate Limit.

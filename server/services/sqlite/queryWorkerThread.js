@@ -1,5 +1,5 @@
 const { parentPort, workerData } = require("node:worker_threads");
-const { ConflictError, mapSqliteError } = require("../../utils/errors");
+const { ConflictError, errorResponse } = require("../../utils/errors");
 const { AppStateStore } = require("../storage/appStateStore");
 const { DatabaseCommandService } = require("../databaseCommandService");
 const { ConnectionManager } = require("./connectionManager");
@@ -63,10 +63,8 @@ async function handle(message) {
     const result = await execute(message);
     reply({ result });
   } catch (error) {
-    const { message, statusCode, code, sqliteCode, details, warnings } = mapSqliteError(error);
-    reply({
-      error: { message, statusCode, code, sqliteCode, details: details instanceof Error ? { ...details } : details, warnings },
-    });
+    const response = errorResponse(error);
+    reply({ error: { ...response.error, statusCode: response.error.diagnostics.statusCode, warnings: response.warnings } });
   }
 }
 

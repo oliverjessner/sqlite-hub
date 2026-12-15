@@ -759,8 +759,10 @@ function normalizeError(error) {
     return {
         code: error.code ?? 'REQUEST_FAILED',
         message: error.message ?? 'Request failed.',
+        status: error.status ?? error.diagnostics?.statusCode ?? null,
         sqliteCode: error.sqliteCode ?? null,
         details: error.details ?? null,
+        diagnostics: error.diagnostics ?? null,
         warnings: error.warnings ?? [],
     };
 }
@@ -9884,13 +9886,31 @@ export function getQueryMessages(snapshot = state) {
           ]
         : [];
 
-    if (snapshot.editor.error) {
+    const error = snapshot.editor.error;
+    if (error) {
+        const { statementIndex, statementCount, hint, requestId } = error.diagnostics ?? {};
+        const label = [error.code];
+        if (Number.isInteger(statementIndex) && statementIndex > 0) {
+            const total = Number.isInteger(statementCount) && statementCount >= statementIndex
+                ? ` of ${statementCount}` : '';
+            label.unshift(`Statement ${statementIndex}${total}`);
+        }
+        if (error.sqliteCode && error.sqliteCode !== error.code) label.push(error.sqliteCode);
+        const reference = [];
+        if (error.status >= 400) reference.push(`HTTP ${error.status}`);
+        if (typeof requestId === 'string' && requestId) reference.push(`Request ID ${requestId}`);
+
         return [
             {
                 tone: 'alert',
-                label: snapshot.editor.error.code,
-                value: snapshot.editor.error.message,
+                label: label.join(' · '),
+                value: error.message,
+                hint: typeof hint === 'string' ? hint : '',
+                reference: reference.join(' · '),
             },
+            ...(error.warnings ?? [])
+                .filter(warning => typeof warning === 'string' && warning.trim())
+                .map(value => ({ tone: 'warning', label: 'WARNING', value })),
             ...queryMessages,
         ];
     }

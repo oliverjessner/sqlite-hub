@@ -1,6 +1,6 @@
 const fs = require("node:fs");
 const { randomBytes } = require("node:crypto");
-const { ReadOnlyError, ValidationError, mapSqliteError } = require("../../utils/errors");
+const { ReadOnlyError, ValidationError, mapSqliteError, withStatementContext } = require("../../utils/errors");
 const { resolveUserPath, validateSqlDumpPath } = require("../../utils/fileValidation");
 const { getFirstKeyword, getPragmaName, skipSqlComments, splitSqlStatements } = require("./sqlStatements");
 const { withWriteTransaction } = require("./writeTransaction");
@@ -16,34 +16,39 @@ function rollsBackToSavepoint(statement) {
 
 // A dump is one operation, even when it contains several BEGIN/COMMIT blocks.
 // Validate the original SQL with SQLite and scope each block to a savepoint.
-function executeDump(db, statements) {
+function executeDump(db, statements, start = 0) {
   const nested = db.inTransaction;
   const block = "sqlite_hub_" + randomBytes(16).toString("hex");
   return withWriteTransaction(db, () => {
     let inBlock = false;
-    for (const statement of statements) {
-      const keyword = getFirstKeyword(statement);
-      const prepared = db.prepare(statement);
-      const rollbackTo = keyword === "ROLLBACK" && rollsBackToSavepoint(statement);
-      if (keyword === "BEGIN") {
-        if (inBlock) throw new ValidationError("Nested BEGIN in SQL dump.");
-        db.exec(`SAVEPOINT ${block}`);
-        inBlock = true;
-      } else if (keyword === "COMMIT" || keyword === "END" || (keyword === "ROLLBACK" && !rollbackTo)) {
-        if (!inBlock) throw new ValidationError(`Unmatched ${keyword} in SQL dump.`);
-        if (keyword === "ROLLBACK") db.exec(`ROLLBACK TO ${block}`);
-        db.exec(`RELEASE ${block}`);
-        inBlock = false;
-      } else {
-        if (nested && (rollbackTo || keyword === "RELEASE")) {
-          throw new ValidationError("Cannot modify named savepoints during a nested import.");
-        }
-        if (prepared.reader) {
-          // Consume all rows so a late expression error aborts the import.
-          for (const _row of prepared.iterate()) { /* discard output */ }
+    for (let index = start; index < statements.length; index += 1) {
+      try {
+        const statement = statements[index];
+        const keyword = getFirstKeyword(statement);
+        const prepared = db.prepare(statement);
+        const rollbackTo = keyword === "ROLLBACK" && rollsBackToSavepoint(statement);
+        if (keyword === "BEGIN") {
+          if (inBlock) throw new ValidationError("Nested BEGIN in SQL dump.");
+          db.exec(`SAVEPOINT ${block}`);
+          inBlock = true;
+        } else if (keyword === "COMMIT" || keyword === "END" || (keyword === "ROLLBACK" && !rollbackTo)) {
+          if (!inBlock) throw new ValidationError(`Unmatched ${keyword} in SQL dump.`);
+          if (keyword === "ROLLBACK") db.exec(`ROLLBACK TO ${block}`);
+          db.exec(`RELEASE ${block}`);
+          inBlock = false;
         } else {
-          prepared.run();
+          if (nested && (rollbackTo || keyword === "RELEASE")) {
+            throw new ValidationError("Cannot modify named savepoints during a nested import.");
+          }
+          if (prepared.reader) {
+            // Consume all rows so a late expression error aborts the import.
+            for (const _row of prepared.iterate()) { /* discard output */ }
+          } else {
+            prepared.run();
+          }
         }
+      } catch (error) {
+        throw withStatementContext(error, index, statements.length);
       }
     }
     if (inBlock) throw new ValidationError("Unclosed BEGIN in SQL dump.");
@@ -59,8 +64,12 @@ function importStatements(db, statements) {
   }
   const foreignKeys = db.pragma("foreign_keys", { simple: true });
   try {
-    db.prepare(first).run();
-    return executeDump(db, statements.slice(1));
+    try {
+      db.prepare(first).run();
+    } catch (error) {
+      throw withStatementContext(error, 0, statements.length);
+    }
+    return executeDump(db, statements, 1);
   } finally {
     db.pragma(`foreign_keys = ${foreignKeys}`);
   }

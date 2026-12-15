@@ -1,4 +1,4 @@
-const { ValidationError } = require("../utils/errors");
+const { ValidationError, errorResponse } = require("../utils/errors");
 const { MAX_INSERT_ROWS } = require("./sqlite/insertOnlyService");
 const { MAX_UPDATE_ROWS } = require("./sqlite/updateOnlyService");
 
@@ -426,7 +426,11 @@ class McpToolService {
           throw new ValidationError(`Unknown MCP tool: ${name}`, { code: "MCP_TOOL_NOT_FOUND" });
       }
     } catch (error) {
-      this.statusService?.markError?.(error);
+      try {
+        this.statusService?.markError?.(errorResponse(error).error);
+      } catch {
+        // A status write must not replace the original tool error.
+      }
       throw error;
     }
   }

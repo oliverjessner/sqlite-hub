@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const { ValidationError, ConflictError, errorResponse } = require('../server/utils/errors');
 const { DatabaseCommandService, getQueryTitle } = require('../server/services/databaseCommandService');
 const { buildAppInfo } = require('../server/services/appInfoService');
 const { FILE_EXTENSIONS } = require('../server/services/typeGenerationService');
@@ -407,7 +408,7 @@ function getUsage(commandKey) {
 }
 
 function syntaxError(message, commandKey = '') {
-    return new Error(`${message}\n${getUsage(commandKey)}`);
+    return new ValidationError(`${message}\n${getUsage(commandKey)}`, { code: 'CLI_USAGE' });
 }
 
 function parseOptionToken(token) {
@@ -599,8 +600,8 @@ function openInDefaultBrowser(url) {
         ...opener.options,
     });
 
-    child.on('error', error => {
-        console.warn(`Could not open the browser automatically: ${error.message}`);
+    child.on('error', () => {
+        console.warn(`Could not open the browser automatically. Open ${url} in your browser.`);
     });
     child.unref();
 }
@@ -802,8 +803,13 @@ function resolveOutputPath(requestedPath, fallbackFilename) {
 }
 
 function writeOutputFile(outputPath, content) {
-    fs.mkdirSync(path.dirname(outputPath), { recursive: true });
-    fs.writeFileSync(outputPath, content, 'utf8');
+    try {
+        fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+        fs.writeFileSync(outputPath, content, 'utf8');
+    } catch (error) {
+        if (!['EISDIR', 'ENOTDIR'].includes(error.code)) throw error;
+        throw new ValidationError('Choose a file inside a valid output directory.', { code: 'CLI_OUTPUT_ERROR' });
+    }
 }
 
 function exportSavedQuery({ databaseService, conn, queryName, format, output }) {
@@ -849,11 +855,11 @@ function generateTypes({ databaseService, conn, tableName, options }) {
         const expectedExtension = FILE_EXTENSIONS[result.target];
 
         if (path.extname(outputPath) !== expectedExtension) {
-            throw new Error(`Output file for ${result.target} must use ${expectedExtension}.`);
+            throw new ValidationError(`Output file for ${result.target} must use ${expectedExtension}.`);
         }
 
         if (!options.force && fs.existsSync(outputPath)) {
-            throw new Error(`Output file already exists: ${outputPath}`);
+            throw new ConflictError('Output file already exists. Choose another file or use --force to replace it.');
         }
 
         writeOutputFile(outputPath, result.code);
@@ -1056,9 +1062,10 @@ async function serveApp(port, options = {}) {
 }
 
 function readCliOptions(argv = []) {
-    return argv
-        .filter(argument => String(argument).startsWith('--'))
-        .map(argument => String(argument).split('=', 1)[0]);
+    const end = argv.indexOf('--');
+    return argv.slice(0, end === -1 ? argv.length : end)
+        .map(argument => String(argument).split('=', 1)[0])
+        .filter(name => Object.hasOwn(OPTION_DEFINITIONS, name));
 }
 
 function describeCliAccess(command, argv = []) {
@@ -1124,7 +1131,7 @@ function recordCliAccess({ appStateStore, entry, startedAtMs, error }) {
             status: error ? 'error' : 'success',
             startedAt: new Date(startedAtMs).toISOString(),
             durationMs: Date.now() - startedAtMs,
-            errorMessage: error ? error.message : null,
+            errorMessage: error ? errorResponse(error).error.message : null,
         });
     } catch {
         // Access logging must not change CLI behavior or command output.
@@ -1343,10 +1350,28 @@ async function main(argv = process.argv.slice(2), dependencies = {}) {
     }
 }
 
+function formatCliError(error, argv) {
+    const response = errorResponse(error);
+    const key = argv.slice(0, 2).join(' ');
+    const { message, code, sqliteCode, diagnostics = {} } = response.error;
+    const json = (key === 'row get' && code !== 'CLI_USAGE') ||
+        (COMMAND_SPECS[key]?.options?.includes('json') && readCliOptions(argv).includes('--json'));
+    if (json) return JSON.stringify(response);
+    if (code === 'CLI_USAGE') return message;
+    const label = sqliteCode && sqliteCode !== code ? `${code} / ${sqliteCode}` : code;
+    const lines = [`[${label}] ${message}`];
+    if (diagnostics.statementIndex) {
+        const total = diagnostics.statementCount ? ` of ${diagnostics.statementCount}` : '';
+        lines.push(`Statement ${diagnostics.statementIndex}${total}`);
+    }
+    if (diagnostics.hint) lines.push(`Hint: ${diagnostics.hint}`);
+    return lines.join('\n');
+}
+
 if (require.main === module) {
     main().catch(error => {
-        console.error(error.message);
-        process.exit(1);
+        console.error(formatCliError(error, process.argv.slice(2)));
+        process.exitCode = 1;
     });
 }
 

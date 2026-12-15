@@ -33,16 +33,18 @@ function renderMessagesPane(state) {
                     const valueClass =
                         item.kind === 'query'
                             ? 'mt-2 whitespace-pre-wrap break-words font-mono text-xs leading-6 text-on-surface'
-                            : 'mt-2 text-sm text-on-surface';
+                            : 'mt-2 break-words text-sm text-on-surface';
 
                     return `
-              <div class="border border-outline-variant/10 bg-surface-container-low px-4 py-4">
-                <div class="text-[10px] font-mono uppercase tracking-[0.2em] ${
+              <div class="border border-outline-variant/10 bg-surface-container-low px-4 py-4" ${item.tone === 'alert' ? 'role="alert"' : ''}>
+                <div class="break-words text-[10px] font-mono uppercase tracking-[0.2em] ${
                     item.tone === 'alert' ? 'text-error' : 'text-primary-container'
                 }">
                   ${escapeHtml(item.label)}
                 </div>
                 <div class="${valueClass}">${escapeHtml(item.value)}</div>
+                ${item.hint ? `<p class="mt-2 break-words text-sm text-on-surface-variant">${escapeHtml(item.hint)}</p>` : ''}
+                ${item.reference ? `<p class="mt-2 break-words font-mono text-xs text-on-surface-variant">${escapeHtml(item.reference)}</p>` : ''}
               </div>
             `;
                 },
