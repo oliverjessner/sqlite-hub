@@ -70,6 +70,11 @@ bearer token and include `databaseId` plus `sql` in the JSON body. Add `store`
 or `name` to title the history item and mark it as saved. Raw query execution is
 rejected with HTTP `403` when the target database is marked read-only.
 
+Raw and saved queries use a separate connection for each request. End explicit
+transactions within that request. An unfinished `BEGIN` or outer `SAVEPOINT`
+causes HTTP `400` with `error.code` set to `SQL_TRANSACTION_OPEN`. The open
+transaction rolls back. Earlier explicit commits remain in effect.
+
 Every `/api/v1` request is also recorded in the local Access Log with its API
 action, database id when available, target type/name, status, duration, and API
 token name/id. Tokens and request payloads are not stored in the Access Log.

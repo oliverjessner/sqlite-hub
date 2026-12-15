@@ -1,4 +1,5 @@
 const { ValidationError } = require("../../utils/errors");
+const transactionControls = new Set(["BEGIN", "COMMIT", "END", "ROLLBACK", "SAVEPOINT", "RELEASE"]);
 
 // Only top-level tokens count. A comment, quoted literal or trigger body may
 // mention BEGIN or COMMIT without changing the transaction boundary.
@@ -17,20 +18,54 @@ function getFirstKeyword(statement) {
   return skipSqlComments(statement).match(/^[A-Za-z_]+/)?.[0].toUpperCase() ?? "";
 }
 
+const identifier = /^(?:"(?:[^"]|"")*"|'(?:[^']|'')*'|`(?:[^`]|``)*`|\[[^\]]*\]|[\w$\u0080-\uFFFF]+)/;
+
+// Compare names only after SQLite has validated the control statement. Quoted
+// names can contain comments or semicolons. SQLite folds only ASCII letters.
+function getSavepointName(statement) {
+  const keyword = getFirstKeyword(statement);
+  if (!["SAVEPOINT", "RELEASE", "ROLLBACK"].includes(keyword)) return null;
+  const tokens = [];
+  let rest = skipSqlComments(statement);
+  while (rest && !rest.startsWith(";")) {
+    const token = rest.match(identifier)?.[0];
+    if (!token) throw new ValidationError("Invalid savepoint name.");
+    tokens.push(token);
+    rest = skipSqlComments(rest.slice(token.length));
+  }
+  const last = tokens.pop();
+  if (keyword === "ROLLBACK" && !tokens.some(token => /^TO$/i.test(token))) return null;
+  let name = last;
+  if (last.startsWith("[")) name = last.slice(1, -1);
+  if (/^["'`]/.test(last)) name = last.slice(1, -1).replaceAll(last[0].repeat(2), last[0]);
+  return name.replace(/[A-Z]/g, letter => letter.toLowerCase());
+}
+
 function getPragmaName(statement) {
-  if (getFirstKeyword(statement) !== "PRAGMA") return "";
+  return getPragmaDetails(statement).name;
+}
+
+function getPragmaDetails(statement) {
+  const empty = { name: "", hasArgument: false };
+  // SQLite can apply a PRAGMA during preparation even under EXPLAIN.
+  for (const prefix of ["EXPLAIN", "QUERY", "PLAN"]) {
+    if (getFirstKeyword(statement) !== prefix) break;
+    statement = skipSqlComments(statement).slice(prefix.length);
+  }
+  if (getFirstKeyword(statement) !== "PRAGMA") return empty;
   let rest = skipSqlComments(skipSqlComments(statement).slice("PRAGMA".length));
   // SQLite accepts a schema prefix and quoted names on either side of the dot.
   for (let part = 0; part < 2; part += 1) {
-    const token = rest.match(/^(?:"(?:[^"]|"")*"|'(?:[^']|'')*'|`(?:[^`]|``)*`|\[[^\]]*\]|[\w$\u0080-\uFFFF]+)/)?.[0];
-    if (!token) return "";
+    const token = rest.match(identifier)?.[0];
+    if (!token) return empty;
     rest = skipSqlComments(rest.slice(token.length));
     if (!rest.startsWith(".")) {
-      return (/^["'`\[]/.test(token) ? token.slice(1, -1) : token).toUpperCase();
+      const name = (/^["'`\[]/.test(token) ? token.slice(1, -1) : token).toUpperCase();
+      return { name, hasArgument: rest.startsWith("=") || rest.startsWith("(") };
     }
     rest = skipSqlComments(rest.slice(1));
   }
-  return "";
+  return empty;
 }
 
 function splitSqlStatements(sql) {
@@ -189,4 +224,7 @@ function splitSqlStatements(sql) {
   });
 }
 
-module.exports = { getFirstKeyword, getPragmaName, skipSqlComments, splitSqlStatements };
+module.exports = {
+  getFirstKeyword, getPragmaDetails, getPragmaName, getSavepointName,
+  skipSqlComments, splitSqlStatements, transactionControls,
+};

@@ -1,10 +1,36 @@
 const { ValidationError, errorResponse, mapSqliteError } = require("../../utils/errors");
 const { serializeRows } = require("../../utils/sqliteTypes");
 const { getTableDetail } = require("./introspection");
-const { splitSqlStatements } = require("./sqlStatements");
+const { getFirstKeyword, getPragmaDetails, splitSqlStatements } = require("./sqlStatements");
 const { executeSqlBatch } = require("./sqlBatch");
 
 const DEFAULT_RESULT_ROW_LIMIT = 5000;
+const pragmaReadersWithArguments = new Set([
+  "TABLE_INFO", "TABLE_XINFO", "TABLE_LIST", "INDEX_INFO", "INDEX_XINFO", "INDEX_LIST",
+  "FOREIGN_KEY_LIST", "FOREIGN_KEY_CHECK", "INTEGRITY_CHECK", "QUICK_CHECK",
+]);
+const maintenancePragmas = new Set(["OPTIMIZE", "WAL_CHECKPOINT", "INCREMENTAL_VACUUM", "SHRINK_MEMORY"]);
+
+function prepareReadOnlyQuery(db, statement, index, options = {}) {
+  const { keyword = getFirstKeyword(statement), code = "VALIDATION_ERROR" } = options;
+  const message = `Statement ${index + 1} is blocked by the read-only query guard. Queries must return rows without changing data or settings.`;
+  let journalModeQuery = false;
+  if (keyword === "PRAGMA" || keyword === "EXPLAIN") {
+    const { name, hasArgument } = getPragmaDetails(statement);
+    if (maintenancePragmas.has(name) || (hasArgument && !pragmaReadersWithArguments.has(name))) {
+      throw new ValidationError(message, { code });
+    }
+    journalModeQuery = name === "JOURNAL_MODE" && !hasArgument;
+  }
+
+  const prepared = db.prepare(statement);
+  // RETURNING yields rows for writes. SQLite also flags EXPLAIN of writes and
+  // the journal_mode getter as writable, although neither executes a write.
+  if (!prepared.reader || (!prepared.readonly && keyword !== "EXPLAIN" && !journalModeQuery)) {
+    throw new ValidationError(message, { code });
+  }
+  return prepared;
+}
 
 function normalizeResultRowLimit(value) {
   if (value === null || value === false) {
@@ -267,13 +293,9 @@ class SqlExecutor {
     let totalChanges = 0;
     try {
       executeSqlBatch(db, statements, (statement, index, keyword) => {
-        const prepared = db.prepare(statement);
-
-        if (options.requireReader && !prepared.reader) {
-          throw new ValidationError(
-            `Statement ${index + 1} is not a result-set statement and cannot be exported.`
-          );
-        }
+        const prepared = options.requireReader
+          ? prepareReadOnlyQuery(db, statement, index, { keyword })
+          : db.prepare(statement);
 
         if (prepared.reader) {
           const { rows, truncated } = readResultRows(prepared, rowLimit);
@@ -324,7 +346,7 @@ class SqlExecutor {
                 : info.lastInsertRowid
               : null,
         });
-      });
+      }, { requireClosedTransaction: options.requireClosedTransaction });
     } catch (error) {
       const normalizedError = mapSqliteError(error);
 
@@ -399,6 +421,7 @@ module.exports = {
   DEFAULT_RESULT_ROW_LIMIT,
   SqlExecutor,
   normalizeResultRowLimit,
+  prepareReadOnlyQuery,
   readResultRows,
   splitSqlStatements,
 };

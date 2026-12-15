@@ -161,8 +161,10 @@ Multi-statement SQL is reported statement by statement, including returned rows,
 
 - The SQL editor, CLI and HTTP API group ordinary writes in a single submission into one transaction. If a statement or the final commit fails, SQLite Hub rolls back the group, including schema changes and trigger effects.
 - Explicit transaction commands define your own boundaries. Earlier commits stand. If a run opens a transaction and then fails, SQLite Hub rolls it back. Within an existing editor transaction, ordinary writes use a savepoint so a failed run preserves earlier work. SQLite's own `OR ROLLBACK` conflict policy can end the entire transaction.
+- Only the editor keeps a connection across runs. Close explicit transactions and savepoints within the same CLI command or external API call. An unfinished transaction is rolled back and reported as `SQL_TRANSACTION_OPEN`.
+- Charts and query exports require read-only results. Use the editor to run writes with `RETURNING`.
 - Run connection settings and maintenance commands such as `VACUUM` separately. File operations and connection settings generally cannot be rolled back with table changes.
-- SQL file imports treat the entire dump as one operation. Even completed `BEGIN` and `COMMIT` blocks within the file roll back if a later statement fails.
+- SQL file imports treat the entire dump as one operation. Even completed `BEGIN` and `COMMIT` blocks within the file roll back if a later statement fails. The dump must close its own savepoints. If it temporarily disables foreign key enforcement, SQLite Hub checks for new violations before committing.
 - Query history lives in a separate database. A history warning after successful SQL execution means the SQL already ran. Retrying a write could duplicate it.
 
 ### Error diagnostics

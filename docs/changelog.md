@@ -1,5 +1,6 @@
 # v2.8.0
 
+- Preserved earlier editor work on failed commits, rejected unfinished CLI and API transactions, checked SQL dump savepoints and foreign keys, and blocked writes through chart and query exports.
 - Added automated Chromium, app-state migration and packaged npm installation tests to CI.
 - Unified API, CLI and MCP error reporting. The SQL editor now shows the failing statement number, a troubleshooting hint when available and a request ID.
 - Added automatic rollback for failed SQL batches, imports, table edits, media tagging and app-state updates. Existing editor transactions use savepoints to preserve earlier work.

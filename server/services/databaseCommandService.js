@@ -9,7 +9,7 @@ const { updateRows } = require("./sqlite/updateOnlyService");
 const { ExportService } = require("./sqlite/exportService");
 const { getTableDetail, listSchema } = require("./sqlite/introspection");
 const { OverviewService } = require("./sqlite/overviewService");
-const { SqlExecutor, splitSqlStatements } = require("./sqlite/sqlExecutor");
+const { SqlExecutor, prepareReadOnlyQuery, splitSqlStatements } = require("./sqlite/sqlExecutor");
 const { TypeGenerationService } = require("./typeGenerationService");
 const { detectQueryType } = require("./storage/queryHistoryUtils");
 
@@ -134,14 +134,7 @@ function assertReadOnlySql(db, sql) {
       );
     }
 
-    const prepared = db.prepare(statement);
-
-    if (!prepared.reader) {
-      throw new ValidationError(
-        `Statement ${index + 1} does not return rows and is blocked by the read-only query guard.`,
-        { code: "MCP_READONLY_SQL_REQUIRED" }
-      );
-    }
+    prepareReadOnlyQuery(db, statement, index, { code: "MCP_READONLY_SQL_REQUIRED" });
   });
 
   return statements;
@@ -691,7 +684,11 @@ class DatabaseCommandService {
       if (options.requireReadOnly) {
         assertReadOnlySql(runtime.db, query.rawSql);
       }
-      return runtime.sqlExecutor.execute(query.rawSql, { executedBy, requireReader: Boolean(options.requireReadOnly) });
+      return runtime.sqlExecutor.execute(query.rawSql, {
+        executedBy,
+        requireReader: Boolean(options.requireReadOnly),
+        requireClosedTransaction: true,
+      });
     });
 
     return { query, result };
@@ -708,7 +705,7 @@ class DatabaseCommandService {
 
     const result = this.withDatabase(
       connection.id,
-      ({ runtime }) => runtime.sqlExecutor.execute(sql, executeOptions),
+      ({ runtime }) => runtime.sqlExecutor.execute(sql, { ...executeOptions, requireClosedTransaction: true }),
       { readOnly: false }
     );
     let storedQuery = null;
