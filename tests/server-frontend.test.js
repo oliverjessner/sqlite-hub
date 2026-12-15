@@ -35,12 +35,12 @@ test.after(() => {
   fs.rmSync(isolatedStateRoot, { recursive: true, force: true });
 });
 
-function request(pathname, method = "GET") {
+function request(pathname, method = "GET", { headers, body: requestBody } = {}) {
   return new Promise((resolve, reject) => {
     const server = app.listen(0, "127.0.0.1", () => {
       const { port } = server.address();
       const request = http.request(
-        { hostname: "127.0.0.1", port, path: pathname, method },
+        { hostname: "127.0.0.1", port, path: pathname, method, headers },
         (response) => {
           let body = "";
           response.setEncoding("utf8");
@@ -55,7 +55,7 @@ function request(pathname, method = "GET") {
           });
         },
       );
-      request.end();
+      request.end(requestBody);
       request.on("error", (error) => {
         server.close(() => reject(error));
       });
@@ -63,6 +63,16 @@ function request(pathname, method = "GET") {
     server.on("error", reject);
   });
 }
+
+test("CommonJS and named ESM imports share the same app and services", async () => {
+  const esm = await import("../server/server.js");
+  for (const name of Object.keys(serverModule)) {
+    assert.equal(esm[name], serverModule[name], name);
+  }
+  assert.equal(serverModule.connectionManager.appStateStore, serverModule.appStateStore);
+  assert.equal(serverModule.apiTokenService.appStateStore, serverModule.appStateStore);
+  assert.equal(serverModule.databaseCommandService.appStateStore, serverModule.appStateStore);
+});
 
 test("startServer returns the port assigned when port zero is requested", async (t) => {
   const { port, server, url } = await serverModule.startServer({ port: 0 });
@@ -74,6 +84,32 @@ test("startServer returns the port assigned when port zero is requested", async 
   assert.equal(url, `http://127.0.0.1:${port}`);
   const response = await fetch(`${url}/api/health`);
   assert.equal(response.status, 200);
+  assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(response.headers.get("ratelimit-limit"), "300");
+  assert.deepEqual((await response.json()).data, { connected: false });
+});
+
+test("API rejects foreign hosts and cross-site writes before parsing the request body", async () => {
+  const foreignHost = await request("/api/health", "GET", { headers: { host: "example.test" } });
+  const crossSite = await request("/api/v1/query", "POST", {
+    headers: { "sec-fetch-site": "cross-site", "content-type": "application/json" },
+    body: "{",
+  });
+
+  for (const response of [foreignHost, crossSite]) {
+    assert.equal(response.statusCode, 403);
+    assert.equal(JSON.parse(response.body).error.code, "LOCAL_REQUEST_REQUIRED");
+  }
+});
+
+test("external queries parse JSON and check bearer tokens through the API token service", async () => {
+  const response = await request("/api/v1/query", "POST", {
+    headers: { "content-type": "application/json", authorization: "Bearer invalid" },
+    body: JSON.stringify({ databaseId: "test-db", sql: "SELECT 1" }),
+  });
+
+  assert.equal(response.statusCode, 401);
+  assert.equal(JSON.parse(response.body).error.code, "API_TOKEN_INVALID");
 });
 
 test("serves the SPA entrypoint from the root and direct index routes", async () => {
@@ -87,6 +123,13 @@ test("serves the SPA entrypoint from the root and direct index routes", async ()
     assert.match(response.body, /SQLite Hub/);
     assert.match(response.body, /\/assets\/images\/logo\.webp/);
   }
+});
+
+test("serves the bundled Material Symbols stylesheet from the vendor route", async () => {
+  const response = await request("/vendor/material-symbols/outlined.css");
+  assert.equal(response.statusCode, 200);
+  assert.match(response.headers["content-type"], /text\/css/);
+  assert.match(response.body, /material-symbols-outlined\.woff2/);
 });
 
 test("serves the application logo as the favicon fallback", async () => {

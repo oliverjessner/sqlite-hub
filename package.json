@@ -12,6 +12,7 @@
         "docs/",
         "examples/",
         "frontend/",
+        "server/bootstrap/",
         "server/data/.gitkeep",
         "server/data/db_logos/.gitkeep",
         "server/middleware/",
