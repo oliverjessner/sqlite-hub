@@ -1,4 +1,4 @@
-# v2.7.5
+# v2.8.0
 
 - Updated Cytoscape, ELK, Marked, Material Symbols, Helmet and Express Rate Limit.
 - Updated the MCP SDK's transitive `cross-spawn` dependency to 7.1.2 to address three Windows command and argument injection advisories.
