@@ -36,7 +36,11 @@ test("the npm tarball installs with a working CLI, frontend and SQL worker", asy
     fs.rmSync(path.join(source, "frontend/styles/tailwind.generated.css"), { force: true });
     fs.symlinkSync(path.join(project, "node_modules"), path.join(source, "node_modules"), "junction");
 
-    const [packed] = JSON.parse(npm(source, "pack", "--pack-destination", root, "--json"));
+    // npm 11 returns an array, npm 12 an object keyed by package name.
+    const packages = JSON.parse(npm(source, "pack", "--pack-destination", root, "--json"));
+    const packed = Array.isArray(packages) ? packages[0] : packages[manifest.name];
+    assert.equal(packed.name, manifest.name);
+    assert.equal(packed.version, manifest.version);
     npm(root, "install", "--global", "--prefix", prefix, "--omit=dev", "--no-fund", "--no-audit",
       path.join(root, packed.filename));
 
