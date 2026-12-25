@@ -88,7 +88,7 @@ The Settings **MCP** tab provides this configuration using the current installat
 
 ## Implementation and Verification
 
-The server uses the official `@modelcontextprotocol/sdk` 1.30.0 `Server` and `StdioServerTransport` APIs. There was no MCP SDK dependency before this refactor. The SDK handles initialization, version negotiation, JSON-RPC validation, and STDIO framing; SQLite Hub registers its existing JSON Schema tool definitions and delegates to `McpToolService`.
+The server uses the `Server` and `StdioServerTransport` APIs from the official `@modelcontextprotocol/sdk` package. The SDK version is pinned in [package.json](../package.json). The SDK handles initialization, version negotiation, JSON-RPC validation, and STDIO framing. SQLite Hub registers its existing JSON Schema tool definitions and delegates to `McpToolService`.
 
 Verify an installed package with:
 
