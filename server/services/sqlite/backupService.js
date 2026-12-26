@@ -636,6 +636,7 @@ class BackupService {
       throw new ValidationError("Backup does not belong to the active database.");
     }
 
+    this.queryWorker?.assertCanSwitch();
     return this.withOperation(`restore:${backup.id}`, async () => {
       const verified = this.verifyBackupRecord(backup.id);
       this.updateManifestForBackup(verified);
@@ -694,6 +695,8 @@ class BackupService {
         }
 
         if (fs.existsSync(rollbackPath)) {
+          // A failed verification can leave the replacement handle open.
+          this.connectionManager.closeCurrent();
           if (fs.existsSync(targetPath)) {
             fs.rmSync(targetPath, { force: true });
           }

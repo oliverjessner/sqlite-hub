@@ -70,6 +70,7 @@ export function renderQueryEditor({
   queryTabs = [],
   activeQueryTabId = '',
   executing = false,
+  resolvingTransaction = false,
   exporting = false,
   editorVisible = true,
   historyVisible = true,
@@ -124,7 +125,7 @@ export function renderQueryEditor({
       class="signature-button"
       data-action="execute-query"
       type="button"
-      ${executing ? 'disabled aria-busy="true"' : ''}
+      ${executing ? 'disabled aria-busy="true"' : resolvingTransaction ? 'disabled' : ''}
     >
       ${executing ? "RUNNING..." : "EXECUTE"}
     </button>

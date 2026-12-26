@@ -149,6 +149,8 @@ function createClosedTableDesignerConstraintsDrawer() {
 
 let routeLoadVersion = 0;
 let editorExecutionVersion = 0;
+let transactionStatusVersion = 0;
+let finishTransactionSwitch = null;
 let queryHistoryLoadVersion = 0;
 let queryHistoryDetailLoadVersion = 0;
 let queryHistorySearchTimer = null;
@@ -407,6 +409,8 @@ const state = {
     connections: {
         recent: [],
         active: null,
+        transactionId: null,
+        resolvingTransaction: false,
         tags: [],
         searchQuery: '',
         selectedTagIds: [],
@@ -1684,7 +1688,32 @@ function syncRouteContext() {
     }
 }
 
+function updateTransactionStatus(transactionId) {
+    transactionStatusVersion += 1;
+    state.connections.transactionId = transactionId ?? null;
+}
+
+// A failed statement can either preserve or end a transaction. Read the worker's
+// actual state without replaying the statement or replacing the editor draft.
+export async function refreshTransactionStatus() {
+    const connectionId = state.connections.active?.id;
+    if (!connectionId) return;
+    const version = ++transactionStatusVersion;
+    try {
+        const response = await api.getActiveConnection();
+        if (version !== transactionStatusVersion || response.data?.id !== connectionId ||
+            state.connections.active?.id !== connectionId) return;
+        const previous = state.connections.transactionId;
+        updateTransactionStatus(response.metadata?.transactionId);
+        if (previous !== state.connections.transactionId) emitChange();
+    } catch {
+        // Keep the last known state if the server is unreachable. The server
+        // validates the transaction again before any resolution or switch.
+    }
+}
+
 async function refreshConnectionsState() {
+    const statusVersion = transactionStatusVersion;
     state.connections.loading = true;
     state.connections.error = null;
     emitChange();
@@ -1696,10 +1725,14 @@ async function refreshConnectionsState() {
             api.getConnectionTags(),
         ]);
 
-        if (getConnectionIdentity(state.connections.active) !== getConnectionIdentity(activeResponse.data) ||
-            state.connections.active?.path !== activeResponse.data?.path) {
+        const connectionChanged = getConnectionIdentity(state.connections.active) !== getConnectionIdentity(activeResponse.data) ||
+            state.connections.active?.path !== activeResponse.data?.path;
+        if (connectionChanged) {
             clearEditorExecutionState();
             resetQueryHistoryState({ preserveSearch: false });
+        }
+        if (connectionChanged || statusVersion === transactionStatusVersion) {
+            updateTransactionStatus(activeResponse.metadata?.transactionId);
         }
         state.connections.recent = recentResponse.data ?? [];
         state.connections.active = activeResponse.data ?? null;
@@ -3218,6 +3251,10 @@ function startModalSubmission() {
 }
 
 function closeModalInternal() {
+    if (state.modal?.kind === 'transaction-switch') {
+        if (!state.modal.submitting) finishTransactionSwitch?.(false);
+        return;
+    }
     if (state.modal?.kind === 'database-discovery') {
         if (databaseDiscoveryPollTimer) {
             window.clearTimeout(databaseDiscoveryPollTimer);
@@ -3341,6 +3378,7 @@ export async function initializeApp() {
 }
 
 export async function setRoute(route) {
+    if (state.modal?.kind === 'transaction-switch' && !state.modal.submitting) closeModalInternal();
     const browser = state.dataBrowser;
     const isDataRoute = route.name === 'data';
     const nextMode = route.params?.rowPrimaryKey != null ? 'browse' : (route.params?.mode === 'sheets' ? 'sheets' : 'browse');
@@ -6308,11 +6346,96 @@ export async function revealDiscoveredDatabase(resultId) {
     }
 }
 
+function connectionName(id) {
+    const connection = state.connections.recent.find(item => item.id === id);
+    return connection?.label || connection?.path || id;
+}
+
+// Keep the original operation suspended so only the initiating action can navigate
+// or submit its form, and only after the worker confirms the transaction ended.
+async function requestConnectionChange(send, targetName, { changesActive = true, operation = 'switch' } = {}) {
+    if (finishTransactionSwitch) return null;
+    if (state.connections.resolvingTransaction) throw new Error('Wait for the transaction to finish before switching.');
+    const { active } = state.connections;
+    if (!active || !changesActive || !state.connections.transactionId) {
+        try {
+            return await send();
+        } catch (error) {
+            // A transaction may have started since the last status update. Only this
+            // explicit preflight rejection guarantees the server made no changes.
+            if (!active || error.code !== 'TRANSACTION_OPEN' || !error.details?.transactionId ||
+                error.details.connectionId !== active.id || active !== state.connections.active || finishTransactionSwitch) throw error;
+            updateTransactionStatus(error.details.transactionId);
+        }
+    }
+
+    const previousModal = state.modal;
+    const confirmed = await new Promise(resolve => {
+        finishTransactionSwitch = proceed => {
+            finishTransactionSwitch = null;
+            state.modal = proceed ? previousModal : null;
+            emitChange();
+            resolve(proceed);
+        };
+        openModal('transaction-switch', {
+            operation, targetName,
+            databaseName: active.label || active.path,
+            connectionId: active.id,
+            transactionId: state.connections.transactionId,
+        });
+    });
+    return confirmed ? send() : null;
+}
+
+export async function resolveEditorTransaction(action, switching = false) {
+    const connections = state.connections;
+    const modal = state.modal?.kind === 'transaction-switch' ? state.modal : null;
+    if (!['commit', 'rollback'].includes(action) || connections.resolvingTransaction ||
+        state.editor.executing || Boolean(modal) !== switching) return false;
+    const connectionId = connections.active?.id;
+    const transactionId = connections.transactionId;
+    if (modal && (modal.connectionId !== connectionId || modal.transactionId !== transactionId)) {
+        finishTransactionSwitch(false);
+        pushToast('The transaction changed. Review it in the SQL editor before switching.', 'alert');
+        return false;
+    }
+    if (!connectionId || !transactionId) return false;
+
+    connections.resolvingTransaction = true;
+    if (modal) startModalSubmission();
+    else emitChange();
+    try {
+        const response = await api.resolveTransaction(action, connectionId, transactionId);
+        if (response.metadata?.transactionId !== null || connectionId !== connections.active?.id) {
+            throw new Error('The transaction could not be verified. Check the SQL editor before continuing.');
+        }
+        updateTransactionStatus(null);
+        if (action === 'rollback') clearEditorExecutionState({ keepHistoryDetail: true });
+        pushToast(action === 'commit' ? 'Transaction committed.' : 'Transaction rolled back.', 'success');
+        if (modal) finishTransactionSwitch(true);
+        else await refreshQueryHistoryState();
+        return true;
+    } catch (error) {
+        await refreshTransactionStatus();
+        if (modal && error.code !== 'TRANSACTION_CHANGED' && connections.transactionId === transactionId) {
+            withModalError(error);
+        } else {
+            if (modal) finishTransactionSwitch(false);
+            pushToast(normalizeError(error).message, 'alert');
+        }
+        return false;
+    } finally {
+        connections.resolvingTransaction = false;
+        emitChange();
+    }
+}
+
 export async function submitOpenConnection(payload) {
     startModalSubmission();
 
     try {
-        const response = await api.openConnection(payload);
+        const response = await requestConnectionChange(() => api.openConnection(payload), payload.label || payload.path);
+        if (!response) return null;
         closeModalInternal();
         pushToast(response.message || 'Database connected.', 'success');
         await refreshConnectionsState();
@@ -6328,7 +6451,8 @@ export async function submitCreateConnection(payload) {
     startModalSubmission();
 
     try {
-        const response = await api.createConnection(payload);
+        const response = await requestConnectionChange(() => api.createConnection(payload), payload.label || payload.path);
+        if (!response) return null;
         closeModalInternal();
         pushToast(response.message || 'Database created.', 'success');
         await refreshConnectionsState();
@@ -6390,7 +6514,13 @@ export async function submitImportSql(payload) {
 
     try {
         const { skipSafety, ...requestPayload } = payload ?? {};
-        const response = await api.importSql(requestPayload);
+        const { targetConnectionId, targetPath, createNew } = requestPayload;
+        const active = state.connections.active;
+        const changesActive = createNew || (targetConnectionId ? targetConnectionId !== active?.id :
+            Boolean(targetPath && targetPath !== active?.path));
+        const target = targetConnectionId ? connectionName(targetConnectionId) : targetPath;
+        const response = await requestConnectionChange(() => api.importSql(requestPayload), target, { changesActive });
+        if (!response) return null;
         closeModalInternal();
         if (response.warnings?.length) {
             pushToast(response.warnings.join(' '), 'alert');
@@ -6412,7 +6542,9 @@ export async function submitEditConnection(id, payload) {
     const wasActive = state.connections.active?.id === id;
 
     try {
-        const response = await api.updateRecentConnection(id, payload);
+        const response = await requestConnectionChange(() => api.updateRecentConnection(id, payload),
+            payload.label || payload.path, { changesActive: wasActive });
+        if (!response) return null;
         closeModalInternal();
         pushToast(response.message || 'Connection updated.', 'success');
         await refreshConnectionsState();
@@ -6430,11 +6562,14 @@ export async function submitEditConnection(id, payload) {
 }
 
 export async function selectConnection(id) {
+    // The active card is labelled "Open Overview". Keep its existing session.
+    if (state.connections.active?.id === id && state.connections.transactionId) return state.connections.active;
     state.connections.loading = true;
     emitChange();
 
     try {
-        const response = await api.selectActiveConnection(id);
+        const response = await requestConnectionChange(() => api.selectActiveConnection(id), connectionName(id));
+        if (!response) return null;
         await refreshConnectionsState();
         invalidateDatabaseCaches();
         pushToast(response.message || 'Active database updated.', 'success');
@@ -6454,7 +6589,9 @@ export async function removeConnection(id) {
     emitChange();
 
     try {
-        const response = await api.removeRecentConnection(id);
+        const response = await requestConnectionChange(() => api.removeRecentConnection(id), connectionName(id),
+            { changesActive: state.connections.active?.id === id, operation: 'remove' });
+        if (!response) return null;
         await refreshConnectionsState();
         invalidateDatabaseCaches();
         pushToast(response.message || 'Recent connection removed.', 'muted');
@@ -6968,7 +7105,7 @@ export function setEditorTab(tab) {
 }
 
 export async function executeCurrentQuery(options = {}) {
-    if (state.editor.executing) return false;
+    if (state.editor.executing || state.connections.resolvingTransaction || finishTransactionSwitch) return false;
 
     const { sqlText, activeQueryTabId } = state.editor;
     const connectionId = getConnectionIdentity(state.connections.active);
@@ -7009,6 +7146,11 @@ export async function executeCurrentQuery(options = {}) {
 
     try {
         const response = await api.executeSql(sqlText);
+        // The transaction belongs to the connection even if the draft or tab changed.
+        if (connectionId === getConnectionIdentity(state.connections.active)) {
+            updateTransactionStatus(response.metadata?.transactionId);
+            if (version !== editorExecutionVersion) emitChange();
+        }
         if (!isCurrent()) return false;
         state.editor.result = response.data;
         resetEditorResultSort();
@@ -7026,6 +7168,7 @@ export async function executeCurrentQuery(options = {}) {
         }
         return true;
     } catch (error) {
+        if (connectionId === getConnectionIdentity(state.connections.active)) await refreshTransactionStatus();
         if (!isCurrent()) return false;
         state.editor.error = normalizeError(error);
         state.editor.activeTab = 'messages';
@@ -7185,7 +7328,7 @@ export function openQueryHistoryInEditor(historyId, options = {}) {
 }
 
 export async function runQueryHistoryItem(historyId) {
-    if (state.editor.executing) return false;
+    if (state.editor.executing || state.connections.resolvingTransaction || finishTransactionSwitch) return false;
     const loaded = openQueryHistoryInEditor(historyId);
 
     if (!loaded) {

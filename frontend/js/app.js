@@ -92,6 +92,8 @@ import {
     openDataRowUpdatePreview,
     openEditorRowUpdatePreview,
     refreshCurrentRoute,
+    refreshTransactionStatus,
+    resolveEditorTransaction,
     refreshLogs,
     refreshBackups,
     refreshMediaTaggingPreview,
@@ -3313,11 +3315,15 @@ async function handleAction(actionNode) {
         case 'dismiss-toast':
             dismissToast(actionNode.dataset.toastId);
             return;
+        case 'resolve-transaction':
+        case 'resolve-transaction-switch':
+            await resolveEditorTransaction(actionNode.dataset.resolution, action === 'resolve-transaction-switch');
+            return;
         case 'select-connection': {
             closeSidebarDatabasePickers();
-            resetStructureGraphForDatabaseChange();
             const next = await selectConnection(actionNode.dataset.connectionId);
             if (next) {
+                resetStructureGraphForDatabaseChange();
                 router.navigate('/overview');
             }
             return;
@@ -3325,12 +3331,9 @@ async function handleAction(actionNode) {
         case 'remove-connection': {
             const isActiveConnection = getState().connections.active?.id === actionNode.dataset.connectionId;
 
-            if (isActiveConnection) {
-                resetStructureGraphForDatabaseChange();
-            }
-
             const removed = await removeConnection(actionNode.dataset.connectionId);
             if (removed) {
+                if (isActiveConnection) resetStructureGraphForDatabaseChange();
                 const nextState = getState();
                 if (!nextState.connections.active && nextState.route.name !== 'connections') {
                     router.navigate('/connections');
@@ -4034,6 +4037,8 @@ document.addEventListener('contextmenu', event => {
     event.preventDefault();
     openCopyColumnMenu(headerNode);
 });
+
+window.addEventListener('focus', refreshTransactionStatus);
 
 document.addEventListener('focusin', event => {
     rememberDocumentEditorInsertionRangeFromTarget(event.target);
@@ -4881,7 +4886,6 @@ document.addEventListener('submit', async event => {
             await createSettingsApiToken(String(formData.get('name') ?? ''));
             return;
         case 'open-connection': {
-            resetStructureGraphForDatabaseChange();
             const connection = await submitOpenConnection({
                 path: String(formData.get('path') ?? ''),
                 label: String(formData.get('label') ?? ''),
@@ -4889,24 +4893,24 @@ document.addEventListener('submit', async event => {
             });
 
             if (connection) {
+                resetStructureGraphForDatabaseChange();
                 router.navigate('/overview');
             }
             return;
         }
         case 'create-connection': {
-            resetStructureGraphForDatabaseChange();
             const connection = await submitCreateConnection({
                 path: String(formData.get('path') ?? ''),
                 label: String(formData.get('label') ?? ''),
             });
 
             if (connection) {
+                resetStructureGraphForDatabaseChange();
                 router.navigate('/overview');
             }
             return;
         }
         case 'import-sql': {
-            resetStructureGraphForDatabaseChange();
             const targetMode = String(formData.get('targetMode') ?? 'active');
             const payload = {
                 sqlFilePath: String(formData.get('sqlFilePath') ?? ''),
@@ -4924,6 +4928,7 @@ document.addEventListener('submit', async event => {
 
             const result = await submitImportSql(payload);
             if (result && result.importedInto?.isActive !== false) {
+                resetStructureGraphForDatabaseChange();
                 router.navigate('/overview');
             }
             return;
@@ -4934,11 +4939,7 @@ document.addEventListener('submit', async event => {
             const logoFile = formData.get('logoFile');
             const logoUpload = await buildConnectionLogoUpload(logoFile);
 
-            if (isActiveConnection) {
-                resetStructureGraphForDatabaseChange();
-            }
-
-            await submitEditConnection(connectionId, {
+            const updated = await submitEditConnection(connectionId, {
                 path: String(formData.get('path') ?? ''),
                 label: String(formData.get('label') ?? ''),
                 readOnly: formData.get('readOnly') === 'on',
@@ -4946,7 +4947,7 @@ document.addEventListener('submit', async event => {
                 logoUpload,
                 tags: formData.getAll('tags').map(value => String(value ?? '')),
             });
-
+            if (updated && isActiveConnection) resetStructureGraphForDatabaseChange();
             return;
         }
         case 'delete-row-confirm':

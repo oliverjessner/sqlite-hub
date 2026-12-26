@@ -1,3 +1,4 @@
+import { renderStatusBadge } from '../components/badges.js';
 import { renderBottomTabs } from '../components/bottomTabs.js';
 import { renderQueryEditor } from '../components/queryEditor.js';
 import { renderQueryHistoryDetail } from '../components/queryHistoryDetail.js';
@@ -296,13 +297,33 @@ function renderResultsSurface(state, isResultsRoute) {
   `;
 }
 
+function renderTransactionStatus(busy) {
+    const disabled = busy ? 'disabled' : '';
+
+    return `
+    <div class="query-transaction-status flex shrink-0 flex-wrap items-center gap-2 border-b border-outline-variant/10 bg-surface-container-low px-4 py-2"
+         data-transaction-status role="group" aria-label="Transaction actions" aria-busy="${busy}">
+      <span role="status">${renderStatusBadge('Transaction open', 'attention')}</span>
+      <div class="flex flex-wrap gap-2">
+        <button class="standard-button" data-action="resolve-transaction" data-resolution="commit"
+                title="Save all changes in this transaction" type="button" ${disabled}>COMMIT</button>
+        <button class="standard-button" data-action="resolve-transaction" data-resolution="rollback"
+                title="Discard all changes in this transaction" type="button" ${disabled}>ROLLBACK</button>
+      </div>
+    </div>
+  `;
+}
+
 export function renderEditorView(state, { isResultsRoute = false } = {}) {
     const editorSectionClass = state.editor.editorPanelVisible ? 'min-h-[27.5%] max-h-[60%]' : 'flex-none';
     const resultsSectionClass = 'flex-1';
+    const busy = Boolean(state.editor.executing || state.connections.resolvingTransaction);
 
     return {
         main: `
-      <section class="view-surface flex h-full min-h-0 flex-col overflow-hidden xl:flex-row">
+    <section class="view-surface flex h-full min-h-0 flex-col overflow-hidden">
+      ${state.connections.transactionId ? renderTransactionStatus(busy) : ''}
+      <div class="flex min-h-0 flex-1 flex-col overflow-hidden xl:flex-row">
         <div class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           <section class="${editorSectionClass} flex min-h-0 flex-col">
             ${renderQueryEditor({
@@ -310,6 +331,7 @@ export function renderEditorView(state, { isResultsRoute = false } = {}) {
                 queryTabs: state.editor.queryTabs,
                 activeQueryTabId: state.editor.activeQueryTabId,
                 executing: state.editor.executing,
+                resolvingTransaction: state.connections.resolvingTransaction,
                 exporting: state.editor.exportLoading,
                 editorVisible: state.editor.editorPanelVisible,
                 historyVisible: state.editor.historyPanelVisible,
@@ -323,7 +345,7 @@ export function renderEditorView(state, { isResultsRoute = false } = {}) {
             state.editor.historyPanelVisible
                 ? renderQueryHistoryPanel({
                       items: state.editor.history,
-                      executing: state.editor.executing,
+                      executing: busy,
                       loading: state.editor.historyLoading,
                       loadingMore: state.editor.historyLoadingMore,
                       error: state.editor.historyError,
@@ -337,7 +359,8 @@ export function renderEditorView(state, { isResultsRoute = false } = {}) {
                   })
                 : ''
         }
-      </section>
+      </div>
+    </section>
     `,
         panel:
             isResultsRoute && state.editor.selectedRowIndex !== null
@@ -345,7 +368,7 @@ export function renderEditorView(state, { isResultsRoute = false } = {}) {
                 : state.editor.historySelectedId
                   ? renderQueryHistoryDetail({
                         item: state.editor.historyDetail,
-                        executing: state.editor.executing,
+                        executing: busy,
                         runs: state.editor.historyRuns,
                         loading: state.editor.historyDetailLoading,
                         error: state.editor.historyDetailError,

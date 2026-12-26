@@ -341,6 +341,13 @@ export function executeSql(sql) {
   });
 }
 
+export function resolveTransaction(action, connectionId, transactionId) {
+  return request("/api/sql/transaction", {
+    method: "POST",
+    body: { action, connectionId, transactionId },
+  });
+}
+
 export function getQueryHistory(options = {}) {
   const params = new URLSearchParams();
 

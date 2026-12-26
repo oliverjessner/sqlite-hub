@@ -1,3 +1,4 @@
+const { randomUUID } = require("node:crypto");
 const { parentPort, workerData } = require("node:worker_threads");
 const { ConflictError, errorResponse } = require("../../utils/errors");
 const { AppStateStore } = require("../storage/appStateStore");
@@ -10,6 +11,7 @@ const appStateStore = new AppStateStore(workerData.statePath, { alreadyInitializ
 const connectionManager = new ConnectionManager({ appStateStore });
 const sqlExecutor = new SqlExecutor({ connectionManager, appStateStore });
 const exportService = new ExportService({ connectionManager, appStateStore, sqlExecutor });
+let transactionId = null;
 
 function assertSameTarget(target, connection) {
   if (target?.id !== connection.id || target.path !== connection.filePath || target.readOnly !== connection.readOnly) {
@@ -37,7 +39,16 @@ function execute({ operation, connection, args }) {
   }
   switch (operation) {
     case "execute":
-      return sqlExecutor.execute(...args);
+      return sqlExecutor.execute(args[0], {
+        ...args[1],
+        // A single batch can end one transaction and open another.
+        onTransactionStart() { transactionId = randomUUID(); },
+      });
+    case "finishTransaction":
+      if (!connectionManager.getActiveDatabase().inTransaction || transactionId !== args[1]) {
+        throw new ConflictError("The editor transaction has changed.", { code: "TRANSACTION_CHANGED" });
+      }
+      return sqlExecutor.execute(args[0] === "commit" ? "COMMIT" : "ROLLBACK");
     case "exportQuery":
     case "exportQueryDownload":
     case "exportTable":
@@ -49,7 +60,10 @@ function execute({ operation, connection, args }) {
 }
 
 function reply(payload) {
-  parentPort.postMessage({ ...payload, inTransaction: connectionManager.current?.db.inTransaction ?? false });
+  // SQLite can keep the transaction open after a failed COMMIT, or roll it back on a conflict.
+  if (!connectionManager.current?.db.inTransaction) transactionId = null;
+  else transactionId ??= randomUUID();
+  parentPort.postMessage({ ...payload, transactionId });
 }
 
 async function handle(message) {

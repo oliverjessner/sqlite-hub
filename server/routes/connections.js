@@ -2,7 +2,7 @@ const express = require("express");
 const { route, successResponse } = require("../utils/errors");
 const { recordUserAction } = require("../utils/userActionLog");
 
-function createConnectionsRouter({ connectionManager, importService, backupService, nativeFileDialogService, databaseDiscoveryService, appStateStore = null }) {
+function createConnectionsRouter({ connectionManager, importService, backupService, nativeFileDialogService, databaseDiscoveryService, queryWorker, appStateStore = null }) {
   const router = express.Router();
 
   router.post(
@@ -299,6 +299,7 @@ function createConnectionsRouter({ connectionManager, importService, backupServi
       res.json(
         successResponse({
           data: active,
+          metadata: { transactionId: queryWorker?.transactionId ?? null },
           readOnly: active?.readOnly,
         })
       );
