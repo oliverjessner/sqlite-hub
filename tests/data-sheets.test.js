@@ -282,7 +282,7 @@ test('SQLite CHECK, UNIQUE and STRICT errors keep original state and show useful
   }
 });
 
-test('empty string stays empty; unchanged values do not PATCH; NULL is never inferred', async t => {
+test('Sheets skips unchanged values and saves deliberately cleared text as an empty string', async t => {
   const { store, requests, db } = await fixture(t);
   store.setDataMode('sheets');
   store.startDataCellEdit(0, 'name');
@@ -290,15 +290,55 @@ test('empty string stays empty; unchanged values do not PATCH; NULL is never inf
   await key(store, 'Enter');
   assert.equal(requests.length, count);
   store.startDataCellEdit(0, 'name');
+  store.updateDataCellDraft('Changed');
+  store.updateDataCellDraft('Alpha');
+  await key(store, 'Enter');
+  assert.equal(requests.length, count);
+  store.startDataCellEdit(0, 'name');
   store.updateDataCellDraft('');
   await key(store, 'Enter');
   assert.deepEqual(JSON.parse(requests.at(-1).body).values, { name: '' });
   assert.equal(db.prepare('SELECT name FROM items WHERE id=1').get().name, '');
-  store.startDataCellEdit(1, 'score');
-  assert.equal(store.getState().dataBrowser.editingCell.value, '');
+  store.startDataCellEdit(0, 'name');
   await key(store, 'Enter');
-  assert.deepEqual(JSON.parse(requests.at(-1).body).values, { score: '' });
-  assert.equal(store.getState().dataBrowser.table.rows[1].score, null); // STRICT rejects empty numeric text.
+  assert.equal(requests.length, count + 1);
+});
+
+test('Sheets navigation preserves untouched NULL text and STRICT integers without a write or error', async t => {
+  const { store, requests, db } = await fixture(t);
+  db.exec('ALTER TABLE items ADD COLUMN note TEXT');
+  await store.setRoute({ name: 'data', path: '/sheets', params: { tableName: 'items', mode: 'sheets' } });
+  const count = requests.length;
+  assert.equal(store.startDataCellEdit(1, 'score'), true);
+  assert.equal(store.getState().dataBrowser.editingCell.value, '');
+  await key(store, 'Tab');
+  assert.equal(store.getState().dataBrowser.editingCell.columnName, 'note');
+  await key(store, 'Tab', true);
+  assert.equal(store.getState().dataBrowser.editingCell.columnName, 'score');
+  await key(store, 'Enter');
+  assert.equal(store.getState().dataBrowser.editingCell, null);
+  assert.equal(store.startDataCellEdit(1, 'note'), true);
+  store.updateDataCellDraft('');
+  await key(store, 'Enter');
+  assert.equal(requests.length, count);
+  assert.equal(store.getState().toasts.length, 0);
+  assert.deepEqual(db.prepare('SELECT score, note FROM items WHERE id=2').get(), { score: null, note: null });
+});
+
+test('Sheets saves intentionally cleared NULL text and starts the next cell untouched', async t => {
+  const { store, requests, db } = await fixture(t);
+  db.exec('ALTER TABLE items ADD COLUMN note TEXT');
+  await store.setRoute({ name: 'data', path: '/sheets', params: { tableName: 'items', mode: 'sheets' } });
+  const count = requests.length;
+  assert.equal(store.startDataCellEdit(1, 'note'), true);
+  store.updateDataCellDraft('temporary');
+  store.updateDataCellDraft('');
+  await key(store, 'Tab', true);
+  assert.deepEqual(JSON.parse(requests.at(-1).body).values, { note: '' });
+  assert.equal(store.getState().dataBrowser.editingCell.columnName, 'score');
+  await key(store, 'Enter');
+  assert.equal(requests.length, count + 1);
+  assert.deepEqual(db.prepare('SELECT note, score FROM items WHERE id=2').get(), { note: '', score: null });
 });
 
 test('pending saves block duplicate commits and stale responses cannot overwrite reloaded pages', async t => {

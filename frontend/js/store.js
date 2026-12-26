@@ -8452,21 +8452,34 @@ export async function selectDataTable(tableName) {
     return browser.table?.name === normalizedTableName;
 }
 
+function createDataCellDraft(row, rowIndex, columnName) {
+    return {
+        rowIndex,
+        columnName,
+        identity: row.__identity,
+        value: String(row[columnName] ?? ''),
+        edited: false,
+    };
+}
+
 export function startDataCellEdit(rowIndex, columnName) {
     const browser = state.dataBrowser;
     const index = Number(rowIndex);
     const row = browser.table?.rows?.[index];
     if (browser.mode !== 'sheets' || browser.loading || browser.tableLoading || browser.savingCell ||
         !Number.isInteger(index) || !row || getDataCellReadonlyReason(state, row, columnName)) return false;
-    browser.editingCell = { rowIndex: index, columnName, identity: row.__identity, value: row[columnName] == null ? '' : String(row[columnName]) };
+    browser.editingCell = createDataCellDraft(row, index, columnName);
     emitChange();
     return true;
 }
 
 export function updateDataCellDraft(value) {
-    if (state.dataBrowser.editingCell && !state.dataBrowser.savingCell) {
-        state.dataBrowser.editingCell.value = String(value);
-    }
+    const { editingCell, savingCell } = state.dataBrowser;
+    if (!editingCell || savingCell) return;
+    const nextValue = String(value);
+    if (nextValue === editingCell.value) return;
+    editingCell.value = nextValue;
+    editingCell.edited = true;
 }
 
 export function cancelDataCellEdit() {
@@ -8490,14 +8503,10 @@ export async function commitDataCellEdit(direction = 0) {
     const advance = () => {
         if (browser.editingCell !== cell) return;
         const next = direction ? getAdjacentDataCell(state, cell, direction < 0 ? -1 : 1) : null;
-        browser.editingCell = next ? {
-            ...next,
-            identity: table.rows[next.rowIndex].__identity,
-            value: table.rows[next.rowIndex][next.columnName] == null ? '' : String(table.rows[next.rowIndex][next.columnName]),
-        } : null;
+        browser.editingCell = next ? createDataCellDraft(table.rows[next.rowIndex], next.rowIndex, next.columnName) : null;
     };
-    // NULL is deliberately distinct from an empty input. Leave NULL unchanged with Escape.
-    if (row[cell.columnName] !== null && String(row[cell.columnName]) === cell.value) {
+    // NULL starts with an empty input. Only an explicit edit can turn it into empty text.
+    if (!cell.edited || (row[cell.columnName] !== null && String(row[cell.columnName]) === cell.value)) {
         advance();
         emitChange();
         return true;
