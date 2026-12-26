@@ -64,6 +64,32 @@ test("the SQL editor preserves drafts and history on reload and shows committed 
   assert.equal(await editor.inputValue(), draft);
 });
 
+test("Sheets keeps NULL when moving between untouched cells with the keyboard", async t => {
+  const { page, execute } = await openEditor(t);
+  const [response] = await Promise.all([
+    page.waitForResponse("**/api/sql/execute"),
+    execute("INSERT INTO notes (title) VALUES (NULL), (NULL)"),
+  ]);
+  assert.equal(response.status(), 200);
+  await page.locator('nav a[data-group="data"]').click();
+  await page.locator('nav a[href="#/sheets"]').click();
+
+  const patches = [];
+  page.on("request", request => {
+    if (request.method() === "PATCH") patches.push(request.url());
+  });
+  const titles = page.locator('[data-sheet-cell][data-column-name="title"]');
+  await titles.first().click();
+  await titles.first().locator("input").press("Tab");
+  await titles.nth(1).locator("input").press("Shift+Tab");
+  await titles.first().locator("input").press("Enter");
+  await titles.first().locator("input").waitFor({ state: "detached" });
+  assert.deepEqual(patches, []);
+  await page.reload();
+  await titles.nth(1).waitFor();
+  assert.deepEqual((await titles.allInnerTexts()).map(value => value.trim()), ["NULL", "NULL"]);
+});
+
 test("a failed batch shows its statement and request ID, rolls back and lets the user retry", async t => {
   const { page, editor, results, execute } = await openEditor(t);
   const insert = "INSERT INTO notes (title) VALUES ('duplicate');";

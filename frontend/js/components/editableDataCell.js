@@ -1,5 +1,7 @@
 import { escapeHtml, formatCellValue, isBlobPreview, truncateMiddle } from '../utils/format.js';
 
+const editHint = 'Enter saves changes. Tab saves changes and moves. Escape cancels.';
+
 export function getDataCellReadonlyReason(state, row, columnName) {
     const table = state.dataBrowser.table;
     const column = table?.columnMeta?.find(item => item.name === columnName);
@@ -41,11 +43,11 @@ export function renderEditableDataCell(state, row, rowIndex, columnName, widthCl
     const display = formatCellValue(row[columnName]);
     const attrs = `data-sheet-cell data-row-index="${rowIndex}" data-column-name="${escapeHtml(columnName)}"`;
     return {
-        attrs: `${attrs} ${reason ? '' : 'data-action="edit-data-cell" tabindex="0"'} title="${escapeHtml(reason || 'Click to edit. Enter saves; Escape cancels; Tab saves and moves. Empty input saves an empty string; use Browse to set NULL.')}"`,
+        attrs: `${attrs} ${reason ? '' : 'data-action="edit-data-cell" tabindex="0"'} title="${escapeHtml(reason || `Click to edit. ${editHint} Untouched NULL values stay NULL.`)}"`,
         markup: `<span class="block ${widthClass} overflow-hidden text-ellipsis whitespace-nowrap ${editing ? 'invisible' : ''} ${row[columnName] === null ? 'text-on-surface-variant/45' : ''}">${escapeHtml(truncateMiddle(display, 48))}</span>${editing ? `
           <input class="control-input absolute inset-0 h-full w-full min-w-0 border border-primary-container bg-surface-container-high px-4 text-[11px] text-on-surface outline-none ${saving ? 'opacity-60' : ''}"
             data-bind="data-sheet-value" aria-label="${escapeHtml(columnName)}, row ${rowIndex + 1}" aria-busy="${saving}"
-            title="${saving ? 'Saving…' : 'Enter saves; Escape cancels; Tab saves and moves.'}"
+            title="${saving ? 'Saving…' : editHint}"
             type="text" autocomplete="off" spellcheck="false" value="${escapeHtml(state.dataBrowser.editingCell.value)}" ${saving ? 'readonly' : ''} />` : ''}`,
     };
 }
