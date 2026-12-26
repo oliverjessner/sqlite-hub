@@ -102,6 +102,9 @@ class QueryWorker {
       throw new BusyError("The SQLite query queue is busy. Please try again.");
     }
 
+    // Displayed rows are self-contained and never need a database or editor session.
+    if (operation === "exportDisplayedParquet") return this.send({ operation, args });
+
     // Snapshot the target before yielding. The active database can change during execution.
     const external = databaseId !== undefined;
     const connection = external
@@ -140,6 +143,10 @@ class QueryWorker {
 
   exportQueryDownload(sql, options) {
     return this.run("exportQueryDownload", [sql, options]);
+  }
+
+  exportDisplayedParquet(snapshot) {
+    return this.run("exportDisplayedParquet", [snapshot]);
   }
 
   exportTable(tableName, options) {

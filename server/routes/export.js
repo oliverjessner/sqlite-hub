@@ -102,6 +102,13 @@ function createExportRouter({ exportService }) {
   );
 
   router.post(
+    "/displayed.parquet",
+    route(async (req, res) => {
+      sendExport(res, await exportService.exportDisplayedParquet(req.body));
+    })
+  );
+
+  router.post(
     "/table",
     route(async (req, res) => {
       assertJsonExportFormat(req.body?.format);

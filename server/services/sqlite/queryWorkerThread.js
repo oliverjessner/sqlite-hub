@@ -21,6 +21,7 @@ function assertSameTarget(target, connection) {
 
 function execute({ operation, connection, args }) {
   if (operation === "release") return connectionManager.closeCurrent();
+  if (operation === "exportDisplayedParquet") return exportService.exportDisplayedParquet(args[0]);
 
   if (["executeRawQuery", "executeSavedQuery", "exportSavedQuery"].includes(operation)) {
     // API commands use independent connections, never the editor's open transaction.
@@ -59,10 +60,12 @@ function execute({ operation, connection, args }) {
   }
 }
 
-function reply(payload) {
-  // SQLite can keep the transaction open after a failed COMMIT, or roll it back on a conflict.
-  if (!connectionManager.current?.db.inTransaction) transactionId = null;
-  else transactionId ??= randomUUID();
+function reply(message, payload) {
+  if (message.operation !== "exportDisplayedParquet") {
+    // SQLite can keep the transaction open after a failed COMMIT, or roll it back on a conflict.
+    if (!connectionManager.current?.db.inTransaction) transactionId = null;
+    else transactionId ??= randomUUID();
+  }
   parentPort.postMessage({ ...payload, transactionId });
 }
 
@@ -75,10 +78,10 @@ async function handle(message) {
   }
   try {
     const result = await execute(message);
-    reply({ result });
+    reply(message, { result });
   } catch (error) {
     const response = errorResponse(error);
-    reply({ error: { ...response.error, statusCode: response.error.diagnostics.statusCode, warnings: response.warnings } });
+    reply(message, { error: { ...response.error, statusCode: response.error.diagnostics.statusCode, warnings: response.warnings } });
   }
 }
 

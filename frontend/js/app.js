@@ -1,5 +1,6 @@
 import { focusDataCellEditor, handleDataCellKeydown, patchDataGridCells } from './components/editableDataCell.js';
 import { renderAppShell } from './components/appShell.js';
+import { downloadTextFile } from './utils/download.js';
 import { renderModal } from './components/modal.js';
 import { renderQueryHistoryDetail } from './components/queryHistoryDetail.js';
 import { renderQueryHistoryListItem } from './components/queryHistoryPanel.js';
@@ -145,6 +146,7 @@ import {
     setChartsHistoryPanelVisibility,
     setEditorPanelVisibility,
     setEditorTab,
+    setQueryExportSource,
     submitDeleteChartConfirmation,
     submitDeleteBackupConfirmation,
     submitDeleteDocumentConfirmation,
@@ -2486,19 +2488,6 @@ function buildCopyColumnDocumentContent({ state, columnName, text, valueCount })
     return lines.join('\n');
 }
 
-function downloadTextFile({ text, filename, mimeType }) {
-    const blob = new Blob([text], { type: mimeType });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-
-    link.href = url;
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
-}
-
 async function copyGeneratedTypes() {
     const modal = getState().modal;
     const code = modal?.kind === 'generate-types' ? String(modal.result?.code ?? '') : '';
@@ -3573,6 +3562,9 @@ async function handleAction(actionNode) {
         case 'open-query-export-modal':
             openQueryExportModal();
             return;
+        case 'set-query-export-source':
+            setQueryExportSource(actionNode.dataset.source, getExportFilenameFromAction(actionNode));
+            return;
         case 'export-query-format': {
             const format = actionNode.dataset.exportFormat;
             const filename = getExportFilenameFromAction(actionNode);
@@ -4429,7 +4421,9 @@ document.addEventListener('input', event => {
         invalidateMainRenderCache();
         syncQueryEditorHighlight(bindNode);
         syncQueryEditorScroll(bindNode);
-        setCurrentQuery(bindNode.value);
+        const modified = setCurrentQuery(bindNode.value);
+        const indicator = shellRefs.view.querySelector('[data-query-modified]');
+        if (indicator) indicator.hidden = !modified;
         return;
     }
 

@@ -1,4 +1,5 @@
 import { escapeHtml, formatBytes, formatDateTime, formatNumber, highlightSql, truncateMiddle } from '../utils/format.js';
+import { getQueryExportState } from '../utils/queryExport.js';
 import {
     buildCopyColumnText,
     buildCopyColumnPreviewText,
@@ -2277,8 +2278,8 @@ function getExportOptions() {
     ];
 }
 
-function renderTextExportModal(modal, action, { transactionOpen, sqlBusy }) {
-    const disabledAttribute = modal.submitting || sqlBusy ? 'disabled aria-disabled="true"' : '';
+function renderTextExportModal(modal, action, { transactionOpen, sqlBusy, sourceMarkup = '', sourceUnavailable = false }) {
+    const disabledAttribute = modal.submitting || sqlBusy || sourceUnavailable ? 'disabled aria-disabled="true"' : '';
 
     return `
     <div class="space-y-5" data-export-modal>
@@ -2288,6 +2289,7 @@ function renderTextExportModal(modal, action, { transactionOpen, sqlBusy }) {
           Transaction open. This export may include uncommitted changes. A rollback cannot remove them from downloaded files.
         </p>
       ` : ''}
+      ${sourceMarkup}
       <label class="block space-y-2">
         <span class="text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">
           Filename
@@ -2350,8 +2352,64 @@ function renderTextExportModal(modal, action, { transactionOpen, sqlBusy }) {
   `;
 }
 
-function renderQueryExportModal(modal, options) {
-    return renderTextExportModal(modal, 'export-query-format', options);
+function renderQueryExportSource(source, label, description, selected, disabled) {
+    return `
+      <div class="min-w-0 space-y-2">
+        <button class="standard-button panel-toggle-button w-full" type="button"
+                data-action="set-query-export-source" data-source="${source}"
+                aria-pressed="${selected}" aria-describedby="query-export-${source}-details"
+                ${disabled ? 'disabled' : selected ? 'autofocus' : ''}>
+          <span class="material-symbols-outlined text-sm" aria-hidden="true">${selected ? 'radio_button_checked' : 'radio_button_unchecked'}</span>
+          ${escapeHtml(label)}
+        </button>
+        <p id="query-export-${source}-details" class="break-words text-sm leading-5 text-on-surface-variant">
+          ${escapeHtml(description)}
+        </p>
+      </div>
+    `;
+}
+
+function renderQueryExportModal(modal, options, state) {
+    const { editor, connections } = state;
+    const query = getQueryExportState(editor);
+    const source = modal.source ?? (query.hasResult ? 'displayed' : 'run');
+    const busy = modal.submitting || options.sqlBusy;
+    const canRun = query.canRun && Boolean(connections.active);
+    const database = connections.active?.label || connections.active?.path || 'the active database';
+    const order = query.sorted
+        ? `sorted by ${editor.resultSortColumn} (${editor.resultSortDirection === 'desc' ? 'descending' : 'ascending'})`
+        : 'in result order';
+    const displayedDetails = query.hasResult
+        ? [
+              `${formatNumber(query.count)} ${query.count === 1 ? 'row' : 'rows'} ${order}. SQL will not run again.`,
+              query.truncated && `The preview is limited to ${formatNumber(query.rowLimit ?? query.count)} rows.`,
+              query.hasBlobPreviews && 'BLOB values are exported as previews only.',
+          ].filter(Boolean).join(' ')
+        : 'No query result is available yet.';
+    const runDetails = !connections.active
+        ? 'Connect a database to run SQL.'
+        : !query.canRun
+          ? `Enter a read-only query in the editor to export from ${database}.`
+          : `Runs the current SQL on ${database} in read-only mode without the preview limit.${query.sorted ? ' The grid sort does not apply.' : ''}`;
+    const sourceMarkup = `
+      <div class="space-y-2" data-query-export-source role="group" aria-label="Export source">
+        ${query.modified ? `
+          <p class="text-sm text-primary-container" data-query-export-modified role="status">
+            <strong>Query modified.</strong> The displayed rows come from an earlier query.
+          </p>
+        ` : ''}
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          ${renderQueryExportSource('displayed', 'Export displayed rows', displayedDetails, source === 'displayed', busy || !query.hasResult)}
+          ${renderQueryExportSource('run', 'Run and export all', runDetails, source === 'run', busy || !canRun)}
+        </div>
+      </div>
+    `;
+
+    return renderTextExportModal(modal, 'export-query-format', {
+        ...options,
+        sourceMarkup,
+        sourceUnavailable: source === 'displayed' ? !query.hasResult : !canRun,
+    });
 }
 
 function renderDataExportModal(modal, options) {
@@ -2833,7 +2891,7 @@ export function renderModal(state) {
         'query-export': {
             eyebrow: 'SQL Editor // Export query result',
             title: 'Export Query',
-            body: renderQueryExportModal(modal, exportOptions),
+            body: modal.kind === 'query-export' ? renderQueryExportModal(modal, exportOptions, state) : '',
         },
         'data-export': {
             eyebrow: 'Tables // Export table data',

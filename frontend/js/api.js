@@ -1,3 +1,5 @@
+import { downloadBlob } from "./utils/download.js";
+
 function requestError(response, message, error = {}, warnings = []) {
   const diagnostics = { ...error.diagnostics };
   const requestId = response?.headers.get("x-request-id");
@@ -87,17 +89,7 @@ async function download(path, options = {}) {
   }
   const match = disposition.match(/filename="([^"]+)"/i);
   const filename = String(options.filename ?? "").trim() || match?.[1] || options.fallbackFilename || "export.csv";
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
-
-  return { filename };
+  return downloadBlob(blob, filename);
 }
 
 export function getHealth() {
@@ -755,6 +747,15 @@ export function downloadQueryExport(sql, format = "csv", options = {}) {
 
 export function downloadQueryCsv(sql) {
   return downloadQueryExport(sql, "csv");
+}
+
+export function downloadDisplayedParquet({ columns, rows }, filename) {
+  return download("/api/export/displayed.parquet", {
+    method: "POST",
+    body: { columns, rows },
+    filename,
+    fallbackFilename: "displayed-results.parquet",
+  });
 }
 
 function buildTableExportBody(tableName, options = {}) {

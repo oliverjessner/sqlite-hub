@@ -26,6 +26,8 @@ import {
 import { buildChartMarkdownImage, buildChartPublicUrl } from './lib/chartPublicUrl.js';
 import { MEDIA_TAGGING_DEFAULT_MAPPING_TABLE, MEDIA_TAGGING_DEFAULT_TAG_TABLE } from './lib/mediaTaggingDefaults.js';
 import { buildTextExportFilename } from './utils/exportFilenames.js';
+import { downloadTextFile } from './utils/download.js';
+import { displayedParquetPayload, displayedTextExport, hasDisplayedRows, isQueryModified } from './utils/queryExport.js';
 import { toggleMarkdownTodoLine } from './utils/markdownDocuments.js';
 import { buildRiskySqlBackupContext, detectRiskySqlOperations } from './utils/riskySql.js';
 import {
@@ -191,8 +193,19 @@ function findQueryHistoryItemBySql(sql, snapshot = state) {
     return snapshot.editor.history.find(entry => String(entry.rawSql ?? '').trim() === normalizedSql) ?? null;
 }
 
-function getCurrentQueryExportFilename(format = 'csv', filename = '') {
-    const queryText = String(state.editor.sqlText ?? '');
+function defaultQueryExportSource() {
+    return hasDisplayedRows(state.editor) ? 'displayed' : 'run';
+}
+
+function canUseQueryExportSource(source) {
+    if (source === 'displayed') return hasDisplayedRows(state.editor);
+    return source === 'run' && Boolean(state.connections.active && state.editor.sqlText.trim());
+}
+
+function getCurrentQueryExportFilename(format, filename, source) {
+    const queryText = source === 'displayed'
+        ? state.editor.result?.sql ?? state.editor.lastExecutedSql
+        : state.editor.sqlText;
     const historyItem = findQueryHistoryItemBySql(queryText);
     const fallback = historyItem?.displayTitle || 'query-results';
 
@@ -3417,17 +3430,33 @@ export function openModal(kind, options = {}) {
 }
 
 export function openQueryExportModal() {
-    if (!String(state.editor.sqlText ?? '').trim()) {
+    if (!hasDisplayedRows(state.editor) && !state.editor.sqlText.trim()) {
         pushToast('Enter a query before exporting.', 'alert');
         return;
     }
 
+    // When the dialog opens mid-execution, choose the default once the result arrives.
+    const source = state.editor.executing ? null : defaultQueryExportSource();
     state.modal = {
         kind: 'query-export',
-        filename: getCurrentQueryExportFilename('csv'),
+        source,
+        filename: getCurrentQueryExportFilename('csv', '', source),
         error: null,
         submitting: false,
     };
+    emitChange();
+}
+
+export function setQueryExportSource(source, filename) {
+    const { modal, editor, connections } = state;
+    if (modal?.kind !== 'query-export' || modal.submitting || editor.executing || connections.resolvingTransaction) return;
+    if (!canUseQueryExportSource(source)) return;
+
+    const currentName = filename ?? modal.filename;
+    modal.filename = currentName === getCurrentQueryExportFilename('csv', '', modal.source)
+        ? getCurrentQueryExportFilename('csv', '', source) : currentName;
+    modal.source = source;
+    modal.error = null;
     emitChange();
 }
 
@@ -6989,6 +7018,8 @@ export function setCurrentQuery(query, options = {}) {
     if (previousLineCount !== nextLineCount) {
         emitChange();
     }
+    // Single-line edits patch the indicator directly, without cloning the result grid.
+    return isQueryModified(state.editor);
 }
 
 export function clearCurrentQuery() {
@@ -9468,13 +9499,26 @@ export async function submitDeleteQueryHistoryConfirmation() {
     return deleted;
 }
 
-function beginCurrentQueryExport() {
-    state.editor.exportLoading = true;
-    if (state.modal?.kind === 'query-export') {
-        state.modal.submitting = true;
-        state.modal.error = null;
+function beginCurrentQueryExport(format, filename) {
+    const { editor, connections } = state;
+    if (editor.exportLoading || editor.executing || connections.resolvingTransaction) return null;
+    const modal = state.modal?.kind === 'query-export' ? state.modal : null;
+    const source = modal?.source ?? defaultQueryExportSource();
+    if (!canUseQueryExportSource(source)) {
+        reportCurrentQueryExportError(new Error('The selected export source is unavailable. Choose another source.'));
+        return null;
+    }
+
+    const exportFilename = getCurrentQueryExportFilename(format, filename || modal?.filename, source);
+    editor.exportLoading = true;
+    if (modal) {
+        modal.filename = exportFilename;
+        modal.source = source;
+        modal.submitting = true;
+        modal.error = null;
     }
     emitChange();
+    return { source, exportFilename, result: editor.result, sql: editor.sqlText, modal };
 }
 
 function reportCurrentQueryExportError(error) {
@@ -9498,17 +9542,20 @@ function finishCurrentQueryExport() {
 export async function exportCurrentQueryFormat(format = 'csv', filename = '') {
     const normalizedFormat = String(format ?? 'csv').toLowerCase();
     const label = TEXT_EXPORT_FORMAT_LABELS[normalizedFormat] ?? TEXT_EXPORT_FORMAT_LABELS.csv;
-    const exportFilename = getCurrentQueryExportFilename(normalizedFormat, filename || state.modal?.filename);
-
-    if (state.modal?.kind === 'query-export') {
-        state.modal.filename = exportFilename;
-    }
-
-    beginCurrentQueryExport();
+    const request = beginCurrentQueryExport(normalizedFormat, filename);
+    if (!request) return false;
+    const { source, exportFilename, sql, result, modal } = request;
 
     try {
-        await api.downloadQueryExport(state.editor.sqlText, normalizedFormat, { filename: exportFilename });
-        closeModalInternal();
+        if (source === 'run') {
+            await api.downloadQueryExport(sql, normalizedFormat, { filename: exportFilename });
+        } else if (normalizedFormat === 'parquet') {
+            await api.downloadDisplayedParquet(displayedParquetPayload(result), exportFilename);
+        } else {
+            const file = displayedTextExport(result, normalizedFormat, state.settings.data.csvDelimiter);
+            downloadTextFile({ ...file, filename: exportFilename });
+        }
+        if (modal && modal === state.modal) closeModalInternal();
         pushToast(`${label} export started.`, 'success');
         return true;
     } catch (error) {
@@ -9520,24 +9567,17 @@ export async function exportCurrentQueryFormat(format = 'csv', filename = '') {
 }
 
 export async function duplicateCurrentQueryAsTable(filename = '') {
-    const exportFilename = getCurrentQueryExportFilename('csv', filename || state.modal?.filename);
-
-    if (state.modal?.kind === 'query-export') {
-        state.modal.filename = exportFilename;
-    }
-
-    beginCurrentQueryExport();
+    const request = beginCurrentQueryExport('csv', filename);
+    if (!request) return null;
+    const { source, exportFilename, sql, result, modal } = request;
 
     try {
-        const response = await api.getQueryExport(state.editor.sqlText, 'csv');
-        const exportData = response?.data ?? {};
-        const imported = queueTableDesignerCsvImport(
-            exportFilename || getCurrentQueryExportFilename('csv', exportData.filename),
-            exportData.content || '',
-            { throwOnError: true },
-        );
+        const content = source === 'displayed'
+            ? displayedTextExport(result, 'csv', state.settings.data.csvDelimiter).text
+            : (await api.getQueryExport(sql, 'csv')).data.content;
+        const imported = queueTableDesignerCsvImport(exportFilename, content, { throwOnError: true });
 
-        closeModalInternal();
+        if (modal && modal === state.modal) closeModalInternal();
         pushToast(
             `Table draft created from ${imported.importedRowCount} row${imported.importedRowCount === 1 ? '' : 's'}.`,
             'success',

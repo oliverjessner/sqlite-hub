@@ -147,7 +147,12 @@ You can navigate to another view while a query runs. Leaving the editor does not
 
 While **Transaction open** is visible, use **COMMIT** to save changes or **ROLLBACK** to discard them. Both actions keep the SQL draft. Switching databases asks you to commit, roll back, or cancel the switch and keep working. If the commit fails, SQLite Hub stays on the current database.
 
-Query and Browse exports use the editor connection and can include uncommitted changes, even when Browse displays only committed rows. Both export dialogs warn you while a transaction is open. Rolling back later cannot remove changes from a downloaded file.
+**Query modified** means the SQL draft differs from the query that produced the grid. Choose the source before choosing an export format or duplicating the result as a table.
+
+- **Export displayed rows** is selected when a result is available. It keeps the grid order, the 5,000-row preview limit and any BLOB previews, even if the draft or database has changed. CSV, TSV, Markdown and JSON are generated in the browser. For Parquet, only the displayed columns and values go to the local server, subject to the 10 MiB JSON request limit.
+- **Run and export all** runs the current read-only SQL again on the active database. It exports the complete result, including full BLOBs, in query order. It can pick up later changes and is selected by default if there is no grid result.
+
+Displayed rows may contain uncommitted changes. **Run and export all** and Browse exports use the editor connection and can also include uncommitted changes, even when Browse displays only committed rows. Both export dialogs warn you while a transaction is open. Rolling back later cannot remove changes from a downloaded file.
 
 [![SQLite Hub query export](./frontend/assets/mockups/sql_editor_3_query_export_modal.webp)](./frontend/assets/mockups/sql_editor_3_query_export_modal.webp)
 
