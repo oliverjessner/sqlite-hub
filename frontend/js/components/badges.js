@@ -1,5 +1,11 @@
 import { escapeHtml } from "../utils/format.js";
 
+export function renderDataValueBadge(value) {
+  if (value !== null && value !== "") return "";
+  const isNull = value === null;
+  return `<span class="status-badge status-badge--muted data-value-badge" data-value-state="${isNull ? "null" : "empty"}" title="${isNull ? "SQL NULL" : "Empty string"}">${isNull ? "NULL" : "EMPTY STRING"}</span>`;
+}
+
 export function renderStatusBadge(label, tone = "muted") {
   return `<span class="status-badge status-badge--${tone}">${escapeHtml(label)}</span>`;
 }

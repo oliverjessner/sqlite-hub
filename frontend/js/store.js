@@ -1,4 +1,4 @@
-import { getDataCellReadonlyReason, getAdjacentDataCell } from './components/editableDataCell.js';
+import { getDataCellReadonlyReason, getAdjacentDataCell, isNullableDataColumn } from './components/editableDataCell.js';
 import * as api from './api.js';
 import { formatBytes, formatCellValue, formatNumber, inferStatusTone, truncateMiddle } from './utils/format.js';
 import {
@@ -8488,13 +8488,14 @@ export function cancelDataCellEdit() {
     emitChange();
 }
 
-export async function commitDataCellEdit(direction = 0) {
+export async function commitDataCellEdit(direction = 0, { setNull = false } = {}) {
     const browser = state.dataBrowser;
     const cell = browser.editingCell;
     const table = browser.table;
     const row = table?.rows?.[cell?.rowIndex];
     if (!cell || browser.savingCell || browser.mode !== 'sheets' || browser.tableLoading ||
-        getDataCellReadonlyReason(state, row, cell.columnName)) return false;
+        getDataCellReadonlyReason(state, row, cell.columnName) ||
+        (setNull && !isNullableDataColumn(table, cell.columnName))) return false;
     const version = routeLoadVersion;
     const connectionId = state.connections.active?.id;
     const tableName = browser.selectedTable;
@@ -8506,7 +8507,9 @@ export async function commitDataCellEdit(direction = 0) {
         browser.editingCell = next ? createDataCellDraft(table.rows[next.rowIndex], next.rowIndex, next.columnName) : null;
     };
     // NULL starts with an empty input. Only an explicit edit can turn it into empty text.
-    if (!cell.edited || (row[cell.columnName] !== null && String(row[cell.columnName]) === cell.value)) {
+    const current = row[cell.columnName];
+    const unchanged = setNull ? current === null : !cell.edited || (current !== null && String(current) === cell.value);
+    if (unchanged) {
         advance();
         emitChange();
         return true;
@@ -8516,7 +8519,7 @@ export async function commitDataCellEdit(direction = 0) {
     try {
         const response = await api.updateDataTableRow(tableName, {
             identity: cell.identity,
-            values: { [cell.columnName]: cell.value },
+            values: { [cell.columnName]: setNull ? null : cell.value },
         });
         if (!isCurrent()) return false;
         table.rows[cell.rowIndex] = response.data.row;
@@ -8752,14 +8755,15 @@ export async function loadMoreDataSheets() {
         }
 
         const nextRows = response.data?.rows ?? [];
-        browser.table = applyDataSheetLayout({
+        // Appending rows must not invalidate an in-flight cell save for this same table.
+        Object.assign(table, applyDataSheetLayout({
             ...table,
             ...response.data,
             limit: 100,
             offset: 0,
             page: 1,
             rows: [...(table.rows ?? []), ...nextRows],
-        });
+        }));
         browser.sheetsHasMore = browser.table.rows.length < (browser.table.rowCount ?? 0);
         return nextRows.length > 0;
     } catch (error) {

@@ -226,11 +226,11 @@ function resolveEditableResult(db, columnDefinitions, serializedRows) {
     includeRowCount: false,
   });
 
-  if (tableDetail.type !== "table") {
+  if (tableDetail.type !== "table" || tableDetail.isShadow) {
     return {
       enabled: false,
       tableName: firstColumn.table,
-      reason: "Only table results can be edited here.",
+      reason: tableDetail.isShadow ? "Shadow tables are read-only." : "Only table results can be edited here.",
     };
   }
 

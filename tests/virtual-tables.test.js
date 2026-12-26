@@ -4,6 +4,7 @@ const test = require("node:test");
 
 const { DataBrowserService } = require("../server/services/sqlite/dataBrowserService");
 const { getTableDetail } = require("../server/services/sqlite/introspection");
+const { SqlExecutor } = require("../server/services/sqlite/sqlExecutor");
 const { StructureService } = require("../server/services/sqlite/structureService");
 const { analyzeTable } = require("../server/services/sqlite/tableAdvisor");
 const { listDesignerTables } = require("../server/services/sqlite/tableDesigner/schemaMapping");
@@ -25,6 +26,17 @@ function createFtsDatabase(t) {
   t.after(() => db.close());
   return db;
 }
+
+test("SQL results do not offer row edits on shadow tables with an identity", (t) => {
+  const db = createFtsDatabase(t);
+  if (!db) return;
+  const executor = new SqlExecutor({
+    connectionManager: { getActiveDatabase: () => db, getActiveConnection: () => ({ id: "test" }) },
+  });
+  const result = executor.execute("SELECT id, c0 FROM docs_content", { persistHistory: false });
+  assert.equal(result.editing.enabled, false);
+  assert.match(result.editing.reason, /Shadow tables are read-only/);
+});
 
 test("sqlite metadata marks virtual tables across data, designer, advisor, and structure", (t) => {
   const db = createFtsDatabase(t);

@@ -980,6 +980,17 @@
     color: var(--color-on-surface-variant);
 }
 
+.data-value-badge {
+    font-family: var(--font-family-mono);
+    letter-spacing: 0;
+    padding-inline: var(--spacing-1);
+    vertical-align: middle;
+}
+
+.row-editor-null-toggle {
+    width: auto;
+}
+
 .status-badge--success {
     background: rgb(var(--rgb-tertiary) / 0.1);
     color: var(--color-tertiary-dim);

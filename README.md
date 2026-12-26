@@ -106,6 +106,8 @@ Browse is the focused database view for scanning rows, filtering and sorting col
 
 Sheets provides a spreadsheet-like view at `#/sheets`. It loads more rows automatically while you scroll, keeps column headers and row numbers visible, and lets you edit writable cells directly. Primary-key and foreign-key columns show a lock in the header. Each column has a settings menu for sorting, inserting a column to either side, renaming, and deleting; column widths can be changed by dragging and are saved per database and table. At the end of a fully loaded table, **Add row** inserts a row using the table's SQLite defaults.
 
+Browse, Sheets and SQL results show badges for SQL `NULL` and empty strings (`EMPTY STRING`). The text `NULL` and the number `0` appear as plain values. In an editable, nullable column, choose **Set NULL** in Sheets (or press **Alt+Enter**) to save SQL `NULL` immediately. In the Row Editor, check **Set NULL** and review the change before applying it. Uncheck it to enter a value or save empty text.
+
 Use `Generate` in Browse to create local synthetic test rows from the current table schema. The generator respects required columns, foreign keys, simple `CHECK` constraints, and shows a preview before insertion.
 
 [![SQLite Hub synthetic data generator](./frontend/assets/mockups/browse_3_generate_data_modal.webp)](./frontend/assets/mockups/browse_3_generate_data_modal.webp)

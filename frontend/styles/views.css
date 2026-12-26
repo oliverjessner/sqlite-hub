@@ -2292,9 +2292,28 @@
     outline-offset: -1px;
 }
 
-.data-sheet-cell > .control-input {
-    height: 100%;
-    min-height: 0;
+.data-sheet-cell:has(> .data-value-badge) {
+    padding-inline: var(--spacing-2);
+}
+
+.data-sheet-cell[data-sheet-editing] {
+    padding: 0;
+}
+
+.data-sheet-editor {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+}
+
+.data-sheet-editor > .control-input {
+    flex: 1 1 4rem;
+    height: var(--button-height);
+    min-height: var(--button-height);
+}
+
+.data-sheet-editor > .standard-button {
+    flex: 0 0 auto;
 }
 
 .data-sheet-add-row {

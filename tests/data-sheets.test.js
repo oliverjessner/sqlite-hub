@@ -165,6 +165,25 @@ test('Sheets uses real metadata for editable, primary key, generated, BLOB, unsa
   assert.match(getDataCellReadonlyReason(state, { ...row, __identity: null }, 'name'), /stable identity/);
 });
 
+test('Browse, Sheets and query results badge only SQL NULL and empty strings', async t => {
+  const { store, db } = await fixture(t);
+  db.exec(`CREATE TABLE samples (id INTEGER PRIMARY KEY, label TEXT, missing TEXT, blank TEXT);
+    INSERT INTO samples VALUES (0, 'NULL', NULL, '');`);
+  const { renderDataView } = await import(moduleUrl('views/data.js'));
+  const { renderQueryResultsPane } = await import(moduleUrl('components/queryResults.js'));
+  await store.setRoute({ name: 'data', path: '/browse', params: { tableName: 'samples' } });
+  const browse = renderDataView(store.getState()).main;
+  const result = renderQueryResultsPane(store.getState().dataBrowser.table);
+  await store.setRoute({ name: 'data', path: '/sheets', params: { tableName: 'samples', mode: 'sheets' } });
+  for (const html of [browse, result, renderDataView(store.getState()).main]) {
+    const body = html.match(/<tbody[^>]*>([\s\S]*?)<\/tbody>/)[1];
+    assert.equal(body.match(/data-value-state=/g)?.length, 2);
+    assert.match(body, />0<\/span>/);
+    assert.match(body, />NULL<\/span>[\s\S]*data-value-state="null"[^>]*>NULL<\/span>/);
+    assert.match(body, /data-value-state="empty"[^>]*>EMPTY STRING<\/span>/);
+  }
+});
+
 test('Sheets marks primary-key and foreign-key column headers with locks', async t => {
   const { store, db } = await fixture(t);
   db.exec(`CREATE TABLE linked_items (
@@ -339,6 +358,52 @@ test('Sheets saves intentionally cleared NULL text and starts the next cell unto
   await key(store, 'Enter');
   assert.equal(requests.length, count + 1);
   assert.deepEqual(db.prepare('SELECT note, score FROM items WHERE id=2').get(), { note: '', score: null });
+});
+
+test('Sheets only offers and writes explicit SQL NULL for editable nullable columns', async t => {
+  const { store, requests, db } = await fixture(t);
+  const { renderDataView } = await import(moduleUrl('views/data.js'));
+  store.setDataMode('sheets');
+  const count = requests.length;
+  const action = /data-action="set-data-cell-null"/;
+  assert.equal(await store.commitDataCellEdit(0, { setNull: true }), false);
+  assert.equal(store.startDataCellEdit(0, 'name'), true);
+  assert.doesNotMatch(renderDataView(store.getState()).main, action);
+  assert.equal(await store.commitDataCellEdit(0, { setNull: true }), false);
+  assert.equal(requests.length, count);
+  store.cancelDataCellEdit();
+
+  assert.equal(store.startDataCellEdit(0, 'score'), true);
+  const state = store.getState();
+  assert.match(renderDataView(state).main, action);
+  state.connections.active.readOnly = true;
+  assert.doesNotMatch(renderDataView(state).main, action);
+  store.updateDataCellDraft('123');
+  assert.equal(await store.commitDataCellEdit(0, { setNull: true }), true);
+  assert.deepEqual(JSON.parse(requests.at(-1).body).values, { score: null });
+  assert.equal(store.getState().dataBrowser.table.rows[0].score, null);
+  assert.equal(db.prepare('SELECT score FROM items WHERE id=1').get().score, null);
+  assert.equal(store.startDataCellEdit(0, 'score'), true);
+  await store.commitDataCellEdit(0, { setNull: true });
+  assert.equal(requests.length, count + 1);
+});
+
+test('Sheets retains a pending Set NULL when scrolling loads another batch', async t => {
+  const { store, db, setGate } = await fixture(t);
+  const insert = db.prepare('INSERT INTO items(name) VALUES(?)');
+  for (let i = 0; i < 100; i++) insert.run(`More ${i}`);
+  await store.setRoute({ name: 'data', path: '/sheets', params: { tableName: 'items', mode: 'sheets' } });
+  let release;
+  setGate(new Promise(resolve => { release = resolve; }));
+  assert.equal(store.startDataCellEdit(0, 'score'), true);
+  const pending = store.commitDataCellEdit(0, { setNull: true });
+  assert.equal(await store.loadMoreDataSheets(), true);
+  release();
+  assert.equal(await pending, true);
+  const browser = store.getState().dataBrowser;
+  assert.equal(browser.editingCell, null);
+  assert.equal(browser.table.rows.length, 102);
+  assert.equal(browser.table.rows[0].score, null);
 });
 
 test('pending saves block duplicate commits and stale responses cannot overwrite reloaded pages', async t => {

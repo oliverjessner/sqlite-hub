@@ -1,7 +1,7 @@
 import { renderEditableDataCell } from '../components/editableDataCell.js';
 import { renderDataGrid } from '../components/dataGrid.js';
 import { renderRowEditorPanel } from '../components/rowEditorPanel.js';
-import { renderVirtualTableBadge } from '../components/badges.js';
+import { renderDataValueBadge, renderVirtualTableBadge } from '../components/badges.js';
 import { renderWorkspaceOpenDropdown } from '../components/workspaceOpenDropdown.js';
 import { escapeHtml, formatCellValue, formatNumber, isBlobPreview, truncateMiddle } from '../utils/format.js';
 import { detectEmailValue } from '../utils/emailPreview.js';
@@ -532,10 +532,11 @@ function renderTableSurface(state) {
                 return renderEditableDataCell(state, row, index, columnName, getCellWidthClass(columnName)).markup;
             }
             const rawValue = row[columnName];
+            const badge = renderDataValueBadge(rawValue);
+            if (badge) return badge;
             const email = detectEmailValue(rawValue);
             const filePath = detectFilePathValue(rawValue, columnName, tableMeta);
             const value = formatCellValue(rawValue);
-            const isNull = value === 'NULL';
             const widthClass = getCellWidthClass(columnName);
 
             if (email) {
@@ -566,11 +567,7 @@ function renderTableSurface(state) {
                 `;
             }
 
-            const displayValue = isNull ? value : truncateMiddle(value, 48);
-
-            return `<span class="block ${widthClass} overflow-hidden text-ellipsis whitespace-nowrap ${
-                isNull ? 'text-on-surface-variant/45' : 'text-on-surface'
-            }" title="${escapeHtml(value)}">${escapeHtml(displayValue)}</span>`;
+            return `<span class="block ${widthClass} overflow-hidden text-ellipsis whitespace-nowrap text-on-surface" title="${escapeHtml(value)}">${escapeHtml(truncateMiddle(value, 48))}</span>`;
         },
         };
     });

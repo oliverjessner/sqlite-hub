@@ -1,4 +1,5 @@
 import { renderDataGrid } from "./dataGrid.js";
+import { renderDataValueBadge } from "./badges.js";
 import { escapeHtml, formatCellValue, formatNumber } from "../utils/format.js";
 
 function getSortIcon(columnName, sortColumn, sortDirection) {
@@ -115,11 +116,8 @@ export function renderQueryResultsPane(
     renderHeader: () => renderSortableHeader(columnName, sortColumn, sortDirection, { resultScope, sortAction }),
     cellClassName: "px-4 py-3 align-top text-on-surface",
     render: (row) => {
-      const value = formatCellValue(row[columnName]);
-      const isNull = value === "NULL";
-      return `<span class="${
-        isNull ? "text-on-surface-variant/40" : "text-on-surface"
-      }">${escapeHtml(value)}</span>`;
+      const value = row[columnName];
+      return renderDataValueBadge(value) || `<span class="text-on-surface">${escapeHtml(formatCellValue(value))}</span>`;
     },
   }));
 

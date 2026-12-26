@@ -15,6 +15,32 @@ function createServices(t) {
   };
 }
 
+test("row previews and writes distinguish SQL NULL, empty text and literal NULL", (t) => {
+  const { db, data } = createServices(t);
+  db.exec(`
+    CREATE TABLE items (id INTEGER PRIMARY KEY, label TEXT, quantity INTEGER);
+    INSERT INTO items VALUES (1, NULL, 42);
+  `);
+  const identity = data.getTableData("items").rows[0].__identity;
+  const read = db.prepare("SELECT label, typeof(label) AS kind FROM items WHERE id = 1");
+
+  let oldValue = null;
+  for (const newValue of ["NULL", null, "", "NULL", "", null]) {
+    // The form also submits unchanged numbers as text.
+    const payload = { identity, values: { label: newValue, quantity: "42" } };
+    const preview = data.previewTableRowUpdate("items", payload);
+    assert.deepEqual(preview.changes, [{ column: "label", oldValue, newValue }]);
+    assert.deepEqual(preview.params, [{ index: 1, value: newValue }, { index: 2, value: "1" }]);
+    assert.equal(read.get().label, oldValue);
+
+    const { row } = data.updateTableRow("items", payload);
+    assert.equal(row.label, newValue);
+    assert.deepEqual(read.get(), { label: newValue, kind: newValue === null ? "null" : "text" });
+    assert.throws(() => data.previewTableRowUpdate("items", payload), /No row values changed/);
+    oldValue = newValue;
+  }
+});
+
 test("a failed row reload rolls back the update and its trigger effects", (t) => {
   const { db, data } = createServices(t);
   db.exec(`

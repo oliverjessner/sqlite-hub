@@ -1,4 +1,5 @@
 import { escapeHtml, formatCellValue, isBlobPreview, truncateMiddle } from '../utils/format.js';
+import { renderDataValueBadge } from './badges.js';
 
 const editHint = 'Enter saves changes. Tab saves changes and moves. Escape cancels.';
 
@@ -22,6 +23,10 @@ export function isSameDataCell(cell, rowIndex, columnName) {
     return cell?.rowIndex === rowIndex && cell?.columnName === columnName;
 }
 
+export function isNullableDataColumn(table, columnName) {
+    return table?.columnMeta?.some(column => column.name === columnName && column.notNull === false);
+}
+
 export function getAdjacentDataCell(state, cell, direction) {
     if (direction !== 1 && direction !== -1) return null;
     const table = state.dataBrowser.table;
@@ -38,17 +43,30 @@ export function getAdjacentDataCell(state, cell, direction) {
 
 export function renderEditableDataCell(state, row, rowIndex, columnName, widthClass) {
     const reason = getDataCellReadonlyReason(state, row, columnName);
-    const editing = isSameDataCell(state.dataBrowser.editingCell, rowIndex, columnName);
-    const saving = isSameDataCell(state.dataBrowser.savingCell, rowIndex, columnName);
-    const display = formatCellValue(row[columnName]);
+    const editing = !reason && isSameDataCell(state.dataBrowser.editingCell, rowIndex, columnName);
     const attrs = `data-sheet-cell data-row-index="${rowIndex}" data-column-name="${escapeHtml(columnName)}"`;
+    const cellAttrs = `${attrs} ${reason ? '' : 'data-action="edit-data-cell" tabindex="0"'} title="${escapeHtml(reason || `Click to edit. ${editHint} Untouched NULL values stay NULL.`)}"`;
+    if (!editing) {
+        const value = row[columnName];
+        return {
+            attrs: cellAttrs,
+            markup: renderDataValueBadge(value) || `<span class="block ${widthClass} overflow-hidden text-ellipsis whitespace-nowrap">${escapeHtml(truncateMiddle(formatCellValue(value), 48))}</span>`,
+        };
+    }
+
+    const saving = isSameDataCell(state.dataBrowser.savingCell, rowIndex, columnName);
+    const nullable = isNullableDataColumn(state.dataBrowser.table, columnName);
+    const hint = nullable ? `${editHint} Alt+Enter sets SQL NULL.` : editHint;
     return {
-        attrs: `${attrs} ${reason ? '' : 'data-action="edit-data-cell" tabindex="0"'} title="${escapeHtml(reason || `Click to edit. ${editHint} Untouched NULL values stay NULL.`)}"`,
-        markup: `<span class="block ${widthClass} overflow-hidden text-ellipsis whitespace-nowrap ${editing ? 'invisible' : ''} ${row[columnName] === null ? 'text-on-surface-variant/45' : ''}">${escapeHtml(truncateMiddle(display, 48))}</span>${editing ? `
-          <input class="control-input absolute inset-0 h-full w-full min-w-0 border border-primary-container bg-surface-container-high px-4 text-[11px] text-on-surface outline-none ${saving ? 'opacity-60' : ''}"
+        attrs: `${cellAttrs} data-sheet-editing`,
+        markup: `<div class="data-sheet-editor">
+          <input class="control-input min-w-0 border border-primary-container bg-surface-container-high text-[11px] text-on-surface outline-none ${saving ? 'opacity-60' : ''}"
             data-bind="data-sheet-value" aria-label="${escapeHtml(columnName)}, row ${rowIndex + 1}" aria-busy="${saving}"
-            title="${saving ? 'Saving…' : editHint}"
-            type="text" autocomplete="off" spellcheck="false" value="${escapeHtml(state.dataBrowser.editingCell.value)}" ${saving ? 'readonly' : ''} />` : ''}`,
+            title="${saving ? 'Saving…' : hint}"
+            type="text" autocomplete="off" spellcheck="false" value="${escapeHtml(state.dataBrowser.editingCell.value)}" ${saving ? 'readonly' : ''} />
+          ${nullable ? `<button class="standard-button" type="button" data-action="set-data-cell-null"
+            title="Set SQL NULL (Alt+Enter)" aria-keyshortcuts="Alt+Enter" ${saving ? 'disabled' : ''}>Set NULL</button>` : ''}
+        </div>`,
     };
 }
 
@@ -58,7 +76,11 @@ export async function handleDataCellKeydown(event, { commit, cancel, focus }) {
     event.preventDefault();
     event.stopPropagation();
     if (event.key === 'Escape') cancel();
-    else await commit(event.key === 'Tab' ? (event.shiftKey ? -1 : 1) : 0);
+    else if (event.key === 'Enter' && event.altKey) {
+        if (event.repeat || event.ctrlKey || event.metaKey || event.shiftKey ||
+            !event.target.closest('.data-sheet-editor')?.querySelector('[data-action="set-data-cell-null"]:enabled')) return true;
+        await commit(0, { setNull: true });
+    } else await commit(event.key === 'Tab' ? (event.shiftKey ? -1 : 1) : 0);
     focus();
     return true;
 }
