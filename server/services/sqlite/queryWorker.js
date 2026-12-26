@@ -1,8 +1,16 @@
 const path = require("node:path");
 const { Worker } = require("node:worker_threads");
-const { AppError, BusyError, ConflictError, DatabaseRequiredError, NotFoundError } = require("../../utils/errors");
+const { AppError, BusyError, ConflictError, DatabaseRequiredError, NotFoundError, ValidationError } = require("../../utils/errors");
+const { getFirstKeyword, splitSqlStatements } = require("./sqlStatements");
 
 const MAX_PENDING = 16;
+
+// Only inspect queued SQL when a switch is requested. Ordinary queries remain
+// pinned to their original connection and can finish in the background.
+function mayOpenTransaction(job) {
+  if (typeof job.sql !== "string" || job.sql.includes("\0")) return false;
+  return splitSqlStatements(job.sql).some(statement => ["BEGIN", "SAVEPOINT"].includes(getFirstKeyword(statement)));
+}
 
 // One FIFO per HTTP runtime. Never replay a failed request: it may have committed a write.
 class QueryWorker {
@@ -14,7 +22,7 @@ class QueryWorker {
     this.closed = false;
     this.restoring = false;
     this.hasSession = false;
-    this.inTransaction = false;
+    this.transactionId = null;
     connectionManager.on("close", () => {
       this.releaseSession().catch(() => {
         // A failed worker has already dropped its connection.
@@ -22,8 +30,24 @@ class QueryWorker {
     });
   }
 
+  get inTransaction() {
+    return this.transactionId !== null;
+  }
+
   get busy() {
     return this.pending.length > 0 || this.inTransaction;
+  }
+
+  assertCanSwitch() {
+    if (this.restoring || this.pending.some(job => job.operation === "finishTransaction" || mayOpenTransaction(job))) {
+      throw new BusyError("Wait for the current database operation to finish before switching.");
+    }
+    if (this.inTransaction) {
+      throw new ConflictError("Commit or roll back the open editor transaction first.", {
+        code: "TRANSACTION_OPEN",
+        details: { connectionId: this.connectionManager.getActiveConnection()?.id, transactionId: this.transactionId },
+      });
+    }
   }
 
   start() {
@@ -32,9 +56,9 @@ class QueryWorker {
     });
     this.worker = worker;
 
-    worker.on("message", ({ result, error, inTransaction }) => {
+    worker.on("message", ({ result, error, transactionId }) => {
       if (worker !== this.worker) return;
-      this.inTransaction = inTransaction;
+      this.transactionId = transactionId;
       const job = this.pending.shift();
       if (!this.pending.length && !this.closed) worker.unref();
       if (error) {
@@ -53,7 +77,7 @@ class QueryWorker {
     if (worker !== this.worker) return;
     this.worker = null;
     this.hasSession = false;
-    this.inTransaction = false;
+    this.transactionId = null;
     const error = new AppError("The SQL worker stopped before responding.", 500, { code: "SQLITE_WORKER_EXIT" });
     for (const job of this.pending.splice(0)) job.reject(error);
   }
@@ -64,13 +88,17 @@ class QueryWorker {
     return new Promise((resolve, reject) => {
       worker.postMessage(message);
       worker.ref();
-      this.pending.push({ resolve, reject });
+      this.pending.push({
+        resolve, reject, operation: message.operation,
+        sql: message.operation === "execute" ? message.args[0] : null,
+      });
     });
   }
 
   async run(operation, args, databaseId) {
     if (this.closed) throw new AppError("The SQL worker has shut down.", 503, { code: "SQLITE_WORKER_CLOSED" });
-    if (this.restoring || this.pending.length >= MAX_PENDING) {
+    if (this.restoring || this.pending.length >= MAX_PENDING ||
+        this.pending.some(job => job.operation === "finishTransaction")) {
       throw new BusyError("The SQLite query queue is busy. Please try again.");
     }
 
@@ -90,6 +118,20 @@ class QueryWorker {
 
   execute(sql, options) {
     return this.run("execute", [sql, options]);
+  }
+
+  async finishTransaction({ action, connectionId, transactionId }) {
+    if (!["commit", "rollback"].includes(action)) {
+      throw new ValidationError("Choose commit or rollback.");
+    }
+    if (this.restoring || this.pending.length) {
+      throw new BusyError("Wait for running queries to finish before ending the transaction.");
+    }
+    if (!this.transactionId || this.transactionId !== transactionId ||
+        this.connectionManager.getActiveConnection()?.id !== connectionId) {
+      throw new ConflictError("The editor transaction has changed.", { code: "TRANSACTION_CHANGED" });
+    }
+    return this.run("finishTransaction", [action, transactionId]);
   }
 
   exportQuery(sql, options) {
@@ -127,7 +169,8 @@ class QueryWorker {
   }
 
   async withRestore(callback) {
-    if (this.restoring || this.pending.length) {
+    this.assertCanSwitch();
+    if (this.pending.length) {
       throw new BusyError("Wait for running queries to finish before restoring a backup.");
     }
     this.restoring = true;

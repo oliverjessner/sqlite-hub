@@ -974,6 +974,11 @@
     color: var(--color-primary-container);
 }
 
+.status-badge--attention {
+    background: var(--color-primary-container);
+    color: var(--color-on-primary);
+}
+
 .status-badge--muted {
     background: var(--color-surface-highest);
     border-color: rgb(var(--rgb-outline) / 0.2);
@@ -1570,6 +1575,10 @@
     display: flex;
     flex-direction: column;
     gap: var(--spacing-4);
+}
+
+.query-transaction-status .status-badge {
+    min-height: var(--button-height);
 }
 
 .query-editor-toolbar {

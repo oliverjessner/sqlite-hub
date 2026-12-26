@@ -46,7 +46,7 @@ function editorCheckpoint(db) {
 
 // Each run of ordinary statements is atomic. Explicit transaction commands
 // remain boundaries and can also span multiple editor requests.
-function executeSqlBatch(db, statements, execute, { requireClosedTransaction = false } = {}) {
+function executeSqlBatch(db, statements, execute, { requireClosedTransaction = false, onTransactionStart } = {}) {
   const keywords = statements.map(getFirstKeyword);
   const foreignKeys = keywords.includes("PRAGMA") ? db.pragma("foreign_keys", { simple: true }) : null;
   let openedAt = null;
@@ -73,7 +73,10 @@ function executeSqlBatch(db, statements, execute, { requireClosedTransaction = f
       if (control) {
         const wasOpen = db.inTransaction;
         execute(statements[index], index, keyword);
-        if (!wasOpen && db.inTransaction) openedAt = index;
+        if (!wasOpen && db.inTransaction) {
+          openedAt = index;
+          onTransactionStart?.();
+        }
         if (!db.inTransaction) openedAt = null;
         index += 1;
         continue;

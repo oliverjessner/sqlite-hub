@@ -21,10 +21,11 @@ const {
 } = require("../../utils/fileValidation");
 
 class ConnectionManager extends EventEmitter {
-  constructor({ appStateStore, shouldFailFast = null }) {
+  constructor({ appStateStore, shouldFailFast = null, assertCanSwitch = null }) {
     super();
     this.appStateStore = appStateStore;
     this.shouldFailFast = shouldFailFast;
+    this.assertCanSwitch = assertCanSwitch;
     this.savedBusyTimeout = null;
     this.current = null;
   }
@@ -114,6 +115,8 @@ class ConnectionManager extends EventEmitter {
   }
 
   openConnection({ filePath, label, id, makeActive = true, readOnly = false, logoPath, tags, initialize }) {
+    // Also covers selectActiveConnection and importing into a different database.
+    if (this.current) this.assertCanSwitch?.();
     const resolvedPath = validateSqlitePath(filePath, { mustExist: true });
     const db = this.openRawDatabase(resolvedPath, {
       fileMustExist: true,
@@ -154,6 +157,7 @@ class ConnectionManager extends EventEmitter {
   }
 
   createConnection({ filePath, label, makeActive = true, initialize }) {
+    if (makeActive && this.current) this.assertCanSwitch?.();
     const resolvedPath = resolveUserPath(filePath);
     ensureFileDoesNotExist(resolvedPath, "SQLite database");
     ensureParentDirectory(resolvedPath);
@@ -207,6 +211,7 @@ class ConnectionManager extends EventEmitter {
   }
 
   removeRecentConnection(id) {
+    if (this.current?.id === id) this.assertCanSwitch?.();
     const recentConnections = this.appStateStore.removeRecentConnection(id);
 
     if (this.current?.id === id) {
@@ -217,6 +222,7 @@ class ConnectionManager extends EventEmitter {
   }
 
   updateRecentConnection(id, { filePath, label, readOnly = false, logoUpload = null, clearLogo = false, tags = null }) {
+    if (this.current?.id === id) this.assertCanSwitch?.();
     const recentConnections = this.appStateStore.getRecentConnections();
     const existing = recentConnections.find((connection) => connection.id === id);
 

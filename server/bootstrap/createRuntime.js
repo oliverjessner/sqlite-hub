@@ -16,6 +16,7 @@ function createRuntime(paths = resolveAppStatePaths(PACKAGE_ROOT)) {
   const connectionManager = new ConnectionManager({
     appStateStore,
     shouldFailFast: () => services?.queryWorker.busy,
+    assertCanSwitch: () => services?.queryWorker.assertCanSwitch(),
   });
 
   function close() {

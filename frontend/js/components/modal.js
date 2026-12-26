@@ -775,6 +775,39 @@ function renderEditBackupForm(modal) {
   `;
 }
 
+function renderTransactionSwitchModal(modal, sqlBusy) {
+    const closing = modal.operation === 'remove';
+    const action = closing ? 'Close' : 'Switch';
+    const destination = closing
+        ? 'closing this connection'
+        : `switching to <strong>${escapeHtml(modal.targetName || 'another database')}</strong>`;
+    const disabled = modal.submitting || sqlBusy ? 'disabled' : '';
+
+    return `
+    <div class="space-y-5" data-transaction-switch>
+      <p class="break-words text-sm leading-7 text-on-surface">
+        Finish the transaction on <strong>${escapeHtml(modal.databaseName || 'the active database')}</strong>
+        before ${destination}.
+      </p>
+      <p class="text-sm leading-7 text-on-surface-variant">
+        Commit saves all pending changes. Rollback discards them. Cancel keeps the transaction open.
+      </p>
+      ${renderError(modal.error)}
+      <div class="flex flex-wrap items-center gap-2 pt-2">
+        <button class="standard-button" data-action="close-modal" type="button" autofocus ${modal.submitting ? 'disabled' : ''}>
+          Cancel
+        </button>
+        <button class="standard-button" data-action="resolve-transaction-switch" data-resolution="rollback" type="button" ${disabled}>
+          Rollback &amp; ${action}
+        </button>
+        <button class="standard-button" data-action="resolve-transaction-switch" data-resolution="commit" type="button" ${disabled}>
+          Commit &amp; ${action}
+        </button>
+      </div>
+    </div>
+  `;
+}
+
 function renderBackupSafetyForm(modal) {
     const description =
         modal.description ||
@@ -2244,11 +2277,17 @@ function getExportOptions() {
     ];
 }
 
-function renderTextExportModal(modal, action) {
-    const disabledAttribute = modal.submitting ? 'disabled aria-disabled="true"' : '';
+function renderTextExportModal(modal, action, { transactionOpen, sqlBusy }) {
+    const disabledAttribute = modal.submitting || sqlBusy ? 'disabled aria-disabled="true"' : '';
 
     return `
     <div class="space-y-5" data-export-modal>
+      ${transactionOpen ? `
+        <p class="border border-primary-container/25 bg-primary-container/10 px-4 py-3 text-sm text-primary-container"
+           data-transaction-export-warning role="status">
+          Transaction open. This export may include uncommitted changes. A rollback cannot remove them from downloaded files.
+        </p>
+      ` : ''}
       <label class="block space-y-2">
         <span class="text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">
           Filename
@@ -2263,6 +2302,7 @@ function renderTextExportModal(modal, action) {
           ${disabledAttribute}
         />
       </label>
+      ${sqlBusy ? '<p class="text-sm text-on-surface-variant" role="status">Waiting for the current database operation to finish.</p>' : ''}
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3">
         ${getExportOptions()
             .map(
@@ -2310,12 +2350,12 @@ function renderTextExportModal(modal, action) {
   `;
 }
 
-function renderQueryExportModal(modal) {
-    return renderTextExportModal(modal, 'export-query-format');
+function renderQueryExportModal(modal, options) {
+    return renderTextExportModal(modal, 'export-query-format', options);
 }
 
-function renderDataExportModal(modal) {
-    return renderTextExportModal(modal, 'export-data-format');
+function renderDataExportModal(modal, options) {
+    return renderTextExportModal(modal, 'export-data-format', options);
 }
 
 function getCopyColumnResult(state, modal) {
@@ -2652,6 +2692,8 @@ export function renderModal(state) {
         return '';
     }
 
+    const sqlBusy = state.editor?.executing || state.connections?.resolvingTransaction;
+    const exportOptions = { transactionOpen: Boolean(state.connections?.transactionId), sqlBusy };
     const contentByKind = {
         'open-connection': {
             eyebrow: 'Filesystem // Open existing SQLite database',
@@ -2692,6 +2734,11 @@ export function renderModal(state) {
             eyebrow: 'Backups // Safety check',
             title: 'Create a safety backup?',
             body: renderBackupSafetyForm(modal),
+        },
+        'transaction-switch': {
+            eyebrow: modal.operation === 'remove' ? 'Connections // Close database' : 'Connections // Switch database',
+            title: 'Transaction open',
+            body: renderTransactionSwitchModal(modal, sqlBusy),
         },
         'generate-types': {
             eyebrow: 'Structure // Type generation',
@@ -2786,12 +2833,12 @@ export function renderModal(state) {
         'query-export': {
             eyebrow: 'SQL Editor // Export query result',
             title: 'Export Query',
-            body: renderQueryExportModal(modal),
+            body: renderQueryExportModal(modal, exportOptions),
         },
         'data-export': {
             eyebrow: 'Tables // Export table data',
             title: 'Export Table',
-            body: renderDataExportModal(modal),
+            body: renderDataExportModal(modal, exportOptions),
         },
         'copy-column': {
             eyebrow: 'Results // Copy or export column values',
@@ -2849,6 +2896,7 @@ export function renderModal(state) {
             class="control-icon-button border border-outline-variant/20 text-on-surface-variant hover:bg-surface-container-highest hover:text-primary-container"
             data-action="close-modal"
             type="button"
+            ${modal.kind === 'transaction-switch' && modal.submitting ? 'disabled' : ''}
           >
             <span class="material-symbols-outlined">close</span>
           </button>

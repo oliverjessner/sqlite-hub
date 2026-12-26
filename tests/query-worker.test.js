@@ -22,6 +22,124 @@ function fixture(t) {
   return { root, runtime, connectionManager, appStateStore, queryWorker, connection, db };
 }
 
+async function editorApi(t, runtime) {
+  const { server, url } = await listen(runtime.app, 0);
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  return async (route, body, status = 200, method = body === undefined ? "GET" : "POST") => {
+    const response = await fetch(url + "/api" + route, {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const payload = await response.json();
+    assert.equal(response.status, status, payload.message);
+    return payload;
+  };
+}
+
+test("editor controls target exactly one transaction, including replacement within one batch", async (t) => {
+  const { runtime, connection, db } = fixture(t);
+  const api = await editorApi(t, runtime);
+  const active = async () => (await api("/connections/active")).metadata.transactionId;
+  const execute = async sql => (await api("/sql/execute", { sql })).metadata.transactionId;
+  assert.equal(await active(), null);
+  const first = await execute("BEGIN; INSERT INTO items VALUES (1, 'one')");
+  assert.equal(typeof first, "string");
+  assert.equal(await active(), first);
+  assert.equal(await execute("SAVEPOINT inner_step; RELEASE inner_step"), first);
+  assert.equal(db.prepare("SELECT count(*) FROM items").pluck().get(), 0);
+
+  const second = await execute("COMMIT; SAVEPOINT next_step; INSERT INTO items VALUES (2, 'two')");
+  assert.equal(typeof second, "string");
+  assert.notEqual(second, first);
+  const target = { action: "commit", connectionId: connection.id, transactionId: second };
+  await api("/sql/transaction", { ...target, action: "rollback; BEGIN" }, 400);
+  for (const invalid of [{ transactionId: first }, { transactionId: null }, { connectionId: "other" }]) {
+    const failure = await api("/sql/transaction", { ...target, ...invalid }, 409);
+    assert.equal(failure.error.code, "TRANSACTION_CHANGED");
+  }
+  assert.equal(await active(), second);
+  assert.equal((await api("/sql/transaction", { ...target, action: "rollback" })).metadata.transactionId, null);
+  assert.equal(await active(), null);
+  assert.equal((await api("/sql/transaction", target, 409)).error.code, "TRANSACTION_CHANGED");
+  assert.deepEqual(db.prepare("SELECT id FROM items").pluck().all(), [1]);
+});
+
+test("transaction state follows SQLite after failed commits, recovery and automatic rollback", async (t) => {
+  const { runtime, connection, db } = fixture(t);
+  db.exec("CREATE TABLE child (parent_id INTEGER REFERENCES items(id) DEFERRABLE INITIALLY DEFERRED)");
+  const api = await editorApi(t, runtime);
+  const active = async () => (await api("/connections/active")).metadata.transactionId;
+  const opened = await api("/sql/execute", { sql: "BEGIN; INSERT INTO child VALUES (7)" });
+  const target = { action: "commit", connectionId: connection.id, transactionId: opened.metadata.transactionId };
+  const failed = await api("/sql/transaction", target, 400);
+  assert.equal(failed.error.sqliteCode, "SQLITE_CONSTRAINT_FOREIGNKEY");
+  assert.equal(await active(), target.transactionId);
+  await api("/sql/execute", { sql: "INSERT INTO items VALUES (7, 'parent')" });
+  assert.equal((await api("/sql/transaction", target)).metadata.transactionId, null);
+  assert.equal(db.prepare("SELECT parent_id FROM child").pluck().get(), 7);
+  await api("/sql/execute", { sql: "BEGIN" });
+  await api("/sql/execute", { sql: "INSERT OR ROLLBACK INTO items(id) VALUES (7)" }, 400);
+  assert.equal(await active(), null);
+  await api("/sql/execute", { sql: "BEGIN; INSERT INTO missing VALUES (1)" }, 400);
+  assert.equal(await active(), null);
+});
+
+test("connection changes and restore preserve an open editor transaction without side effects", async (t) => {
+  const { root, runtime, connectionManager, connection, appStateStore, db } = fixture(t);
+  const api = await editorApi(t, runtime);
+  const other = connectionManager.createConnection({ filePath: path.join(root, "other.db"), makeActive: false });
+  const newPath = path.join(root, "new.db");
+  const sqlFilePath = path.join(root, "dump.sql");
+  fs.writeFileSync(sqlFilePath, "CREATE TABLE imported(id INTEGER);");
+  const backup = await runtime.services.backupService.createActiveBackup({ name: "Original" });
+  const opened = await api("/sql/execute", { sql: "BEGIN; INSERT INTO items(id) VALUES (1)" });
+  const details = { connectionId: connection.id, transactionId: opened.metadata.transactionId };
+  for (const [route, body, method] of [
+    ["/connections/open", { path: other.path }],
+    ["/connections/create", { path: newPath }],
+    ["/connections/select-active", { id: other.id }],
+    ["/connections/select-active", { id: connection.id }],
+    [`/connections/recent/${connection.id}`, { path: connection.path, label: "Renamed" }, "PATCH"],
+    [`/connections/recent/${connection.id}`, {}, "DELETE"],
+    ["/connections/import-sql", { sqlFilePath, targetConnectionId: other.id }],
+    ["/connections/import-sql", { sqlFilePath, targetPath: newPath, createNew: true }],
+    [`/backups/${backup.id}/restore`, {}],
+  ]) {
+    const failure = await api(route, body, 409, method);
+    assert.equal(failure.error.code, "TRANSACTION_OPEN");
+    assert.deepEqual(failure.error.details, details);
+  }
+  assert.equal(fs.existsSync(newPath), false);
+  assert.equal(appStateStore.getActiveConnectionId(), connection.id);
+  assert.equal(appStateStore.getRecentConnection(connection.id).label, connection.label);
+  assert.equal(db.prepare("SELECT count(*) FROM items").pluck().get(), 0);
+  await api("/sql/transaction", { action: "commit", ...details });
+  assert.equal(db.prepare("SELECT count(*) FROM items").pluck().get(), 1);
+  await api("/connections/select-active", { id: other.id });
+  assert.equal(connectionManager.getActiveDatabase().prepare("SELECT count(*) FROM sqlite_schema WHERE name='imported'").pluck().get(), 0);
+});
+
+test("pending transaction boundaries cannot race a switch or a second transaction action", async (t) => {
+  const { root, queryWorker, connection, connectionManager } = fixture(t);
+  for (const sql of ["SELECT 1; /* start */ BEGIN", "SAVEPOINT pending"]) {
+    const opening = queryWorker.execute(sql);
+    const filePath = path.join(root, "switch.db");
+    assert.throws(() => connectionManager.createConnection({ filePath }), { code: "SQLITE_BUSY" });
+    assert.equal(fs.existsSync(filePath), false);
+    await opening;
+    const target = { action: "rollback", connectionId: connection.id, transactionId: queryWorker.transactionId };
+    const running = queryWorker.execute("SELECT 1");
+    await assert.rejects(queryWorker.finishTransaction(target), { code: "SQLITE_BUSY" });
+    await running;
+    const closing = queryWorker.finishTransaction(target);
+    await assert.rejects(queryWorker.execute("BEGIN"), { code: "SQLITE_BUSY" });
+    await assert.rejects(queryWorker.finishTransaction({ ...target, action: "commit" }), { code: "SQLITE_BUSY" });
+    await closing;
+    assert.equal(queryWorker.transactionId, null);
+  }
+});
+
 test("HTTP stays responsive while SQLite waits for a lock, and does not retry the batch", async (t) => {
   const { runtime, root, db, connection, appStateStore } = fixture(t);
   const gatePath = path.join(root, "gate.db");

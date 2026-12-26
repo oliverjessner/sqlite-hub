@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
+const Database = require("better-sqlite3");
 const { chromium } = require("playwright");
 const { createRuntime } = require("../server/bootstrap/createRuntime");
 const { listen } = require("../server/bootstrap/listen");
@@ -13,7 +14,7 @@ test.before(async () => {
 });
 test.after(() => browser?.close());
 
-async function openEditor(t) {
+async function openEditor(t, { withSecondConnection = false } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "sqlite-hub-browser-"));
   const errors = [];
   let runtime, server, page;
@@ -26,9 +27,15 @@ async function openEditor(t) {
   });
 
   runtime = createRuntime({ appStateDbPath: path.join(root, "state.db") });
-  runtime.services.connectionManager.createConnection({
+  const { connectionManager, queryWorker } = runtime.services;
+  const sample = connectionManager.createConnection({
     filePath: path.join(root, "sample.db"),
     initialize: db => db.exec("CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT UNIQUE)"),
+  });
+  const other = withSecondConnection && connectionManager.createConnection({
+    filePath: path.join(root, "other.db"),
+    makeActive: false,
+    initialize: db => db.exec("CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT); INSERT INTO notes VALUES (1, 'Other database')"),
   });
   const listening = await listen(runtime.app, 0);
   server = listening.server;
@@ -42,7 +49,46 @@ async function openEditor(t) {
     await editor.fill(sql);
     await page.locator('[data-action="execute-query"]').click();
   }
-  return { page, editor, results, execute };
+  return { page, editor, results, execute, sample, other, connectionManager, queryWorker };
+}
+
+function committedTitles(connection) {
+  const db = new Database(connection.path, { readonly: true });
+  try {
+    return db.prepare("SELECT title FROM notes ORDER BY id").pluck().all();
+  } finally {
+    db.close();
+  }
+}
+
+async function waitForSuccessfulPost(page, pathname) {
+  const response = await page.waitForResponse(r =>
+    r.request().method() === "POST" && new URL(r.url()).pathname === pathname);
+  assert.equal(response.status(), 200, `POST ${pathname}`);
+  return response;
+}
+
+async function beginTransaction({ page, execute, queryWorker, sample }) {
+  const [response] = await Promise.all([
+    waitForSuccessfulPost(page, "/api/sql/execute"),
+    execute("BEGIN; INSERT INTO notes (title) VALUES ('pending');"),
+  ]);
+  const { transactionId } = (await response.json()).metadata;
+  assert.equal(typeof transactionId, "string");
+  assert.equal(queryWorker.transactionId, transactionId);
+  await page.locator('[data-transaction-status][aria-busy="false"]').filter({ hasText: /transaction open/i }).waitFor();
+  assert.deepEqual(committedTitles(sample), []);
+  return transactionId;
+}
+
+async function resolveTransaction({ page, queryWorker }, resolution) {
+  await Promise.all([
+    waitForSuccessfulPost(page, "/api/sql/transaction"),
+    page.locator(`[data-action="resolve-transaction"][data-resolution="${resolution}"]`).click(),
+  ]);
+  await page.locator("[data-transaction-status]").waitFor({ state: "detached" });
+  await page.locator('[data-action="execute-query"]:enabled').waitFor();
+  assert.equal(queryWorker.transactionId, null);
 }
 
 test("the SQL editor preserves drafts and history on reload and shows committed rows in Browse", async t => {
@@ -63,6 +109,91 @@ test("the SQL editor preserves drafts and history on reload and shows committed 
   await page.locator('nav a[href="#/editor"]').click();
   assert.equal(await editor.inputValue(), draft);
 });
+
+test("the open transaction survives reload and the editor keeps its draft across Commit and Rollback", async t => {
+  const session = await openEditor(t);
+  const { page, editor, sample, queryWorker } = session;
+  const draft = "SELECT title FROM notes ORDER BY id;";
+  for (const resolution of ["rollback", "commit"]) {
+    const transactionId = await beginTransaction(session);
+    await editor.fill(draft);
+    await page.reload();
+    await page.locator("[data-transaction-status]").filter({ hasText: /transaction open/i }).waitFor();
+    assert.equal(queryWorker.transactionId, transactionId);
+    assert.equal(await editor.inputValue(), draft);
+
+    await resolveTransaction(session, resolution);
+    assert.equal(await editor.inputValue(), draft);
+    assert.deepEqual(committedTitles(sample), resolution === "commit" ? ["pending"] : []);
+  }
+});
+
+test("Query and Browse exports warn while the editor has uncommitted changes", async t => {
+  const session = await openEditor(t);
+  const { page, editor } = session;
+  const warning = page.locator("#modal-root [data-transaction-export-warning]");
+  const cancel = page.locator('[data-export-modal] [data-action="close-modal"]');
+  await beginTransaction(session);
+  await editor.fill("SELECT title FROM notes;");
+  await page.locator('[data-action="open-query-export-modal"]').click();
+  await warning.waitFor();
+  assert.match(await warning.innerText(), /uncommitted/i);
+  await cancel.click();
+  await warning.waitFor({ state: "detached" });
+
+  await page.locator('nav a[data-group="data"]').click();
+  await page.waitForURL("**/#/browse");
+  await page.locator('[data-action="open-data-export-modal"]').click();
+  await warning.waitFor();
+  assert.match(await warning.innerText(), /uncommitted/i);
+  await cancel.click();
+  await warning.waitFor({ state: "detached" });
+  await page.locator('nav a[href="#/editor"]').click();
+  await resolveTransaction(session, "rollback");
+  await page.locator('[data-action="open-query-export-modal"]').click();
+  await cancel.waitFor();
+  assert.equal(await warning.count(), 0);
+});
+
+for (const resolution of ["commit", "rollback"]) {
+  test(`switching databases can be cancelled, then completed with ${resolution} on the original file`, async t => {
+    const session = await openEditor(t, { withSecondConnection: true });
+    const { page, sample, other, connectionManager, queryWorker } = session;
+    const transactionId = await beginTransaction(session);
+    await page.locator('nav a[href="#/connections"]').click();
+    const switchDatabase = page.locator(`.connection-card [data-action="select-connection"][data-connection-id="${other.id}"]`);
+    const resolve = page.locator(`[data-action="resolve-transaction-switch"][data-resolution="${resolution}"]`);
+    const expectedPosts = ["/api/sql/transaction", "/api/connections/select-active"];
+    const posts = [];
+    page.on("request", request => {
+      const { pathname } = new URL(request.url());
+      if (request.method() === "POST" && expectedPosts.includes(pathname)) posts.push(pathname);
+    });
+    await switchDatabase.click();
+    await resolve.waitFor();
+    await page.locator('[data-transaction-switch] [data-action="close-modal"]').click();
+    await resolve.waitFor({ state: "detached" });
+    assert.deepEqual(posts, []);
+    assert.equal(connectionManager.getActiveConnection().id, sample.id);
+    assert.equal(queryWorker.transactionId, transactionId);
+    assert.deepEqual(committedTitles(sample), []);
+
+    await switchDatabase.click();
+    await resolve.waitFor();
+    assert.deepEqual(posts, []);
+    await Promise.all([
+      ...expectedPosts.map(pathname => waitForSuccessfulPost(page, pathname)),
+      resolve.click(),
+    ]);
+    await page.waitForURL("**/#/overview");
+    await page.locator("#status-bar .status-bar-text").filter({ hasText: other.label }).waitFor();
+    assert.deepEqual(posts, expectedPosts);
+    assert.equal(connectionManager.getActiveConnection().id, other.id);
+    assert.equal(queryWorker.transactionId, null);
+    assert.deepEqual(committedTitles(sample), resolution === "commit" ? ["pending"] : []);
+    assert.deepEqual(committedTitles(other), ["Other database"]);
+  });
+}
 
 test("Sheets keeps NULL when moving between untouched cells with the keyboard", async t => {
   const { page, execute } = await openEditor(t);

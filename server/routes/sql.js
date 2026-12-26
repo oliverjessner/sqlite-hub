@@ -58,6 +58,23 @@ function createSqlRouter({ appStateStore, chartImageService, connectionManager, 
         successResponse({
           message: "SQL executed successfully.",
           data: result,
+          metadata: { transactionId: sqlExecutor.transactionId ?? null },
+          warnings: result.warnings,
+          timingMs: result.timingMs,
+        })
+      );
+    })
+  );
+
+  router.post(
+    "/transaction",
+    route(async (req, res) => {
+      const result = await sqlExecutor.finishTransaction(req.body ?? {});
+      res.json(
+        successResponse({
+          message: req.body.action === "commit" ? "Transaction committed." : "Transaction rolled back.",
+          data: result,
+          metadata: { transactionId: sqlExecutor.transactionId },
           warnings: result.warnings,
           timingMs: result.timingMs,
         })

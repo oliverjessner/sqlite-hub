@@ -346,7 +346,10 @@ class SqlExecutor {
                 : info.lastInsertRowid
               : null,
         });
-      }, { requireClosedTransaction: options.requireClosedTransaction });
+      }, {
+        requireClosedTransaction: options.requireClosedTransaction,
+        onTransactionStart: options.onTransactionStart,
+      });
     } catch (error) {
       const normalizedError = mapSqliteError(error);
 
