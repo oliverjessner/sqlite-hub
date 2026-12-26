@@ -154,7 +154,7 @@ test("data browser mutations preserve quoted dynamic identifiers", () => {
       },
       {
         column: noteColumn,
-        oldValue: "NULL",
+        oldValue: null,
         newValue: "",
       },
     ]);

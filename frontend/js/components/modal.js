@@ -7,6 +7,7 @@ import {
     isMarkdownTodoCopyColumnMode,
 } from '../utils/copyColumnExport.js';
 import { renderConnectionLogo } from './connectionLogo.js';
+import { renderDataValueBadge } from './badges.js';
 import { renderTextInput } from './formControls.js';
 import {
     analyzeQueryChartResult,
@@ -1412,6 +1413,7 @@ function renderRowUpdatePreviewForm(modal) {
     const changes = preview.changes ?? [];
     const params = preview.params ?? [];
     const warnings = preview.warnings ?? [];
+    const renderValue = value => renderDataValueBadge(value) || escapeHtml(value);
     const changesMarkup = changes.length
         ? [
               '<div class="overflow-hidden border border-outline-variant/10">',
@@ -1424,8 +1426,8 @@ function renderRowUpdatePreviewForm(modal) {
                       change => `
               <tr>
                 <td class="px-3 py-2 font-mono text-xs text-primary-container">${escapeHtml(change.column)}</td>
-                <td class="px-3 py-2 text-on-surface-variant/70">${escapeHtml(change.oldValue)}</td>
-                <td class="px-3 py-2 text-on-surface">${escapeHtml(change.newValue)}</td>
+                <td class="px-3 py-2 text-on-surface-variant/70">${renderValue(change.oldValue)}</td>
+                <td class="px-3 py-2 text-on-surface">${renderValue(change.newValue)}</td>
               </tr>
             `,
                   )
@@ -1443,7 +1445,7 @@ function renderRowUpdatePreviewForm(modal) {
                     param => `
                   <div class="flex gap-3 border border-outline-variant/10 bg-surface-container-low px-3 py-2 text-xs">
                     <span class="font-mono text-primary-container">$${escapeHtml(param.index)}</span>
-                    <span class="min-w-0 break-words text-on-surface">${escapeHtml(param.value)}</span>
+                    <span class="min-w-0 break-words text-on-surface">${renderValue(param.value)}</span>
                   </div>
                 `,
                 )

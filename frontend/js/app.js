@@ -2264,7 +2264,7 @@ function syncRowEditorCharacterCount(inputNode) {
         return;
     }
 
-    const count = getTextCellCharacterCount(inputNode.value);
+    const count = inputNode.matches(':disabled') ? null : getTextCellCharacterCount(inputNode.value);
 
     if (count === null) {
         countNode.hidden = true;
@@ -2333,37 +2333,33 @@ function syncRowEditorFilePathPreview(inputNode) {
     previewNode.hidden = false;
 }
 
-function getRowEditorValueStateClassName(state) {
-    if (state === 'null') {
-        return 'border px-2 py-1 text-[9px] border-primary-container/35 bg-primary-container/15 text-primary-container';
-    }
-
-    if (state === 'empty') {
-        return 'border px-2 py-1 text-[9px] border-outline-variant/35 bg-surface-container-high text-on-surface-variant';
-    }
-
-    return 'border px-2 py-1 text-[9px] border-outline-variant/20 bg-surface-container text-on-surface-variant';
-}
-
 function syncRowEditorValueState(controlNode) {
     const fieldNode = controlNode.closest('[data-row-editor-field]');
     const valueInput = fieldNode?.querySelector('[data-row-editor-value-source]');
+    const valueBody = fieldNode?.querySelector('[data-row-editor-value-body]');
     const stateBadge = fieldNode?.querySelector('[data-row-editor-value-state]');
 
-    if (!fieldNode || !valueInput || !stateBadge) {
+    if (!valueInput || !valueBody || !stateBadge) {
         return;
     }
 
-    const valueState = getRowEditorValueState(valueInput.value);
+    const nullSelected = fieldNode.querySelector('[data-row-editor-null-toggle]')?.checked === true;
+    valueBody.disabled = nullSelected;
+    valueBody.hidden = nullSelected;
+    const valueState = getRowEditorValueState(nullSelected ? null : valueInput.value);
 
     valueInput.dataset.rowEditorDirty = 'true';
+    stateBadge.hidden = !nullSelected && valueInput.validity.valueMissing;
     stateBadge.dataset.valueState = valueState;
-    stateBadge.className = getRowEditorValueStateClassName(valueState);
     stateBadge.textContent = getRowEditorValueStateLabel(valueState);
 
-    syncRowEditorTimestampPreview(valueInput);
-    syncRowEditorFilePathPreview(valueInput);
-    syncRowEditorCharacterCount(valueInput);
+    if (valueInput.hasAttribute('data-row-editor-timestamp-source')) {
+        syncRowEditorTimestampPreview(valueInput);
+        syncRowEditorFilePathPreview(valueInput);
+    }
+    if (valueInput.hasAttribute('data-row-editor-text-source')) {
+        syncRowEditorCharacterCount(valueInput);
+    }
 }
 
 function getRowEditorFieldMetadata(form) {
@@ -2953,6 +2949,20 @@ async function submitCopyColumnModal(formData) {
             'alert',
         );
     }
+}
+
+function getDataCellFocusRestorer(target) {
+    const before = getState();
+    const { rowIndex, columnName } = target.closest('[data-sheet-cell]').dataset;
+    return () => {
+        const current = getState();
+        if (current.route.path !== before.route.path || current.dataBrowser.page !== before.dataBrowser.page ||
+            current.dataBrowser.mode !== 'sheets' || current.connections.active?.id !== before.connections.active?.id) return;
+        if (current.dataBrowser.editingCell) focusDataCellEditor(shellRefs.view);
+        else shellRefs.view.querySelector(
+            `[data-sheet-cell][data-row-index="${rowIndex}"][data-column-name="${CSS.escape(columnName)}"]`,
+        )?.focus({ preventScroll: true });
+    };
 }
 
 async function handleAction(actionNode) {
@@ -3827,6 +3837,12 @@ async function handleAction(actionNode) {
                 focusDataCellEditor(shellRefs.view);
             }
             return;
+        case 'set-data-cell-null': {
+            const restoreFocus = getDataCellFocusRestorer(actionNode);
+            await commitDataCellEdit(0, { setNull: true });
+            restoreFocus();
+            return;
+        }
         case 'select-data-row':
             if (actionNode.dataset.rowIndex) {
                 selectDataRow(actionNode.dataset.rowIndex, { notify: false });
@@ -4102,26 +4118,14 @@ document.addEventListener('selectionchange', () => {
 document.addEventListener('keydown', event => {
     const target = event.target;
     if (target?.matches?.('[data-bind="data-sheet-value"]') && ['Enter', 'Escape', 'Tab'].includes(event.key)) {
-        const before = getState();
-        const cellNode = target.closest('[data-sheet-cell]');
-        const rowIndex = cellNode.dataset.rowIndex;
-        const columnName = cellNode.dataset.columnName;
         void handleDataCellKeydown(event, {
             commit: commitDataCellEdit,
             cancel: cancelDataCellEdit,
-            focus: () => {
-                const current = getState();
-                if (current.route.path !== before.route.path || current.dataBrowser.page !== before.dataBrowser.page ||
-                    current.dataBrowser.mode !== 'sheets' || current.connections.active?.id !== before.connections.active?.id) return;
-                if (current.dataBrowser.editingCell) focusDataCellEditor(shellRefs.view);
-                else shellRefs.view.querySelector(
-                    `[data-sheet-cell][data-row-index="${rowIndex}"][data-column-name="${CSS.escape(columnName)}"]`,
-                )?.focus({ preventScroll: true });
-            },
+            focus: getDataCellFocusRestorer(target),
         });
         return;
     }
-    if (target?.matches?.('[data-sheet-cell][data-action="edit-data-cell"]') && event.key === 'Enter') {
+    if (target?.matches?.('[data-sheet-cell][data-action="edit-data-cell"]') && event.key === 'Enter' && !event.altKey && !event.repeat) {
         event.preventDefault();
         void handleAction(target);
         return;
@@ -4331,21 +4335,9 @@ document.addEventListener('input', event => {
         return;
     }
     const target = event.target instanceof Element ? event.target : null;
-    const valueInput = target?.closest('[data-row-editor-value-source]');
-    const timestampInput = target?.closest('[data-row-editor-timestamp-source]');
-    const textCellInput = target?.closest('[data-row-editor-text-source]');
-
-    if (timestampInput) {
-        syncRowEditorTimestampPreview(timestampInput);
-        syncRowEditorFilePathPreview(timestampInput);
-    }
-
-    if (textCellInput) {
-        syncRowEditorCharacterCount(textCellInput);
-    }
-
-    if (valueInput) {
-        syncRowEditorValueState(valueInput);
+    if (target?.matches('[data-row-editor-value-source]')) {
+        syncRowEditorValueState(target);
+        return;
     }
 
     const bindNode = event.target.closest('[data-bind]');
@@ -4604,21 +4596,9 @@ document.addEventListener(
 
 document.addEventListener('change', event => {
     const target = event.target instanceof Element ? event.target : null;
-    const valueControl = target?.closest('[data-row-editor-value-source]');
-    const timestampInput = target?.closest('[data-row-editor-timestamp-source]');
-    const textCellInput = target?.closest('[data-row-editor-text-source]');
-
-    if (timestampInput) {
-        syncRowEditorTimestampPreview(timestampInput);
-        syncRowEditorFilePathPreview(timestampInput);
-    }
-
-    if (textCellInput) {
-        syncRowEditorCharacterCount(textCellInput);
-    }
-
-    if (valueControl) {
-        syncRowEditorValueState(valueControl);
+    if (target?.matches('[data-row-editor-value-source], [data-row-editor-null-toggle]')) {
+        syncRowEditorValueState(target);
+        return;
     }
 
     const bindNode = event.target.closest('[data-bind]');

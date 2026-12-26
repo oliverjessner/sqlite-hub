@@ -90,6 +90,85 @@ test("Sheets keeps NULL when moving between untouched cells with the keyboard", 
   assert.deepEqual((await titles.allInnerTexts()).map(value => value.trim()), ["NULL", "NULL"]);
 });
 
+test("the Row Editor previews SQL NULL, literal NULL and empty text in SQL results and Browse", async t => {
+  const { page, execute, results } = await openEditor(t);
+  await execute("INSERT INTO notes (title) VALUES ('NULL'); SELECT id, title AS label FROM notes;");
+  await results.click();
+  const result = page.locator('[data-action="select-editor-row"]');
+  await result.getByText("NULL", { exact: true }).click();
+  const field = page.locator('[data-row-editor-column-name="title"]');
+  const toggle = field.locator("[data-row-editor-null-toggle]");
+  const input = field.locator("[data-row-editor-value-source]");
+  const preview = page.locator('[data-form="apply-row-update-preview"]');
+  const oldValue = preview.locator("tbody td").nth(1);
+  const newValue = preview.locator("tbody td").nth(2);
+  const apply = preview.locator('button[type="submit"]');
+  const patches = [];
+  page.on("request", request => {
+    if (request.method() === "PATCH") patches.push(request.postDataJSON().values);
+  });
+
+  await toggle.check();
+  assert.equal(await input.isDisabled(), true);
+  await toggle.uncheck();
+  assert.equal(await input.inputValue(), "NULL");
+  await toggle.check();
+  await page.locator('button[form="save-editor-row-panel-form"]').click();
+  await newValue.locator('[data-value-state="null"]').waitFor();
+  assert.equal(await oldValue.innerText(), "NULL");
+  assert.equal(await oldValue.locator("[data-value-state]").count(), 0);
+  assert.deepEqual(patches, []);
+  await apply.click();
+  await result.locator('[data-value-state="null"]').waitFor();
+  assert.deepEqual(patches, [{ title: null }]);
+
+  await page.locator('nav a[data-group="data"]').click();
+  const row = page.locator('[data-action="select-data-row"]');
+  await row.locator('[data-value-state="null"]').click();
+  assert.equal(await toggle.isChecked(), true);
+  await toggle.uncheck();
+  await field.locator('[data-value-state="empty"]').waitFor();
+  await page.locator('button[form="save-data-row-panel-form"]').click();
+  await oldValue.locator('[data-value-state="null"]').waitFor();
+  await newValue.locator('[data-value-state="empty"]').waitFor();
+  await apply.click();
+  await row.locator('[data-value-state="empty"]').waitFor();
+  assert.deepEqual(patches, [{ title: null }, { title: "" }]);
+  await page.reload();
+  await row.locator('[data-value-state="empty"]').waitFor();
+});
+
+test("Sheets sets SQL NULL explicitly by button and keyboard, preserving literal text otherwise", async t => {
+  const { page, execute } = await openEditor(t);
+  await Promise.all([
+    page.waitForResponse("**/api/sql/execute"),
+    execute("INSERT INTO notes (title) VALUES ('')"),
+  ]);
+  await page.locator('nav a[data-group="data"]').click();
+  await page.locator('nav a[href="#/sheets"]').click();
+  const cell = page.locator('[data-sheet-cell][data-column-name="title"]');
+  const input = cell.locator("input");
+  const nullBadge = cell.locator('[data-value-state="null"]');
+  await cell.locator('[data-value-state="empty"]').click();
+  await input.fill("NULL");
+  await input.press("Enter");
+  await cell.getByText("NULL", { exact: true }).waitFor();
+  assert.equal(await nullBadge.count(), 0);
+  await cell.click();
+  await cell.locator('[data-action="set-data-cell-null"]').click();
+  await nullBadge.waitFor();
+  await cell.click();
+  await input.fill("0");
+  await input.press("Enter");
+  await cell.getByText("0", { exact: true }).click();
+  await input.press("Alt+Shift+Enter");
+  assert.equal(await input.inputValue(), "0");
+  await input.press("Alt+Enter");
+  await nullBadge.waitFor();
+  await page.reload();
+  await nullBadge.waitFor();
+});
+
 test("a failed batch shows its statement and request ID, rolls back and lets the user retry", async t => {
   const { page, editor, results, execute } = await openEditor(t);
   const insert = "INSERT INTO notes (title) VALUES ('duplicate');";

@@ -127,24 +127,16 @@ function renderOpenUrlButton(url) {
 
 function renderAllowedValuesSelect(field, allowedValues) {
   const currentValue = String(field.value ?? "");
-  const hasCurrentAllowedValue = allowedValues.includes(currentValue);
-  const shouldRenderEmptyOption = field.notNull !== true;
-  const shouldRenderCurrentOption =
-    currentValue !== "" && !hasCurrentAllowedValue;
-  const options = [
-    shouldRenderEmptyOption
-      ? `<option value="" ${currentValue === "" ? "selected" : ""}>Empty string</option>`
-      : "",
-    shouldRenderCurrentOption
-      ? `<option value="${escapeHtml(currentValue)}" selected>${escapeHtml(currentValue)}</option>`
-      : "",
-    ...allowedValues.map(
-      (value) =>
-        `<option value="${escapeHtml(value)}" ${
-          value === currentValue ? "selected" : ""
-        }>${escapeHtml(value)}</option>`
-    ),
-  ].join("");
+  const isNull = getFieldRawValue(field) == null;
+  const needsSelection = isNull && !allowedValues.includes("");
+  const choices = !isNull && !allowedValues.includes(currentValue)
+    ? [currentValue, ...allowedValues]
+    : allowedValues;
+  const options = choices.map((value) =>
+    `<option value="${escapeHtml(value)}" ${value === currentValue ? "selected" : ""}>${
+      value === "" ? "Empty string" : escapeHtml(value)
+    }</option>`
+  ).join("");
 
   return `
     <select
@@ -154,7 +146,10 @@ function renderAllowedValuesSelect(field, allowedValues) {
       data-row-editor-timestamp-source
       data-row-editor-value-source
       name="field:${escapeHtml(field.name)}"
+      aria-label="${escapeHtml(field.label ?? field.name)}"
+      ${needsSelection ? "required" : ""}
     >
+      ${needsSelection ? '<option value="" selected disabled>Choose a value</option>' : ""}
       ${options}
     </select>
   `;
@@ -340,10 +335,24 @@ function renderReadonlyField(field = {}, tableMeta = {}) {
 function renderValueStateBadge(state) {
   return `
     <span
-      class="status-badge status-badge--muted"
+      class="status-badge status-badge--muted data-value-badge"
       data-row-editor-value-state
       data-value-state="${escapeHtml(state)}"
     >${escapeHtml(getRowEditorValueStateLabel(state))}</span>
+  `;
+}
+
+function renderNullToggle(field, checked) {
+  if (field.notNull !== false) return "";
+
+  return `
+    <label class="standard-checkbox row-editor-null-toggle">
+      <input type="checkbox" data-row-editor-null-toggle
+        name="field-null:${escapeHtml(field.name)}"
+        aria-label="Set NULL for ${escapeHtml(field.label ?? field.name)}"
+        ${checked ? "checked" : ""} />
+      <span>Set NULL</span>
+    </label>
   `;
 }
 
@@ -362,6 +371,7 @@ function renderEditableField(field, tableMeta = {}) {
   const inputType = canUseNumberInput ? "number" : "text";
   const numberStep = field.numberStep === "1" ? "1" : "any";
   const valueState = getRowEditorValueState(getFieldRawValue(field));
+  const nullSelected = field.notNull === false && valueState === "null";
 
   return `
     <div
@@ -373,11 +383,15 @@ function renderEditableField(field, tableMeta = {}) {
       ${url ? "data-row-editor-url-field" : ""}
       ${email ? "data-row-editor-email-field" : ""}
     >
-      <span class="flex flex-wrap items-center gap-2 text-[10px] font-mono uppercase tracking-[0.18em] text-on-surface-variant/55">
-        <span>${escapeHtml(field.label ?? field.name)}</span>
-        ${renderFieldBadgesWithCharacterCount(badges, inputType === "number" ? null : field.value ?? "")}
-        ${renderValueStateBadge(valueState)}
-      </span>
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <span class="flex min-w-0 flex-wrap items-center gap-2 text-[10px] font-mono uppercase tracking-[0.18em] text-on-surface-variant/55">
+          <span>${escapeHtml(field.label ?? field.name)}</span>
+          ${renderFieldBadgesWithCharacterCount(badges, inputType === "number" ? null : field.value ?? "")}
+          ${renderValueStateBadge(valueState)}
+        </span>
+        ${renderNullToggle(field, nullSelected)}
+      </div>
+      <fieldset class="min-w-0 space-y-2" data-row-editor-value-body ${nullSelected ? "disabled hidden" : ""}>
       ${
         jsonPreview
           ? `<div data-row-editor-json-preview-container>${renderJsonViewer(jsonPreview, "JSON Preview")}</div>`
@@ -394,6 +408,7 @@ function renderEditableField(field, tableMeta = {}) {
                 data-row-editor-timestamp-source
                 data-row-editor-value-source
                 name="field:${escapeHtml(field.name)}"
+                aria-label="${escapeHtml(field.label ?? field.name)}"
                 step="${escapeHtml(numberStep)}"
                 type="number"
                 value="${escapeHtml(field.value ?? "")}"
@@ -408,6 +423,7 @@ function renderEditableField(field, tableMeta = {}) {
                 data-row-editor-timestamp-source
                 data-row-editor-value-source
                 name="field:${escapeHtml(field.name)}"
+                aria-label="${escapeHtml(field.label ?? field.name)}"
                 data-row-editor-url-input
                 spellcheck="false"
                 type="text"
@@ -425,12 +441,14 @@ function renderEditableField(field, tableMeta = {}) {
                 data-row-editor-timestamp-source
                 data-row-editor-value-source
                 name="field:${escapeHtml(field.name)}"
+                aria-label="${escapeHtml(field.label ?? field.name)}"
                 spellcheck="false"
               >${escapeHtml(field.value ?? "")}</textarea>
             `
       }
       ${renderTimestampPreview(field, tableMeta)}
       ${renderFilePathPreview(field, tableMeta)}
+      </fieldset>
     </div>
   `;
 }

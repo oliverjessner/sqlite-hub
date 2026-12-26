@@ -66,7 +66,8 @@ function formatPreviewValue(value) {
   }
 
   if (value === null) {
-    return "NULL";
+    // Both the change comparison and the JSON preview must distinguish NULL from the text "NULL".
+    return null;
   }
 
   if (value === undefined) {

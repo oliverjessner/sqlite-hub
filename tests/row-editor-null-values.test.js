@@ -42,7 +42,28 @@ test("row editor values preserve NULL and empty string as distinct values", asyn
   assert.equal(getRowEditorValueStateLabel("empty"), "EMPTY STRING");
 });
 
-test("row editor renders visible NULL and empty-string states", async () => {
+test("the NULL checkbox submits SQL NULL even when the value input is disabled", async () => {
+  const { buildRowEditorSubmittedValues } = await loadFrontendModule("../frontend/js/utils/rowEditorValues.js");
+  const formData = new FormData();
+  formData.set("rowIndex", "1");
+  formData.set("field-null:a:b", "on");
+  formData.set("field:literal", "NULL");
+  formData.set("field:zero", "0");
+  formData.set("field:empty", "");
+  const metadata = { empty: { initialState: "null", dirty: true } };
+
+  assert.deepEqual(buildRowEditorSubmittedValues(formData, metadata), {
+    "a:b": null,
+    literal: "NULL",
+    zero: "0",
+    empty: "",
+  });
+  formData.delete("field-null:a:b");
+  formData.set("field:a:b", "restored");
+  assert.equal(buildRowEditorSubmittedValues(formData, metadata)["a:b"], "restored");
+});
+
+test("row editor offers Set NULL only on nullable, editable fields", async () => {
   const { renderRowEditorPanel } = await loadFrontendModule(
     "../frontend/js/components/rowEditorPanel.js"
   );
@@ -73,13 +94,61 @@ test("row editor renders visible NULL and empty-string states", async () => {
         notNull: true,
       },
     ],
+    readonlyFields: [{ name: "id", value: "1", notNull: false }],
   });
 
   assert.match(html, /data-value-state="null"[^>]*>NULL</s);
   assert.match(html, /data-value-state="empty"[^>]*>EMPTY STRING</s);
   assert.match(html, /data-value-state="value"[^>]*>VALUE</s);
-  assert.doesNotMatch(html, /field-null:|row-editor-null-toggle|Set NULL/);
-  assert.doesNotMatch(html, /name="field:nullable_text"[\s\S]*?disabled/);
+  assert.equal(html.match(/data-row-editor-null-toggle/g)?.length, 2);
+  assert.match(html, /name="field-null:nullable_text"[^>]*checked/);
+  assert.match(html, /data-row-editor-value-body disabled hidden[^>]*>[\s\S]*?name="field:nullable_text"/);
+  assert.match(html, /name="field-null:empty_text"/);
+  assert.doesNotMatch(html, /name="field-null:empty_text"[^>]*checked/);
+  assert.doesNotMatch(html, /name="field-null:(?:required_text|id)"/);
+});
+
+test("CHECK choices do not conflate an unset value with literal NULL or an empty string", async () => {
+  const { renderRowEditorPanel } = await loadFrontendModule("../frontend/js/components/rowEditorPanel.js");
+  const render = (allowedValues, rawValue = null) => renderRowEditorPanel({
+    title: "Values",
+    closeAction: "close",
+    formName: "save-editor-row",
+    editableFields: [{ name: "status", rawValue, value: rawValue ?? "", notNull: false, allowedValues }],
+  });
+
+  const unset = render(["NULL", "open"]);
+  assert.match(unset, /name="field-null:status"[^>]*checked/);
+  assert.match(unset, /<select[^>]*required[^>]*>\s*<option value="" selected disabled>Choose a value/);
+  assert.doesNotMatch(unset, />Empty string</);
+  const literal = render(["NULL", "open"], "NULL");
+  assert.doesNotMatch(literal, /name="field-null:status"[^>]*checked/);
+  assert.match(literal, /<option value="NULL" selected>NULL</);
+  const empty = render(["", "open"], "");
+  assert.equal(empty.match(/<option value=""/g)?.length, 1);
+  assert.match(empty, /<option value="" selected>Empty string</);
+  assert.doesNotMatch(empty, /<select[^>]*required/);
+});
+
+test("Set NULL covers number, URL and JSON editors and stays out of read-only panels", async () => {
+  const { renderRowEditorPanel } = await loadFrontendModule("../frontend/js/components/rowEditorPanel.js");
+  const options = {
+    title: "Values",
+    closeAction: "close",
+    formName: "save-data-row",
+    editableFields: [
+      { name: "amount", notNull: false, value: "0", rawValue: 0, inputType: "number" },
+      { name: "link", notNull: false, value: "https://example.org/" },
+      { name: "body", notNull: false, value: '{"key":"value"}' },
+    ],
+  };
+  const html = renderRowEditorPanel(options);
+  assert.equal(html.match(/data-row-editor-null-toggle/g)?.length, 3);
+  assert.doesNotMatch(html, /data-row-editor-null-toggle[^>]*checked/);
+  assert.match(html, /name="field:amount"[^>]*type="number"[^>]*value="0"/);
+  assert.match(html, /data-row-editor-url-action/);
+  assert.match(html, /data-row-editor-json-preview-container/);
+  assert.doesNotMatch(renderRowEditorPanel({ ...options, disabledMessage: "Read-only" }), /Set NULL/);
 });
 
 test("row editor delete button renders a trash icon", async () => {
@@ -163,8 +232,12 @@ test("data updates can change NULL to empty string and empty string to NULL", ()
     });
 
     assert.deepEqual(preview.changes, [
-      { column: "nullable_text", oldValue: "NULL", newValue: "" },
-      { column: "empty_text", oldValue: "", newValue: "NULL" },
+      { column: "nullable_text", oldValue: null, newValue: "" },
+      { column: "empty_text", oldValue: "", newValue: null },
+    ]);
+    assert.deepEqual(preview.params.slice(0, 2), [
+      { index: 1, value: "" },
+      { index: 2, value: null },
     ]);
 
     service.updateTableRow("values_test", {
