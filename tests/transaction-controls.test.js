@@ -65,6 +65,7 @@ for (const scope of ["query", "data"]) {
   test(`${scope} exports wait for SQL and warn about uncommitted changes without removing formats`, async () => {
     const { renderModal } = await import("../frontend/js/components/modal.js");
     const state = await fixture();
+    state.editor.sqlText = "SELECT 1";
     state.modal = { kind: `${scope}-export`, filename: "notes" };
     const action = `export-${scope}-format`;
     const initial = renderModal(state);

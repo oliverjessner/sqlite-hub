@@ -1476,6 +1476,10 @@
     }
 }
 
+.editor-result-tabs [data-query-modified]:not([hidden]) + .editor-result-tabs__engine {
+    display: none;
+}
+
 .bottom-tab {
     border-bottom: 1px solid transparent;
     color: var(--text-variant-subtle);

@@ -7,6 +7,7 @@ import { renderRowEditorPanel } from '../components/rowEditorPanel.js';
 import { renderQueryResultsPane } from '../components/queryResults.js';
 import { getQueryMessages, getQueryPerformance } from '../store.js';
 import { escapeHtml, formatBytes, formatCellValue, formatExecutionTimeMs, formatNumber, isBlobPreview } from '../utils/format.js';
+import { isQueryModified } from '../utils/queryExport.js';
 
 function renderMissingDatabase() {
     return `
@@ -291,7 +292,7 @@ function renderResultsSurface(state, isResultsRoute) {
 
     return `
     <div class="flex h-full min-h-0 flex-col border-t border-outline-variant/10 bg-surface-container-lowest">
-      ${renderBottomTabs(state.editor.activeTab, counts)}
+      ${renderBottomTabs(state.editor.activeTab, counts, isQueryModified(state.editor))}
       <div class="min-h-0 flex-1">${content}</div>
     </div>
   `;

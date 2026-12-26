@@ -1,14 +1,11 @@
 const { PassThrough } = require("node:stream");
 const parquet = require("parquetjs-lite");
-const { quoteIdentifier } = require("../../utils/identifier");
+const { assertValidIdentifier, quoteIdentifier } = require("../../utils/identifier");
 const { serializeRows } = require("../../utils/sqliteTypes");
 const { ValidationError } = require("../../utils/errors");
-const {
-  rowsToCsv,
-  rowsToDelimitedText,
-  rowsToMarkdownTable,
-} = require("../../utils/csv");
+const { renderTextExport } = require("../../utils/csv");
 const { getTableDetail } = require("./introspection");
+const { DEFAULT_RESULT_ROW_LIMIT } = require("./sqlExecutor");
 const { normalizeTableFilter } = require("./tableFilter");
 const { buildTableOrderClause, normalizeTableSort } = require("./tableSort");
 const {
@@ -71,25 +68,7 @@ function renderExportContent({ columns, rows, format, csvDelimiter }) {
     throw new ValidationError("Parquet exports are binary and must use a download endpoint.");
   }
 
-  if (format === "json") {
-    return JSON.stringify(
-      rows.map((row) =>
-        Object.fromEntries(columns.map((column) => [column, row[column]]))
-      ),
-      null,
-      2
-    );
-  }
-
-  if (format === "tsv") {
-    return rowsToDelimitedText({ columns, rows, delimiter: "\t" });
-  }
-
-  if (format === "md") {
-    return rowsToMarkdownTable({ columns, rows });
-  }
-
-  return rowsToCsv({ columns, rows, delimiter: csvDelimiter });
+  return renderTextExport({ columns, rows, format, csvDelimiter });
 }
 
 function isSerializedBlob(value) {
@@ -222,22 +201,24 @@ function normalizeParquetValue(value, type) {
   return stringifyParquetValue(value);
 }
 
-function createParquetSchema(columns, rows) {
+function createParquetSchema(columns, rows, positional) {
   return new parquet.ParquetSchema(
     Object.fromEntries(
-      columns.map((column) => [
-        column,
-        {
-          type: inferParquetColumnType(rows, column),
-          optional: true,
-        },
-      ])
+      columns.map((column, index) => {
+        const key = positional ? index : column;
+        let type = inferParquetColumnType(rows, key);
+        // A displayed REAL such as 1e25 is an integer to JS but can overflow INT64.
+        if (positional && type === "INT64" && rows.some(row => row[key] !== null && !Number.isSafeInteger(row[key]))) {
+          type = "DOUBLE";
+        }
+        return [column, { type, optional: true }];
+      })
     )
   );
 }
 
-async function rowsToParquetBuffer({ columns, rows }) {
-  const schema = createParquetSchema(columns, rows);
+async function rowsToParquetBuffer({ columns, rows, positional = false }) {
+  const schema = createParquetSchema(columns, rows, positional);
   const output = new PassThrough();
   const chunks = [];
   const finished = new Promise((resolve, reject) => {
@@ -255,8 +236,9 @@ async function rowsToParquetBuffer({ columns, rows }) {
   for (const row of rows) {
     const parquetRow = {};
 
-    for (const column of columns) {
-      const value = normalizeParquetValue(row?.[column], columnTypes[column]);
+    for (let index = 0; index < columns.length; index += 1) {
+      const column = columns[index];
+      const value = normalizeParquetValue(row?.[positional ? index : column], columnTypes[column]);
 
       if (value !== undefined) {
         parquetRow[column] = value;
@@ -292,6 +274,44 @@ function buildExportResult({ filenameBase, formatConfig, content, format, column
   };
 }
 
+function validateDisplayedSnapshot(snapshot) {
+  const { columns, rows } = snapshot ?? {};
+  if (!Array.isArray(columns) || !Array.isArray(rows) || Object.keys(snapshot).length !== 2) {
+    throw new ValidationError("Provide only the displayed columns and rows as arrays.");
+  }
+  if (!columns.length || columns.length > 2000 || new Set(columns).size !== columns.length) {
+    throw new ValidationError("Parquet requires between 1 and 2000 distinct column names.");
+  }
+  if (rows.length > DEFAULT_RESULT_ROW_LIMIT) {
+    throw new ValidationError(`Displayed exports are limited to ${DEFAULT_RESULT_ROW_LIMIT} rows.`);
+  }
+
+  // parquetjs-lite stores fields by name in a plain object. Reject ambiguous
+  // names and numeric aliases that would silently reorder the visible columns.
+  const fields = {};
+  for (const column of columns) {
+    assertValidIdentifier(column, "Parquet column name");
+    if (Object.hasOwn(Object.prototype, column)) {
+      throw new ValidationError("A reserved Parquet column name needs a different alias.");
+    }
+    fields[column] = true;
+  }
+  if (Object.keys(fields).some((column, index) => column !== columns[index])) {
+    throw new ValidationError("Parquet cannot preserve this column order. Use non-numeric aliases.");
+  }
+
+  for (const row of rows) {
+    if (!Array.isArray(row) || row.length !== columns.length) {
+      throw new ValidationError("Each displayed row must contain one value per column.");
+    }
+    for (const value of row) {
+      if (value !== null && typeof value !== "string" && !Number.isFinite(value)) {
+        throw new ValidationError("Displayed values must be text, finite numbers or NULL.");
+      }
+    }
+  }
+}
+
 class ExportService {
   constructor({ appStateStore, connectionManager, sqlExecutor }) {
     this.appStateStore = appStateStore;
@@ -301,6 +321,20 @@ class ExportService {
 
   getDelimiter() {
     return this.appStateStore.getSettings().csvDelimiter || ",";
+  }
+
+  async exportDisplayedParquet(snapshot) {
+    validateDisplayedSnapshot(snapshot);
+    const { columns, rows } = snapshot;
+    const content = await rowsToParquetBuffer({ columns, rows, positional: true });
+    return buildExportResult({
+      filenameBase: "displayed-results",
+      formatConfig: EXPORT_FORMATS.parquet,
+      format: "parquet",
+      content,
+      columns,
+      rowCount: rows.length,
+    });
   }
 
   buildQueryExportData(sql, options = {}) {

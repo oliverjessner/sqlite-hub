@@ -1,6 +1,7 @@
 import { escapeHtml } from "../utils/format.js";
+import { renderStatusBadge } from "./badges.js";
 
-export function renderBottomTabs(activeTab, counts = {}) {
+export function renderBottomTabs(activeTab, counts = {}, modified = false) {
   const tabs = [
     { key: "results", label: "results", meta: counts.resultRows ?? 0 },
     { key: "performance", label: "performance", meta: counts.statementCount ?? 0 },
@@ -8,8 +9,8 @@ export function renderBottomTabs(activeTab, counts = {}) {
   ];
 
   return `
-    <div class="flex items-center justify-between border-b border-outline-variant/5 bg-surface-container-low/50 px-4 h-10">
-      <div class="flex items-center gap-6">
+    <div class="editor-result-tabs flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-outline-variant/5 bg-surface-container-low/50 px-4 min-h-10">
+      <div class="flex flex-wrap items-center gap-6">
         ${tabs
           .map(
             (tab) => `
@@ -26,7 +27,10 @@ export function renderBottomTabs(activeTab, counts = {}) {
           )
           .join("")}
       </div>
-      <div class="flex items-center gap-2">
+      <span data-query-modified role="status" title="The displayed rows come from an earlier query." ${modified ? "" : "hidden"}>
+        ${renderStatusBadge("Query modified", "primary")}
+      </span>
+      <div class="editor-result-tabs__engine flex items-center gap-2">
         <span class="material-symbols-outlined text-xs text-on-surface-variant/30">database</span>
         <span class="text-[10px] font-mono uppercase tracking-[0.18em] text-on-surface-variant/45">
           sqlite

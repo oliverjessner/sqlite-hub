@@ -68,6 +68,48 @@ async function waitForSuccessfulPost(page, pathname) {
   return response;
 }
 
+async function openQueryResults(t, sql) {
+  const { page, editor, results, execute } = await openEditor(t);
+  await Promise.all([waitForSuccessfulPost(page, "/api/sql/execute"), execute(sql)]);
+  await page.locator('[data-action="execute-query"]:enabled').waitFor();
+  await results.click();
+  await page.waitForURL("**/#/editor/results");
+  await page.locator("table.data-table tbody td").first().waitFor();
+  const posts = [];
+  page.on("request", request => {
+    if (request.method() === "POST") posts.push(new URL(request.url()).pathname);
+  });
+  return { page, editor, posts };
+}
+
+async function checkExportSource(page, selected) {
+  for (const source of ["displayed", "run"]) {
+    await page.locator(
+      `[data-action="set-query-export-source"][data-source="${source}"][aria-pressed="${source === selected}"]`
+    ).waitFor();
+  }
+}
+
+async function downloadQueryCsv(page) {
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.locator('[data-action="export-query-format"][data-export-format="csv"]').click(),
+  ]);
+  assert.match(download.suggestedFilename(), /\.csv$/i);
+  const csv = fs.readFileSync(await download.path(), "utf8");
+  await page.locator("[data-export-modal]").waitFor({ state: "detached" });
+  return csv.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\n$/, "");
+}
+
+async function downloadDraftCsv(page, draft) {
+  const [response, csv] = await Promise.all([
+    waitForSuccessfulPost(page, "/api/export/query.csv"),
+    downloadQueryCsv(page),
+  ]);
+  assert.equal(response.request().postDataJSON().sql, draft);
+  return csv;
+}
+
 async function beginTransaction({ page, execute, queryWorker, sample }) {
   const [response] = await Promise.all([
     waitForSuccessfulPost(page, "/api/sql/execute"),
@@ -108,6 +150,65 @@ test("the SQL editor preserves drafts and history on reload and shows committed 
   await page.locator('[data-action="select-data-row"]').getByText("Morning walk", { exact: true }).waitFor();
   await page.locator('nav a[href="#/editor"]').click();
   assert.equal(await editor.inputValue(), draft);
+});
+
+test("query export keeps displayed rows separate from a modified single-line SQL draft", async t => {
+  const original = "SELECT 1 AS wert";
+  const draft = "SELECT 2 AS wert";
+  const { page, editor, posts } = await openQueryResults(t, original);
+  const modified = page.locator("[data-query-modified]");
+  const openExport = page.locator('[data-action="open-query-export-modal"]');
+  await modified.waitFor({ state: "hidden" });
+  await editor.fill(draft);
+  await modified.waitFor();
+  await editor.fill(original);
+  await modified.waitFor({ state: "hidden" });
+  await editor.fill(draft);
+  await modified.waitFor();
+  await page.getByRole("cell", { name: "1", exact: true }).waitFor();
+
+  await openExport.click();
+  await checkExportSource(page, "displayed");
+  await page.locator("[data-query-export-modified]").waitFor();
+  assert.equal(await downloadQueryCsv(page), "wert\n1");
+  assert.deepEqual(posts, []);
+
+  await openExport.click();
+  const filename = page.locator('[data-export-modal] input[name="filename"]');
+  await filename.fill("custom.csv");
+  await page.locator('[data-action="set-query-export-source"][data-source="run"]').click();
+  await checkExportSource(page, "run");
+  assert.equal(await filename.inputValue(), "custom.csv");
+  assert.equal(await downloadDraftCsv(page, draft), "wert\n2");
+  assert.deepEqual(posts, ["/api/export/query.csv"]);
+
+  await editor.fill("");
+  await openExport.click();
+  await checkExportSource(page, "displayed");
+  assert.ok(await page.locator('[data-action="set-query-export-source"][data-source="run"]').isDisabled());
+  assert.equal(await downloadQueryCsv(page), "wert\n1");
+  assert.deepEqual(posts, ["/api/export/query.csv"]);
+});
+
+test("displayed query CSV follows the visible sort order without re-running unchanged SQL", async t => {
+  const { page, posts } = await openQueryResults(t, "SELECT 2 AS wert UNION ALL SELECT 1");
+  const firstRow = page.locator("table.data-table tbody tr:first-child");
+  await firstRow.getByRole("cell", { name: "2", exact: true }).waitFor();
+  await page.locator('[data-action="sort-editor-results-column"][data-column-name="wert"]').click();
+  await firstRow.getByRole("cell", { name: "1", exact: true }).waitFor();
+  await page.locator('[data-action="open-query-export-modal"]').click();
+  await checkExportSource(page, "displayed");
+  assert.equal(await downloadQueryCsv(page), "wert\n1\n2");
+  assert.deepEqual(posts, []);
+});
+
+test("query export defaults to running the draft when there is no result set", async t => {
+  const { page, editor } = await openEditor(t);
+  const draft = "SELECT 3 AS wert";
+  await editor.fill(draft);
+  await page.locator('[data-action="open-query-export-modal"]').click();
+  await checkExportSource(page, "run");
+  assert.equal(await downloadDraftCsv(page, draft), "wert\n3");
 });
 
 test("the open transaction survives reload and the editor keeps its draft across Commit and Rollback", async t => {

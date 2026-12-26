@@ -1,0 +1,135 @@
+const assert = require("node:assert/strict");
+const test = require("node:test");
+
+async function fixture() {
+  const { getState } = await import("../frontend/js/store.js");
+  const state = getState();
+  state.connections.active = { id: "local", label: "Notes & <Ideas>" };
+  state.editor.sqlText = "SELECT title FROM notes";
+  state.modal = { kind: "query-export", filename: "notes" };
+  return state;
+}
+
+function buttons(html, action) {
+  return (html.match(/<button\b[^>]*>/g) ?? []).filter(tag => tag.includes(`data-action="${action}"`));
+}
+
+function assertSources(html, selected, disabled = []) {
+  const controls = buttons(html, "set-query-export-source");
+  assert.equal(controls.length, 2);
+  for (const source of ["displayed", "run"]) {
+    const tag = controls.find(button => button.includes(`data-source="${source}"`));
+    assert.ok(tag, source);
+    assert.ok(tag.includes(`aria-pressed="${source === selected}"`), tag);
+    assert.equal(/\sdisabled[\s>]/.test(tag), disabled.includes(source), tag);
+  }
+}
+
+test("the modified indicator remains mounted and follows displayed SQL with the editor collapsed", async () => {
+  const { renderEditorView } = await import("../frontend/js/views/editor.js");
+  const state = await fixture();
+  state.editor.editorPanelVisible = false;
+  state.editor.historyPanelVisible = false;
+  state.editor.activeTab = "results";
+  const render = () => renderEditorView(state, { isResultsRoute: true }).main;
+  assert.match(render(), /data-query-modified[^>]*hidden/);
+  state.editor.result = { sql: state.editor.sqlText, columns: ["title"], rows: [], statements: [] };
+  assert.match(render(), /data-query-modified[^>]*hidden/);
+  state.editor.sqlText = "SELECT 2";
+  const modified = render();
+  assert.match(modified, /data-query-modified[^>]*>\s*<span[^>]*>Query modified</);
+  assert.doesNotMatch(modified, /data-query-modified[^>]*hidden|data-bind="current-query"/);
+  state.editor.sqlText = state.editor.result.sql;
+  assert.match(render(), /data-query-modified[^>]*hidden/);
+});
+
+test("export offers a new read-only run by default only when there is no result set", async () => {
+  const { renderModal } = await import("../frontend/js/components/modal.js");
+  const state = await fixture();
+  const initial = renderModal(state);
+  assertSources(initial, "run", ["displayed"]);
+  assert.match(initial, /Export displayed rows/);
+  assert.match(initial, /Run and export all/);
+  assert.match(initial, /Notes &amp; &lt;Ideas&gt; in read-only mode without the preview limit/);
+  assert.doesNotMatch(initial, /data-query-export-modified/);
+
+  state.editor.result = { sql: state.editor.sqlText, columns: ["title"], rows: [] };
+  const empty = renderModal(state);
+  assertSources(empty, "displayed");
+  assert.match(empty, /0 rows in result order/);
+  state.editor.sqlText = "";
+  const cleared = renderModal(state);
+  assertSources(cleared, "displayed", ["run"]);
+  assert.match(cleared, /data-query-export-modified/);
+});
+
+test("displayed export explains sorting, truncation and BLOB previews alongside modified SQL", async () => {
+  const { renderModal } = await import("../frontend/js/components/modal.js");
+  const state = await fixture();
+  state.editor.result = {
+    sql: "SELECT payload FROM notes",
+    columns: ["<payload>"],
+    rows: Array(5000).fill({ "<payload>": { __type: "blob", sizeBytes: 512, hexPreview: "FF" } }),
+    truncated: true,
+    rowLimit: 5000,
+  };
+  state.editor.resultSortColumn = "<payload>";
+  state.editor.resultSortDirection = "desc";
+  const displayed = renderModal(state);
+  assertSources(displayed, "displayed");
+  assert.match(displayed, /data-query-export-modified/);
+  assert.match(displayed, /5,000 rows sorted by &lt;payload&gt; \(descending\)/);
+  assert.match(displayed, /preview is limited to 5,000 rows/);
+  assert.match(displayed, /BLOB values are exported as previews only/);
+  assert.match(displayed, /grid sort does not apply/);
+  assert.doesNotMatch(displayed, /<payload>|<Ideas>/);
+  state.modal.source = "run";
+  const rerun = renderModal(state);
+  assertSources(rerun, "run");
+  const formats = buttons(rerun, "export-query-format");
+  assert.deepEqual(formats, buttons(displayed, "export-query-format"));
+  assert.deepEqual(formats.map(tag => tag.match(/data-export-format="([^"]+)"/)[1]),
+    ["csv", "tsv", "md", "json", "parquet", "table"]);
+});
+
+test("query source controls respect busy states and stay out of Browse exports", async () => {
+  const { renderModal } = await import("../frontend/js/components/modal.js");
+  const state = await fixture();
+  state.editor.result = { sql: state.editor.sqlText, columns: ["title"], rows: [{ title: "Test" }] };
+  state.connections.transactionId = "open";
+  for (const busy of ["executing", "resolving", "submitting"]) {
+    state.editor.executing = busy === "executing";
+    state.connections.resolvingTransaction = busy === "resolving";
+    state.modal.submitting = busy === "submitting";
+    const html = renderModal(state);
+    assert.match(html, /data-transaction-export-warning/);
+    assertSources(html, "displayed", ["displayed", "run"]);
+  }
+  state.modal = { kind: "data-export", filename: "notes" };
+  const browse = renderModal(state);
+  assert.doesNotMatch(browse, /data-query-export-source|set-query-export-source|data-query-export-modified/);
+  assert.match(browse, /data-transaction-export-warning/);
+  assert.match(browse, /data-action="export-data-format"/);
+});
+
+test("the modified indicator and unrelated dialogs do not scan result cells for BLOB previews", async () => {
+  const { renderEditorView } = await import("../frontend/js/views/editor.js");
+  const { renderModal } = await import("../frontend/js/components/modal.js");
+  const state = await fixture();
+  let reads = 0;
+  state.editor.activeTab = "messages";
+  state.editor.result = {
+    sql: "SELECT payload FROM notes",
+    columns: ["payload"],
+    rows: [{ get payload() { reads += 1; return { __type: "blob" }; } }],
+    statements: [],
+  };
+  state.modal = { kind: "data-export", filename: "notes" };
+  renderEditorView(state);
+  renderModal(state);
+  assert.equal(reads, 0);
+
+  state.modal.kind = "query-export";
+  assert.match(renderModal(state), /BLOB values are exported as previews only/);
+  assert.ok(reads > 0);
+});

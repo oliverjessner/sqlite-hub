@@ -6,6 +6,7 @@ const test = require("node:test");
 const { ParquetReader } = require("parquetjs-lite");
 const { createRuntime } = require("../server/bootstrap/createRuntime");
 const { listen } = require("../server/bootstrap/listen");
+const { DEFAULT_RESULT_ROW_LIMIT } = require("../server/services/sqlite/sqlExecutor");
 
 async function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "sqlite-hub-query-routes-"));
@@ -43,7 +44,7 @@ async function fixture(t) {
   }
 
   return {
-    request, json, db, blob, id, appStateStore,
+    request, json, db, blob, id, appStateStore, connectionManager,
     saved: `/v1/databases/${id}/queries`,
     runs: (historyId) => appStateStore.getQueryRunsByHistoryId(historyId, 8, id),
   };
@@ -120,6 +121,25 @@ test("a history-store failure after SQL commit warns the client without inviting
   assert.equal(db.prepare("SELECT COUNT(*) FROM files").pluck().get(), 3);
 });
 
+test("displayed export keeps the preview while a full export sees later database changes and every row", async t => {
+  const { displayedTextExport } = await import("../frontend/js/utils/queryExport.js");
+  const { db, json, request } = await fixture(t);
+  const sql = `WITH RECURSIVE seq(n) AS (
+    VALUES (1) UNION ALL SELECT n + 1 FROM seq WHERE n <= ${DEFAULT_RESULT_ROW_LIMIT}
+  ) SELECT n, (SELECT count(*) FROM files) AS total FROM seq ORDER BY n`;
+  const { data } = await json("/sql/execute", { sql });
+  assert.equal(data.truncated, true);
+  db.exec("INSERT INTO files DEFAULT VALUES");
+  const displayed = JSON.parse(displayedTextExport(data, "json").text);
+  assert.equal(displayed.length, DEFAULT_RESULT_ROW_LIMIT);
+  assert.deepEqual(displayed.at(-1), { n: DEFAULT_RESULT_ROW_LIMIT, total: 1 });
+  const response = await request("/export/query.json", { sql });
+  assert.equal(response.status, 200);
+  const full = await response.json();
+  assert.equal(full.length, DEFAULT_RESULT_ROW_LIMIT + 1);
+  assert.deepEqual(full.at(-1), { n: DEFAULT_RESULT_ROW_LIMIT + 1, total: 2 });
+});
+
 test("query and table exports preserve full BLOBs through JSON and Parquet downloads", async (t) => {
   const { request, json, blob } = await fixture(t);
   for (const [route, body] of [
@@ -140,4 +160,67 @@ test("query and table exports preserve full BLOBs through JSON and Parquet downl
       await reader.close();
     }
   }
+});
+
+test("displayed Parquet preserves the supplied rows and columns without an active database", async (t) => {
+  const { request, connectionManager } = await fixture(t);
+  connectionManager.closeCurrent();
+  const columns = ["1", "preview", "label", "id", "amount"];
+  const rows = [
+    [1e25, "BLOB (256 bytes)", "", 9, 1.25],
+    [null, null, "NULL", 3, 0],
+    [1, "01ab", null, 2, 0.25],
+  ];
+  const response = await request("/export/displayed.parquet", { columns, rows });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("content-type"), "application/vnd.apache.parquet");
+  assert.equal(response.headers.get("content-disposition"), 'attachment; filename="displayed-results.parquet"');
+  const reader = await ParquetReader.openBuffer(Buffer.from(await response.arrayBuffer()));
+  try {
+    const cursor = reader.getCursor();
+    for (const [index, expected] of rows.entries()) {
+      const row = await cursor.next();
+      if (!index) assert.deepEqual(Object.keys(row), columns);
+      assert.deepEqual([row[1] ?? null, row.preview ?? null, row.label ?? null, Number(row.id), row.amount], expected);
+    }
+    assert.equal(await cursor.next(), null);
+  } finally {
+    await reader.close();
+  }
+  assert.equal(connectionManager.getActiveConnection(), null);
+});
+
+test("displayed Parquet rejects invalid snapshots without running SQL or changing the editor transaction", async (t) => {
+  const { db, json, request } = await fixture(t);
+  const { metadata } = await json("/sql/execute", { sql: "BEGIN" });
+  const route = "/export/displayed.parquet";
+  const columns = ["text"];
+  const sql = "INSERT INTO files DEFAULT VALUES";
+  for (const body of [
+    { sql }, { sql, columns, rows: [["literal"]] }, { columns }, { columns: [], rows: [] },
+    { columns: ["x", "x"], rows: [] }, { columns: ["a", "1"], rows: [] },
+    { columns: Array.from({ length: 2001 }, (_, index) => "c" + index), rows: [] },
+    { columns: ["__proto__"], rows: [] }, { columns: ["constructor"], rows: [] },
+    { columns: [" "], rows: [] }, { columns: ["x\0y"], rows: [] }, { columns: [2], rows: [] },
+    { columns, rows: [{}] }, { columns, rows: [[]] }, { columns, rows: [[1, 2]] },
+    { columns, rows: [[{ __type: "blob", data: "AQ==" }]] }, { columns, rows: [[[1]]] },
+    { columns, rows: [[false]] }, { columns, rows: Array(DEFAULT_RESULT_ROW_LIMIT + 1).fill(["a"]) },
+  ]) {
+    assert.equal((await json(route, body, 400)).error.code, "VALIDATION_ERROR");
+  }
+
+  for (const rows of [[], Array(DEFAULT_RESULT_ROW_LIMIT).fill([sql])]) {
+    const response = await request(route, { columns, rows });
+    assert.equal(response.status, 200);
+    const reader = await ParquetReader.openBuffer(Buffer.from(await response.arrayBuffer()));
+    try {
+      assert.equal(Number(reader.getRowCount()), rows.length);
+      if (rows.length) assert.deepEqual(await reader.getCursor().next(), { text: sql });
+    } finally {
+      await reader.close();
+    }
+  }
+  assert.equal((await json("/connections/active")).metadata.transactionId, metadata.transactionId);
+  await json("/sql/execute", { sql: "COMMIT" });
+  assert.equal(db.prepare("SELECT COUNT(*) FROM files").pluck().get(), 1);
 });
