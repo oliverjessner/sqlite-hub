@@ -157,6 +157,8 @@ function createClosedTableDesignerConstraintsDrawer() {
 
 let routeLoadVersion = 0;
 let connectionsLoadVersion = 0;
+let databaseStatusVersion = 0;
+let databaseStatusTimer = null;
 let editorExecutionVersion = 0;
 let transactionStatusVersion = 0;
 let finishTransactionSwitch = null;
@@ -477,6 +479,7 @@ const state = {
         mcpStatusLoading: false,
         mcpStatusError: null,
     },
+    databaseStatus: null,
     overview: {
         data: null,
         loading: false,
@@ -1735,6 +1738,59 @@ export async function refreshTransactionStatus() {
     }
 }
 
+function sameDatabase(left, right) {
+    return getConnectionIdentity(left) === getConnectionIdentity(right) && left?.path === right?.path;
+}
+
+function storageSnapshot(data) {
+    // Keep only the fields shared by the lightweight status and the full overview.
+    return {
+        file: {
+            sizeBytes: data?.file?.sizeBytes ?? null,
+            walSizeBytes: data?.file?.walSizeBytes ?? null,
+            lastModifiedAt: data?.file?.lastModifiedAt ?? null,
+        },
+        sqlite: {
+            journalMode: data?.sqlite?.journalMode ?? null,
+            pageSize: data?.sqlite?.pageSize ?? null,
+            pageCount: data?.sqlite?.pageCount ?? null,
+        },
+        estimatedSizeBytes: data?.estimatedSizeBytes ?? null,
+    };
+}
+
+function invalidateDatabaseStatus() {
+    clearTimeout(databaseStatusTimer);
+    databaseStatusTimer = null;
+    return ++databaseStatusVersion;
+}
+
+function scheduleDatabaseStatusRefresh() {
+    if (!state.ready || !state.connections.active) return;
+    invalidateDatabaseStatus();
+    databaseStatusTimer = setTimeout(refreshDatabaseStatus, 100);
+}
+
+export async function refreshDatabaseStatus() {
+    const active = state.connections.active;
+    if (!active) return;
+    const version = invalidateDatabaseStatus();
+    let data;
+    try {
+        const response = await api.getDbStatus();
+        if (response.data?.connected && sameDatabase(response.data.activeConnection, active)) {
+            data = response.data;
+        }
+    } catch {
+        // A missing measurement must not leave the previous file size on screen.
+    }
+    if (version !== databaseStatusVersion || !sameDatabase(state.connections.active, active)) return;
+    const next = storageSnapshot(data);
+    if (JSON.stringify(next) === JSON.stringify(state.databaseStatus)) return;
+    state.databaseStatus = next;
+    emitChange();
+}
+
 async function refreshConnectionsState() {
     const version = ++connectionsLoadVersion;
     const statusVersion = transactionStatusVersion;
@@ -1753,9 +1809,11 @@ async function refreshConnectionsState() {
         const activeResponse = active.value;
 
         // A failed sidebar request must not leave the previous database's drafts active.
-        const connectionChanged = getConnectionIdentity(state.connections.active) !== getConnectionIdentity(activeResponse.data) ||
-            state.connections.active?.path !== activeResponse.data?.path;
+        const connectionChanged = !sameDatabase(state.connections.active, activeResponse.data);
         if (connectionChanged) {
+            invalidateDatabaseStatus();
+            state.databaseStatus = null;
+            state.overview.data = null;
             flushEditorTabs();
             clearEditorExecutionState();
             resetQueryHistoryState({ preserveSearch: false });
@@ -1764,7 +1822,10 @@ async function refreshConnectionsState() {
             updateTransactionStatus(activeResponse.metadata?.transactionId);
         }
         state.connections.active = activeResponse.data ?? null;
-        if (connectionChanged) Object.assign(state.editor, tabStorage.load(state.connections.active));
+        if (connectionChanged) {
+            Object.assign(state.editor, tabStorage.load(state.connections.active));
+            if (state.ready) void refreshDatabaseStatus();
+        }
         if (recent.status === 'fulfilled') state.connections.recent = recent.value.data ?? [];
         if (tags.status === 'fulfilled') state.connections.tags = tags.value.data ?? [];
         const availableTagIds = new Set(state.connections.tags.map(tag => String(tag.id)));
@@ -2439,6 +2500,8 @@ async function loadDocuments(version, route) {
 }
 
 async function loadOverview(version) {
+    const active = state.connections.active;
+    const statusVersion = databaseStatusVersion;
     state.overview.loading = true;
     state.overview.error = null;
     emitChange();
@@ -2446,10 +2509,17 @@ async function loadOverview(version) {
     try {
         const response = await api.getOverview();
 
-        if (version !== routeLoadVersion) {
+        if (version !== routeLoadVersion || !sameDatabase(active, state.connections.active)) {
             return;
         }
 
+        if (response.data?.connection && !sameDatabase(active, response.data.connection)) {
+            throw new Error('The active database changed. Refresh the overview.');
+        }
+        if (active && statusVersion === databaseStatusVersion) {
+            invalidateDatabaseStatus();
+            state.databaseStatus = storageSnapshot(response.data);
+        }
         state.overview.data = response.data;
         state.overview.error = null;
     } catch (error) {
@@ -3468,6 +3538,7 @@ export async function initializeApp() {
     await Promise.all([refreshConnectionsState(), refreshSettingsState(), refreshQueryHistoryState()]);
 
     state.ready = true;
+    void refreshDatabaseStatus();
     emitChange();
 
     await loadRouteData(state.route);
@@ -3741,6 +3812,7 @@ export async function submitGenerateDataRows() {
 
     try {
         const response = await api.insertSyntheticDataRows(modal.tableName, buildGenerateDataPayload(modal));
+        scheduleDatabaseStatusRefresh();
 
         if (state.modal?.kind === 'generate-data') {
             closeModalInternal();
@@ -6672,6 +6744,7 @@ export async function resolveEditorTransaction(action, switching = false) {
         return false;
     } finally {
         connections.resolvingTransaction = false;
+        if (connectionId === connections.active?.id) scheduleDatabaseStatusRefresh();
         emitChange();
     }
 }
@@ -6773,6 +6846,7 @@ export async function submitImportSql(payload) {
         const target = targetConnectionId ? connectionName(targetConnectionId) : targetPath;
         const response = await requestConnectionChange(() => api.importSql(requestPayload), target, { changesActive });
         if (!response) return null;
+        scheduleDatabaseStatusRefresh();
         closeModalInternal();
         if (response.warnings?.length) {
             pushToast(response.warnings.join(' '), 'alert');
@@ -7116,6 +7190,7 @@ async function restoreBackupById(backupId) {
 
     try {
         const response = await api.restoreBackup(backupId);
+        scheduleDatabaseStatusRefresh();
         pushToast(response.message || 'Backup restored.', 'success');
         await Promise.all([refreshConnectionsState(), refreshBackupsState()]);
         invalidateDatabaseCaches();
@@ -7456,6 +7531,7 @@ export async function executeCurrentQuery(options = {}) {
         await refreshQueryHistoryState();
         return false;
     } finally {
+        if (connectionId === getConnectionIdentity(state.connections.active)) scheduleDatabaseStatusRefresh();
         if (version === editorExecutionVersion) {
             state.editor.executing = false;
             emitChange();
@@ -8439,6 +8515,7 @@ export async function saveCurrentTableDesignerDraft() {
 
     try {
         const response = await workspace.saving;
+        scheduleDatabaseStatusRefresh();
         const savedName = response.data?.savedTableName;
         if (!savedName) throw new Error('The server did not confirm the table save.');
         if (submitted !== workspace.drafts.get(name)) return null;
@@ -8627,6 +8704,7 @@ export async function submitCreateMediaTaggingTagTable() {
             config: state.mediaTagging.draft ?? createEmptyMediaTaggingDraft(),
             skippedMediaKeys: state.mediaTagging.skippedMediaKeys,
         });
+        scheduleDatabaseStatusRefresh();
 
         applyMediaTaggingResponse(response.data ?? null, {
             keepSelectedTags: true,
@@ -8655,6 +8733,7 @@ export async function submitCreateMediaTaggingMappingTable() {
             config: state.mediaTagging.draft ?? createEmptyMediaTaggingDraft(),
             skippedMediaKeys: state.mediaTagging.skippedMediaKeys,
         });
+        scheduleDatabaseStatusRefresh();
 
         applyMediaTaggingResponse(response.data ?? null, {
             keepSelectedTags: true,
@@ -8682,6 +8761,7 @@ export async function createCurrentMediaTag() {
             values: state.mediaTagging.tagFormValues ?? {},
             skippedMediaKeys: state.mediaTagging.skippedMediaKeys,
         });
+        scheduleDatabaseStatusRefresh();
 
         applyMediaTaggingResponse(response.data ?? null, {
             resetTagForm: true,
@@ -8718,6 +8798,7 @@ export async function removeCurrentMediaTag(tagKey) {
             tagKey: normalizedTagKey,
             skippedMediaKeys: state.mediaTagging.skippedMediaKeys,
         });
+        scheduleDatabaseStatusRefresh();
 
         applyMediaTaggingResponse(response.data ?? null, {
             keepSelectedTags: true,
@@ -8805,6 +8886,7 @@ export async function applyCurrentMediaTaggingSelection() {
             selectedTagKeys: state.mediaTagging.selectedTagKeys,
             markTagged: true,
         });
+        scheduleDatabaseStatusRefresh();
 
         applyMediaTaggingResponse(response.data ?? null, {
             keepSelectedTags: false,
@@ -8941,6 +9023,7 @@ export async function commitDataCellEdit(direction = 0, { setNull = false } = {}
             identity: cell.identity,
             values: { [cell.columnName]: setNull ? null : cell.value },
         });
+        scheduleDatabaseStatusRefresh();
         if (!isCurrent()) return false;
         const updated = response.data.row;
         const affectsSelection = [table.filter?.column, table.sort?.column]
@@ -9285,6 +9368,7 @@ export async function insertDataSheetColumn(columnName, direction = 'right') {
     emitChange();
     try {
         const response = await api.addDataTableColumn(table.name, { name: newColumnName });
+        scheduleDatabaseStatusRefresh();
         const savedName = response.data?.columnName ?? newColumnName;
         const layout = readDataSheetLayout(table.name, table.columns);
         const targetIndex = Math.max(0, layout.order.indexOf(targetColumn));
@@ -9344,6 +9428,7 @@ export async function submitRenameDataSheetColumn(newColumnName) {
     startModalSubmission();
     try {
         const response = await api.renameDataTableColumn(modal.tableName, modal.columnName, { name: nextName });
+        scheduleDatabaseStatusRefresh();
         const layout = readDataSheetLayout(modal.tableName, state.dataBrowser.table?.columns ?? []);
         layout.order = layout.order.map(column => column === modal.columnName ? nextName : column);
         layout.widths[nextName] = layout.widths[modal.columnName] ?? DATA_SHEET_DEFAULT_COLUMN_WIDTH;
@@ -9367,6 +9452,7 @@ export async function submitDeleteDataSheetColumn() {
     startModalSubmission();
     try {
         const response = await api.deleteDataTableColumn(modal.tableName, modal.columnName);
+        scheduleDatabaseStatusRefresh();
         const layout = readDataSheetLayout(modal.tableName, state.dataBrowser.table?.columns ?? []);
         layout.order = layout.order.filter(column => column !== modal.columnName);
         delete layout.widths[modal.columnName];
@@ -9397,6 +9483,7 @@ export async function insertDataSheetRow() {
     emitChange();
     try {
         const response = await api.insertDataTableRow(table.name, {});
+        scheduleDatabaseStatusRefresh();
         if (browser.table !== table || browser.mode !== 'sheets') return false;
         if (table.filter || table.sort?.column) {
             const refresh = ++routeLoadVersion;
@@ -9467,6 +9554,7 @@ export async function submitDataRowDelete(rowIndex, options = {}) {
         const response = await api.deleteDataTableRow(tableName, {
             identity: selected.identity,
         });
+        scheduleDatabaseStatusRefresh();
 
         if (shouldStepBackPage) {
             state.dataBrowser.page -= 1;
@@ -9510,6 +9598,7 @@ export async function submitEditorRowDelete(rowIndex, options = {}) {
         const response = await api.deleteDataTableRow(tableName, {
             identity: row.__identity,
         });
+        scheduleDatabaseStatusRefresh();
         const nextRows = [...(result.rows ?? [])];
 
         nextRows.splice(numericIndex, 1);
@@ -9587,6 +9676,7 @@ export async function submitRowUpdatePreviewConfirmation() {
             identity: modal.identity,
             values: modal.values,
         });
+        scheduleDatabaseStatusRefresh();
         if (isCurrentRowReview(modal)) {
             if (modal.target === 'editor') {
                 applyReviewedEditorRow(modal.rowIndex, response.data.row);
@@ -9984,6 +10074,7 @@ export function sortEditorResultsByColumn(columnName) {
 export async function refreshCurrentRoute() {
     const pending = prepareDocumentNavigation();
     if (pending && !await pending) return;
+    if (state.ready && state.route.name !== 'overview') void refreshDatabaseStatus();
     await loadRouteData(state.route, { force: true });
 }
 

@@ -1,4 +1,5 @@
 import { renderMetricCard } from "../components/metricCard.js";
+import { formatStorageSize, renderDatabaseSizes } from "../components/databaseStorage.js";
 import { renderPageHeader } from "../components/pageHeader.js";
 import { renderStatusBadge } from "../components/badges.js";
 import { escapeHtml, formatBytes, formatDateTime, formatNumber } from "../utils/format.js";
@@ -18,14 +19,14 @@ function renderMissingDatabase() {
 }
 
 function renderOverviewMetrics(overview) {
-  const estimatedSizeBytes =
-    overview.estimatedSizeBytes || overview.file?.sizeBytes || 0;
+  const logical = `Logical size ${formatStorageSize(overview.estimatedSizeBytes)}`;
+  const wal = overview.sqlite?.journalMode?.toLowerCase() === "wal";
 
   const metrics = [
     {
-      label: "Database Size",
-      value: formatBytes(overview.file?.sizeBytes ?? estimatedSizeBytes),
-      subtext: `Estimated pages: ${formatNumber(overview.sqlite?.pageCount ?? 0)}`,
+      label: "Main file",
+      value: formatStorageSize(overview.file?.sizeBytes),
+      subtext: wal ? `WAL ${formatStorageSize(overview.file?.walSizeBytes)} · ${logical}` : logical,
       accent: true,
     },
     {
@@ -40,8 +41,8 @@ function renderOverviewMetrics(overview) {
     },
     {
       label: "Journal Mode",
-      value: String(overview.sqlite?.journalMode ?? "n/a").toUpperCase(),
-      subtext: overview.sqlite?.foreignKeys ? "FK enabled" : "FK disabled",
+      value: overview.sqlite?.journalMode?.toUpperCase() ?? "Unknown",
+      subtext: overview.sqlite?.foreignKeys == null ? "FK unknown" : overview.sqlite.foreignKeys ? "FK enabled" : "FK disabled",
     },
   ];
 
@@ -100,22 +101,27 @@ function renderTopTables(overview) {
 }
 
 function renderOperationalSurface(overview) {
+  const { pageSize, pageCount, freelistCount } = overview.sqlite ?? {};
   const lines = [
     `PATH: ${overview.file?.path ?? "n/a"}`,
-    `LAST_MODIFIED: ${formatDateTime(overview.file?.lastModifiedAt)}`,
+    `LAST_MODIFIED: ${overview.file?.lastModifiedAt ? formatDateTime(overview.file.lastModifiedAt) : "Unknown"}`,
     `SQLITE_VERSION: ${overview.sqlite?.version ?? "n/a"}`,
-    `PAGE_SIZE: ${formatNumber(overview.sqlite?.pageSize ?? 0)} bytes`,
-    `FREELIST_COUNT: ${formatNumber(overview.sqlite?.freelistCount ?? 0)}`,
+    `PAGE_COUNT: ${pageCount == null ? "Unknown" : formatNumber(pageCount)}`,
+    `PAGE_SIZE: ${pageSize == null ? "Unknown" : formatNumber(pageSize) + " bytes"}`,
+    `FREELIST_COUNT: ${freelistCount == null ? "Unknown" : formatNumber(freelistCount)}`,
     `ENCODING: ${overview.sqlite?.encoding ?? "n/a"}`,
   ];
 
   return `
     <section class="shell-section overflow-hidden">
-      <div class="flex items-center justify-between border-b border-outline-variant/10 bg-surface-container-highest px-4 py-2">
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-outline-variant/10 bg-surface-container-highest px-4 py-2">
         <span class="text-[10px] font-bold uppercase tracking-[0.25em]">Storage Telemetry</span>
-        <span class="text-[8px] text-primary-container">LIVE</span>
+        <button class="standard-button" data-action="refresh-database-status" type="button">Refresh sizes</button>
       </div>
-      <div class="custom-scrollbar h-56 space-y-2 overflow-y-auto p-4 font-mono text-[10px] leading-relaxed">
+      <div data-overview-storage class="space-y-2 px-4 pt-4 font-mono text-xs">
+        ${renderDatabaseSizes(overview)}
+      </div>
+      <div class="custom-scrollbar space-y-2 overflow-x-auto p-4 font-mono text-[10px] leading-relaxed">
         ${lines
           .map(
             (line) => `
@@ -313,7 +319,14 @@ function renderIntegrityCard(overview, readOnly) {
 }
 
 export function renderOverviewView(state) {
-  const overview = state.overview.data;
+  const data = state.overview.data;
+  const status = state.databaseStatus;
+  const overview = data && status ? {
+    ...data,
+    file: { ...data.file, ...status.file },
+    sqlite: { ...data.sqlite, ...status.sqlite },
+    estimatedSizeBytes: status.estimatedSizeBytes,
+  } : data;
   const readOnly = state.connections.active?.readOnly;
 
   return {
@@ -322,8 +335,8 @@ export function renderOverviewView(state) {
         <div class="view-frame mx-auto max-w-7xl space-y-8">
           ${renderPageHeader({
             title: "DATABASE_OVERVIEW",
-            subtitle: overview
-              ? `System Registry: ${overview.connection?.label ?? "ACTIVE_SQLITE_DB"}`
+            subtitle: state.connections.active
+              ? `System Registry: ${state.connections.active.label ?? "ACTIVE_SQLITE_DB"}`
               : "System Registry: NO_ACTIVE_DATABASE",
             actions: `
               <button
@@ -349,7 +362,12 @@ export function renderOverviewView(state) {
                 </div>
               `
               : state.overview.error
-                ? renderMissingDatabase()
+                ? state.connections.active
+                  ? `<div class="space-y-4 p-4">
+                      <p role="alert">${escapeHtml(state.overview.error.message ?? "Could not load the database overview.")}</p>
+                      <button class="standard-button" data-action="refresh-view" type="button">Retry</button>
+                    </div>`
+                  : renderMissingDatabase()
                 : overview
                   ? `
                       ${renderOverviewMetrics(overview)}

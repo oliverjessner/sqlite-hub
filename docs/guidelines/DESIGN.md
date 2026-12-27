@@ -177,6 +177,11 @@ All app modals use the shared shell in `frontend/js/components/modal.js` through
 - Show **Output out of date** above the last result as soon as the effective input or conversion options change. Keep the output visible, including its original SQLite target when available.
 - Keep Copy and Export tied to that displayed result. Disable **Open in SQL Editor** during conversion and until the current settings have produced fresh SQLite SQL. Preserve focus during live edits.
 
+## Database storage
+
+- Load the journal mode and main file size independently of Overview. Show **Loading…** on first load, **Unknown** for unavailable measurements and **0 B** for an empty file.
+- For WAL databases, show the main file, WAL file and logical size separately. Logical size is page count multiplied by page size, including free pages. **Refresh sizes** updates these measurements without running an integrity check.
+
 ## History elements
 
 - Query history panels, such as SQL Editor and Charts history, are always placed on the right side.

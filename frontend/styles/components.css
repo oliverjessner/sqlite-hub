@@ -397,6 +397,7 @@
     background: var(--color-surface-lowest);
     border-top: 1px solid rgb(var(--rgb-outline) / 0.15);
     display: flex;
+    gap: var(--spacing-4);
     height: 100%;
     justify-content: space-between;
     padding: 0 var(--spacing-4);
@@ -407,6 +408,16 @@
     align-items: center;
     display: flex;
     gap: var(--spacing-4);
+    min-width: 0;
+    white-space: nowrap;
+}
+
+.status-bar-primary {
+    min-width: min(25%, 12rem);
+}
+
+.status-bar-secondary {
+    overflow-x: auto;
 }
 
 .status-bar-text {
@@ -414,6 +425,8 @@
     font-family: var(--font-family-mono);
     font-size: var(--font-size-status);
     letter-spacing: -0.02em;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .status-bar-link {
@@ -435,6 +448,7 @@
     border-radius: 9999px;
     box-shadow: 0 0 8px rgb(var(--rgb-success) / 0.6);
     height: 6px;
+    flex-shrink: 0;
     width: 6px;
 }
 

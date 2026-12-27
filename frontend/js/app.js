@@ -93,6 +93,7 @@ import {
     openDataRowUpdatePreview,
     openEditorRowUpdatePreview,
     refreshCurrentRoute,
+    refreshDatabaseStatus,
     refreshTransactionStatus,
     resolveEditorTransaction,
     refreshLogs,
@@ -3048,6 +3049,9 @@ async function handleAction(actionNode) {
                 router.navigate('/editor');
             }
             return;
+        case 'refresh-database-status':
+            await refreshDatabaseStatus();
+            return;
         case 'refresh-view':
             await refreshCurrentRoute();
             return;
@@ -4124,6 +4128,7 @@ document.addEventListener('contextmenu', event => {
 });
 
 window.addEventListener('focus', refreshTransactionStatus);
+window.addEventListener('focus', refreshDatabaseStatus);
 
 document.addEventListener('focusin', event => {
     rememberDocumentEditorInsertionRangeFromTarget(event.target);
