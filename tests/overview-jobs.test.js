@@ -75,6 +75,22 @@ test("overview GETs skip checks and load table statistics only on request", asyn
   assert.equal((await api("overview")).integrity, null);
 });
 
+test("overview ignores watch notifications before and after the integrity reply", async t => {
+  const { api, overviewService } = await fixture(t);
+  const { overviewId } = await api("overview");
+  const pending = overviewService.read(overviewId, "integrity");
+  const { worker } = overviewService.jobs.get("integrity");
+  function reportDependencies() {
+    worker.emit("message", { "watch:require": [__filename] });
+    worker.emit("message", { "watch:import": ["file:///dependency.mjs"] });
+  }
+  reportDependencies();
+  const { integrity } = await pending;
+  reportDependencies();
+  assert.deepEqual(integrity.messages, ["ok"]);
+  assert.deepEqual((await api("overview")).integrity, integrity);
+});
+
 test("overview jobs reject missing IDs and stale sessions after switching away and back", async t => {
   const { api, root, sample, connectionManager } = await fixture(t);
   const { overviewId } = await api("overview");

@@ -37,6 +37,52 @@ async function editorApi(t, runtime) {
   };
 }
 
+test("the first editor request succeeds with Node watch dependency reporting enabled", async t => {
+  const { runtime } = fixture(t);
+  const api = await editorApi(t, runtime);
+  // Use the same loader reports as node --watch without starting a persistent file watcher.
+  const previous = process.env.WATCH_REPORT_DEPENDENCIES;
+  process.env.WATCH_REPORT_DEPENDENCIES = "1";
+  try {
+    const response = await api("/sql/execute", { sql: "SELECT 42 AS answer" });
+    assert.deepEqual(response.data.rows, [{ answer: 42 }]);
+    assert.equal(response.metadata.transactionId, null);
+  } finally {
+    if (previous === undefined) delete process.env.WATCH_REPORT_DEPENDENCIES;
+    else process.env.WATCH_REPORT_DEPENDENCIES = previous;
+  }
+});
+
+test("watch messages and stale replies cannot consume queued SQL or change a transaction", async t => {
+  const { queryWorker, connection, db } = fixture(t);
+  const opening = queryWorker.execute("BEGIN");
+  const { worker } = queryWorker;
+  let priorReply;
+  worker.on("message", message => {
+    if (message?.transactionId) priorReply ??= message;
+  });
+  worker.emit("message", { "watch:require": [__filename] });
+  await opening;
+  const transactionId = queryWorker.transactionId;
+  assert.equal(typeof transactionId, "string");
+  assert.ok(priorReply);
+  worker.emit("message", { "watch:import": ["file:///example.mjs"] });
+  worker.emit("message", null);
+  assert.equal(queryWorker.transactionId, transactionId);
+
+  const write = queryWorker.execute("INSERT INTO items(label) VALUES ('only once'); SELECT changes() AS n");
+  const read = queryWorker.execute("SELECT label FROM items");
+  worker.emit("message", priorReply);
+  worker.emit("message", { "watch:require": [__filename] });
+  const [written, selected] = await Promise.all([write, read]);
+  assert.deepEqual(written.rows, [{ n: 1 }]);
+  assert.deepEqual(selected.rows, [{ label: "only once" }]);
+  await queryWorker.finishTransaction({ action: "commit", connectionId: connection.id, transactionId });
+  worker.emit("message", priorReply);
+  assert.equal(queryWorker.transactionId, null);
+  assert.equal(db.prepare("SELECT COUNT(*) FROM items").pluck().get(), 1);
+});
+
 test("editor controls target exactly one transaction, including replacement within one batch", async (t) => {
   const { runtime, connection, db } = fixture(t);
   const api = await editorApi(t, runtime);

@@ -67,6 +67,33 @@ test("Advisor streams completed columns on a separate reader and retains only ti
   assert.deepEqual(appStateStore.getJsonMetaValue(`tableAdvisor:${sample.id}`).tables, { notes: last });
 });
 
+test("Advisor ignores watch notifications even between the result and child close", async t => {
+  const { jobs, schema, sessionId, schemaVersion } = await fixture(t);
+  const completed = [];
+  const pending = jobs.run("notes", { sessionId, schemaVersion }, {
+    signal: new AbortController().signal,
+    onProgress: progress => completed.push(progress.completed),
+  });
+  const { child } = jobs.job;
+  function reportDependencies() {
+    child.emit("message", { "watch:require": [__filename] });
+    child.emit("message", { "watch:import": ["file:///dependency.mjs"] });
+  }
+  reportDependencies();
+  let injectedAfterResult = false;
+  // This listener runs synchronously after the service has received the real reply, before close.
+  child.on("message", message => {
+    if (!message?.result) return;
+    reportDependencies();
+    injectedAfterResult = true;
+  });
+  const result = await pending;
+  assert.ok(injectedAfterResult);
+  assert.deepEqual(completed, [0, 1, 2, 3]);
+  assert.equal(result.rowCount, 2);
+  assert.deepEqual((await schema()).lastAnalysis, { scope: "full", analyzedAt: result.analyzedAt });
+});
+
 test("closing the HTTP stream interrupts a locked reader, leaves SQL available and protects restores", async t => {
   const { db, jobs, run, url, schema, backupService, queryWorker } = await fixture(t);
   const backup = await backupService.createActiveBackup({ name: "Original" });
