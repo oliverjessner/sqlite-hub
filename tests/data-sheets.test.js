@@ -144,6 +144,46 @@ test('Tables has sibling modes; each mode reloads its correct range and Browse r
   assert.match(renderDataView(store.getState()).panel, /Row Editor/);
 });
 
+test('Browse moves its single row tab stop with selection and announces only the applied sort', async t => {
+  const { store } = await fixture(t);
+  const { renderDataView } = await import(moduleUrl('views/data.js'));
+  const render = () => renderDataView(store.getState()).main;
+  const rowStops = html => [...html.matchAll(/<tr\b[^>]*data-action="select-data-row"[^>]*>/g)]
+    .map(([row]) => [row.match(/data-row-index="(\d+)"/)?.[1], row.match(/tabindex="(-?\d+)"/)?.[1]]);
+  const sortedHeaders = html => [...html.matchAll(/<th\b[^>]*aria-sort="([^"]+)"[^>]*>[\s\S]*?<\/th>/g)]
+    .map(([header, direction]) => [header.match(/data-column-name="([^"]+)"/)?.[1], direction]);
+
+  const initial = render();
+  assert.deepEqual(rowStops(initial), [['0', '0'], ['1', '-1']]);
+  assert.doesNotMatch(initial, /aria-sort=/);
+  store.selectDataRow(1);
+  assert.deepEqual(rowStops(render()), [['0', '-1'], ['1', '0']]);
+
+  const ascending = store.sortDataTableByColumn('score');
+  const pending = render();
+  await ascending;
+  assert.doesNotMatch(pending, /aria-sort=/);
+  assert.deepEqual(sortedHeaders(render()), [['score', 'ascending']]);
+  const descending = store.sortDataTableByColumn('score');
+  const reversing = render();
+  await descending;
+  assert.deepEqual(sortedHeaders(reversing), [['score', 'ascending']]);
+  assert.deepEqual(sortedHeaders(render()), [['score', 'descending']]);
+
+  await store.setDataSearchColumn('name');
+  await store.setDataSearchQuery('missing');
+  const empty = render();
+  assert.match(empty, /NO_ROWS_MATCH_FILTER/);
+  assert.deepEqual(rowStops(empty), []);
+  assert.doesNotMatch(empty, /<tr\b[^>]*tabindex="\d+"/);
+
+  await store.clearDataFilter();
+  await store.setRoute({ name: 'data', path: '/sheets', params: { mode: 'sheets' } });
+  const sheets = render();
+  assert.match(sheets, /data-sheet-cell/);
+  assert.doesNotMatch(sheets, /<tr\b[^>]*(?:tabindex="\d+"|data-action="select-data-row")/);
+});
+
 test('Browse and Sheets describe the applied filter and sort, even with no matches or a pending input', async t => {
   const { store, requests } = await fixture(t);
   const { renderDataView } = await import(moduleUrl('views/data.js'));

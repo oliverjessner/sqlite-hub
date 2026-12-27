@@ -382,7 +382,7 @@ function renderSortableHeader(columnName, sortColumn, sortDirection, action) {
       <span class="flex min-w-0 items-center gap-2">
         <span class="truncate">${escapeHtml(columnName)}</span>
       </span>
-      <span class="material-symbols-outlined text-sm leading-none">${getSortIcon(
+      <span class="material-symbols-outlined text-sm leading-none" aria-hidden="true">${getSortIcon(
           columnName,
           sortColumn,
           sortDirection,
@@ -404,7 +404,7 @@ function renderSheetColumnHeader(columnName, sortColumn, sortDirection, indicato
           ${indicators}
           ${
               isActive
-                  ? `<span class="material-symbols-outlined shrink-0 text-sm leading-none" aria-label="Sorted ${escapeHtml(sortDirection)}">${getSortIcon(columnName, sortColumn, sortDirection)}</span>`
+                  ? `<span class="material-symbols-outlined shrink-0 text-sm leading-none" aria-hidden="true">${getSortIcon(columnName, sortColumn, sortDirection)}</span>`
                   : ''
           }
         </span>
@@ -558,8 +558,9 @@ function renderTableSurface(state) {
         row,
         index,
     }));
-    const sortColumn = state.dataBrowser.sortColumn;
-    const sortDirection = state.dataBrowser.sortDirection;
+    // The requested order may still be loading. Describe the rows currently on screen.
+    const sortColumn = table.sort?.column;
+    const sortDirection = table.sort?.direction;
     const tableMeta = {
         columns: table.columnMeta ?? [],
         foreignKeys: table.foreignKeys ?? [],
@@ -573,9 +574,11 @@ function renderTableSurface(state) {
         colStyle: sheetsMode ? `width:${sheetColumnWidth}px` : '',
         headerClassName:
             `border-b border-primary-container/20 px-4 py-3 text-[10px] font-bold tracking-[0.08em] text-primary-container ${sheetsMode ? 'relative' : ''}`,
-        headerAttrs: sheetsMode
-            ? `data-data-sheet-header data-column-name="${escapeHtml(columnName)}"`
-            : '',
+        headerAttrs: [
+            'scope="col"',
+            sheetsMode ? `data-data-sheet-header data-column-name="${escapeHtml(columnName)}"` : '',
+            columnName === sortColumn ? `aria-sort="${sortDirection === 'desc' ? 'descending' : 'ascending'}"` : '',
+        ].filter(Boolean).join(' '),
         renderHeader: () => sheetsMode
             ? renderSheetColumnHeader(
                   columnName,
@@ -663,6 +666,8 @@ function renderTableSurface(state) {
               0,
           )
         : 0;
+    const selectedIndex = state.dataBrowser.selectedRowIndex;
+    const tabStop = indexedRows[selectedIndex] ? selectedIndex : 0;
     const gridMarkup = renderDataGrid({
         columns,
         rows: indexedRows.map(({ row }) => row),
@@ -687,7 +692,9 @@ function renderTableSurface(state) {
         getRowAttrs: (_, rowIndexOnPage) => {
             const rowIndex = indexedRows[rowIndexOnPage]?.index ?? rowIndexOnPage;
 
-            return sheetsMode ? '' : ['data-action="select-data-row" data-row-index="', rowIndex, '"'].join('');
+            if (sheetsMode) return '';
+            return `data-action="select-data-row" data-row-index="${rowIndex}" tabindex="${rowIndex === tabStop ? 0 : -1}"
+                    aria-describedby="browse-row-keys" aria-controls="app-panel"`;
         },
     });
     const emptyMarkup = !table.rows?.length
@@ -780,6 +787,7 @@ function renderTableSurface(state) {
         'data-table-scroll-key="data:',
         escapeHtml(table.name),
         '">',
+        sheetsMode ? '' : '<span id="browse-row-keys" hidden>Use Up and Down to move between rows. Press Enter to open the Row Editor.</span>',
         gridMarkup,
         emptyMarkup,
         sheetsLoadState,

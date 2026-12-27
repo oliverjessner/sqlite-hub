@@ -824,6 +824,62 @@ for (const size of [phoneSize, { width: 768, height: 800 }]) {
   });
 }
 
+test("Browse moves one tab stop between rows and restores it when the Row Editor closes", async t => {
+  const { page, editor, connectionManager } = await openEditor(t);
+  connectionManager.getActiveDatabase().exec(`
+    WITH RECURSIVE seq(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM seq WHERE id < 36)
+    INSERT INTO notes (id, title) SELECT id, 'Note ' || id FROM seq;
+  `);
+  const row = 'tbody [data-action="select-data-row"]';
+  const rows = page.locator(row);
+  const title = page.locator('#app-panel [data-row-editor-column-name="title"] [data-row-editor-value-source]');
+  async function checkFocus(number) {
+    await page.locator(`${row}[tabindex="0"]:focus`).getByText(`Note ${number}`, { exact: true }).waitFor();
+    assert.equal(await page.locator(`${row}[tabindex="0"]`).count(), 1);
+  }
+
+  await editor.waitFor();
+  await page.locator('nav a[data-group="data"]').click();
+  await rows.first().getByText("Note 1", { exact: true }).waitFor();
+  await page.locator('[data-action="sort-data-column"][data-column-name="title"]').focus();
+  await page.keyboard.press("Tab");
+  await checkFocus(1);
+  await page.keyboard.press("ArrowUp");
+  await checkFocus(1);
+  await page.keyboard.press("ArrowDown");
+  await checkFocus(2);
+  await page.keyboard.press("Tab");
+  assert.equal(await page.locator("tbody :focus").count(), 0);
+  await page.keyboard.press("Shift+Tab");
+  await checkFocus(2);
+  await page.keyboard.press("ArrowUp");
+  await checkFocus(1);
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await page.locator("#app-panel:focus-within").waitFor();
+  assert.equal(await title.inputValue(), "Note 2");
+  await page.keyboard.press("Escape");
+  await title.waitFor({ state: "hidden" });
+  await checkFocus(2);
+  assert.equal(await page.locator(`${row}.is-selected`).count(), 0);
+
+  for (let i = 2; i < 30; i++) await page.keyboard.press("ArrowDown");
+  await checkFocus(30);
+  await page.waitForFunction(() => {
+    const focused = document.querySelector('[data-action="select-data-row"]:focus');
+    const scroller = focused?.closest("[data-table-horizontal-scroll]");
+    if (!scroller?.scrollTop) return false;
+    const rect = focused.getBoundingClientRect();
+    return rect.top >= scroller.querySelector("th").getBoundingClientRect().bottom - 1 &&
+      rect.bottom <= scroller.getBoundingClientRect().bottom + 1;
+  });
+  await rows.getByText("Note 29", { exact: true }).click();
+  assert.equal(await title.inputValue(), "Note 29");
+  await page.locator('[data-action="clear-data-row-selection"]').click();
+  await title.waitFor({ state: "hidden" });
+  await checkFocus(29);
+});
+
 test("Browse exports all filtered rows in order and Sheets shows and clears the same filter", async t => {
   const { page, editor, connectionManager, sample } = await openEditor(t);
   connectionManager.getActiveDatabase().exec(`
@@ -846,11 +902,15 @@ test("Browse exports all filtered rows in order and Sheets shows and clears the 
   await page.locator('[data-bind="data-search-query"]').fill("keep");
   await scope.filter({ hasText: /51 of 52 rows/i }).waitFor();
   const sort = page.locator('[data-action="sort-data-column"][data-column-name="id"]');
-  await sort.click();
+  const idHeader = page.locator("th").filter({ has: sort });
+  await sort.press("Enter");
   await scope.filter({ hasText: /id ascending/i }).waitFor();
+  assert.equal(await idHeader.getAttribute("aria-sort"), "ascending");
+  assert.ok(await sort.evaluate(button => button.matches(":focus")));
   await sort.click();
   const rows = page.locator('[data-action="select-data-row"]');
   await rows.first().getByText("keep-51", { exact: true }).waitFor();
+  assert.equal(await idHeader.getAttribute("aria-sort"), "descending");
   assert.equal(await rows.count(), 50);
   await checkFilter(scope);
   await waitForTableUrl(page, sample);
