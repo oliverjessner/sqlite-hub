@@ -497,6 +497,52 @@ test('Sheets escapes all targets on one column and avoids guessing missing prima
   assert.match(sheetHeader(html, 'missing_id'), /title="Foreign key → missing_parent \(primary key\)"/);
 });
 
+test('compact Browse keeps active filters and opens tables without changing desktop preferences', async t => {
+  const writes = [];
+  const { store, requests } = await fixture(t, { localStorage: {
+    getItem: key => key === 'sqlite_hub_data_tables_visible' ? 'false' : null,
+    setItem: key => writes.push(key),
+  } });
+  const { parseHash } = await import(moduleUrl('router.js'));
+  const { renderDataView, buildDataSidebarSignature } = await import(moduleUrl('views/data.js'));
+  const render = () => renderDataView(store.getState()).main;
+  const desktopSignature = buildDataSidebarSignature(store.getState());
+  store.setDataBrowserCompact(true);
+  assert.notEqual(buildDataSidebarSignature(store.getState()), desktopSignature);
+  assert.doesNotMatch(render(), /data-data-sidebar|data-bind="data-search-query"/);
+  assert.match(render(), /data-bind="data-page-size"/);
+  assert.match(render(), /data-action="open-table-in-sql-editor"/);
+  store.toggleDataFilter();
+  await store.setDataSearchColumn('name');
+  await store.setDataSearchQuery('Al');
+  assert.match(render(), /data-bind="data-search-query"/);
+  const count = requests.length;
+  store.toggleDataFilter();
+  assert.doesNotMatch(render(), /data-bind="data-search-query"/);
+  assert.match(render(), /name contains Al/);
+  assert.match(render(), /data-action="clear-data-filter"/);
+  store.toggleDataTablesPanel();
+  assert.match(render(), /data-data-workspace inert/);
+  await store.selectDataTable('items');
+  assert.doesNotMatch(render(), /data-data-sidebar|data-data-workspace inert/);
+  assert.equal(requests.length, count);
+  store.toggleDataFilter();
+  store.toggleDataTablesPanel();
+  await store.selectDataTable('other_items');
+  assert.doesNotMatch(render(), /data-data-sidebar|data-bind="data-search-query"|name contains Al/);
+  await store.setRoute(parseHash('#/sheets'));
+  assert.doesNotMatch(render(), /data-data-sidebar|toggle-data-filter|data-dropdown-button|data-page-size/);
+  store.toggleDataTablesPanel();
+  assert.match(render(), /data-data-sidebar/);
+  store.toggleDataTablesPanel();
+  store.setDataBrowserCompact(false);
+  assert.match(render(), /data-data-sidebar/);
+  await store.setRoute(parseHash('#/browse'));
+  assert.doesNotMatch(render(), /data-data-sidebar/);
+  assert.match(render(), /data-bind="data-search-query"/);
+  assert.ok(!writes.some(key => key.endsWith('tables_visible')));
+});
+
 test('Browse and Sheets persist table-panel visibility independently', async t => {
   const values = new Map([
     ['sqlite_hub_data_tables_visible', 'false'],

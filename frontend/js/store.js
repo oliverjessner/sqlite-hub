@@ -501,6 +501,8 @@ const state = {
     },
     dataBrowser: {
         mode: 'browse',
+        compact: false,
+        filterVisible: false,
         editingCell: null,
         savingCell: null,
         tables: [],
@@ -3607,8 +3609,7 @@ export async function setRoute(route) {
 
     browser.editingCell = null;
     if (isDataRoute) {
-        browser.mode = nextMode;
-        browser.tablesVisible = browser.tablesVisibleByMode[nextMode] !== false;
+        resetDataPanels(nextMode);
         if (route.params?.tableName && route.params.tableName !== browser.selectedTable) browser.table = null;
     }
     state.route = route;
@@ -8989,10 +8990,24 @@ export function dismissMediaTaggingIssue(issueKey) {
     emitChange();
 }
 
+function resetDataPanels(mode) {
+    const browser = state.dataBrowser;
+    browser.mode = mode;
+    browser.tablesVisible = !browser.compact && browser.tablesVisibleByMode[mode] !== false;
+    browser.filterVisible = false;
+}
+
+export function setDataBrowserCompact(compact) {
+    const browser = state.dataBrowser;
+    if (browser.compact === compact) return;
+    browser.compact = compact;
+    resetDataPanels(browser.mode);
+    if (state.route.name === 'data') emitChange();
+}
+
 export function setDataMode(mode) {
     if (!['browse', 'sheets'].includes(mode) || state.dataBrowser.mode === mode) return;
-    state.dataBrowser.mode = mode;
-    state.dataBrowser.tablesVisible = state.dataBrowser.tablesVisibleByMode[mode] !== false;
+    resetDataPanels(mode);
     state.dataBrowser.editingCell = null;
     clearDataBrowserRowSelectionState();
     state.dataBrowser.saveError = null;
@@ -9006,10 +9021,14 @@ export async function selectDataTable(tableName) {
         return false;
     }
 
+    const closeList = browser.compact && browser.tablesVisible;
+    if (closeList) browser.tablesVisible = false;
     if (browser.selectedTable === tableName && browser.table?.name === tableName) {
+        if (closeList) emitChange();
         return true;
     }
 
+    browser.filterVisible = false;
     rememberDataTable(tableName);
     browser.error = null;
     browser.loading = false;
@@ -9288,13 +9307,25 @@ export async function setDataFilterOperator(operator) {
 
 export function toggleDataTablesPanel() {
     const browser = state.dataBrowser;
+    browser.tablesVisible = !browser.tablesVisible;
+    // The compact table chooser is temporary. Keep the two desktop preferences intact.
+    if (browser.compact) {
+        emitChange();
+        return;
+    }
     const mode = browser.mode === 'sheets' ? 'sheets' : 'browse';
     const storageKey = mode === 'sheets'
         ? UI_PREFERENCE_STORAGE_KEYS.dataSheetsTablesVisible
         : UI_PREFERENCE_STORAGE_KEYS.dataTablesVisible;
-    browser.tablesVisible = browser.tablesVisible === false;
     browser.tablesVisibleByMode[mode] = browser.tablesVisible;
     storeBoolean(storageKey, browser.tablesVisible);
+    emitChange();
+}
+
+export function toggleDataFilter() {
+    const browser = state.dataBrowser;
+    if (!browser.compact || browser.mode !== 'browse' || !browser.table) return;
+    browser.filterVisible = !browser.filterVisible;
     emitChange();
 }
 

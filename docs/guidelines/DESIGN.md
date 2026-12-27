@@ -57,6 +57,7 @@ Follow these rules exactly when creating or modifying UI controls.
 
 ## UX behavior
 
+- Below 768px, use the top bar menu to open the existing sidebar and database picker over the workspace. Close the picker first on Escape, then close navigation and return focus to the menu button.
 - Show **Overview** and **Backups** below the active database picker only when a database is open. Keep both destinations in the main navigation. Each **Top Tables** row in Overview has one accessible Browse link covering the row.
 - Keep the group name and the disclosure button separate in the sidebar. The name links to the last visited child. The button changes only the visibility of its own panel and exposes that state with `aria-expanded` and `aria-controls`. Tab visits visible links. Right Arrow opens and focuses the first link. Left Arrow or Escape closes the group and focuses its button.
 - Keep the start page, Connections and dialog titles consistent with **Open Database**, **Create Database** and **Find Installed Databases**. Discovery opens its settings first. Highlight the active database or the last opened saved database with its full path and access mode. Discovery alone does not count as opening a file.
@@ -148,6 +149,7 @@ All app modals use the shared shell in `frontend/js/components/modal.js` through
 
 ## Browse and Sheets
 
+- Below 80rem, open **Tables** on demand over the grid. Keep the saved desktop panel settings separate for Browse and Sheets. In compact Browse, group table actions under **More** and let users hide the filter inputs while keeping the applied filter and **Clear filter** visible.
 - Keep the view, exact table name and local connection ID in the URL. Exclude file paths, filters and row values. Ask before switching databases for a table link. If the table is missing, show the table list and explain which table could not be opened.
 - Keep the table name, row count, active filter and sort order visible above the grid in both views. Use the applied filter returned by SQLite Hub, including the distinction between **contains** and **equals**.
 - **Clear filter** keeps the sort order and starts at the first page. Leave unsaved cell edits intact.

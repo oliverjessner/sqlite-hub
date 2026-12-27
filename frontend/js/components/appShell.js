@@ -3,6 +3,7 @@ export function renderAppShell() {
     <div class="app-shell">
       <header id="top-nav" class="app-top-nav bg-[#131313]"></header>
       <div class="app-body">
+        <div data-mobile-navigation-backdrop aria-hidden="true"></div>
         <aside id="sidebar" class="app-sidebar sidebar-shell"></aside>
         <main class="app-main">
           <div id="app-view" class="app-main-scroll app-view custom-scrollbar"></div>

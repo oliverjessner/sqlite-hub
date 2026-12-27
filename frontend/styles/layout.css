@@ -86,9 +86,39 @@
   height: var(--status-bar-height);
 }
 
+[data-mobile-navigation-backdrop] {
+  display: none;
+}
+
 @media (min-width: 768px) {
+  .app-top-nav [data-action="toggle-mobile-navigation"] {
+    display: none;
+  }
+
   .app-sidebar {
     display: flex;
+  }
+}
+
+@media (width < 768px) {
+  .mobile-navigation-open .app-body {
+    --mobile-sidebar-width: min(var(--sidebar-width), calc(100% - var(--spacing-10)));
+  }
+
+  .mobile-navigation-open [data-mobile-navigation-backdrop] {
+    background: rgb(0 0 0 / 0.6);
+    display: block;
+    inset: 0 0 0 var(--mobile-sidebar-width);
+    position: absolute;
+    z-index: 40;
+  }
+
+  .mobile-navigation-open .app-sidebar {
+    display: flex;
+    inset: 0 auto 0 0;
+    position: absolute;
+    width: var(--mobile-sidebar-width);
+    z-index: 41;
   }
 }
 
