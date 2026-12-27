@@ -3,9 +3,10 @@ const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const test = require("node:test");
 
+let storeId = 0;
 async function importStore() {
   const moduleUrl = pathToFileURL(path.resolve(__dirname, "../frontend/js/store.js")).href;
-  const store = await import(`${moduleUrl}?generate-data-store=${Date.now()}`);
+  const store = await import(`${moduleUrl}?generate-data-store=${++storeId}`);
 
   return store;
 }
@@ -53,4 +54,47 @@ test("generate data field change does not rerender when input already updated st
   } finally {
     unsubscribe();
   }
+});
+
+test("Generate Data checks the current connection again before submitting a preview", async t => {
+  const store = await importStore();
+  const { renderModal } = await import("../frontend/js/components/modal.js");
+  const previousWindow = global.window;
+  global.window = { setTimeout() {} };
+  t.after(() => { global.window = previousWindow; });
+  const writable = { id: "local", path: "/notes.db", readOnly: false };
+  let active = writable;
+  const posts = [];
+  const ok = data => Response.json({ success: true, data });
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    if (url === "/api/connections/active") return ok(active);
+    if (url === "/api/connections/recent") return ok(active ? [active] : []);
+    if (url === "/api/connections/tags") return ok([]);
+    if (options.method === "POST") posts.push(url);
+    if (url === "/api/data/notes/generate/preview") return ok({ columns: ["title"], rows: [{ title: "Test" }] });
+    if (url === "/api/data/notes/generate/insert") return ok({ insertedRowCount: 1 });
+    throw new Error(`Unexpected request: ${url}`);
+  });
+
+  await store.refreshCurrentRoute();
+  store.openModal("generate-data", { tableName: "notes", rowCount: 1 });
+  await store.previewGenerateDataRows();
+  const preview = store.getState().modal;
+  assert.deepEqual(preview.previewRows, [{ title: "Test" }]);
+  for (const connection of [{ ...writable, readOnly: true }, null]) {
+    active = connection;
+    await store.refreshCurrentRoute();
+    assert.match(renderModal(store.getState()), /type="submit"[^>]*\sdisabled\b/);
+    assert.equal(await store.submitGenerateDataRows(), null);
+    assert.deepEqual(store.getState().modal, preview);
+    assert.deepEqual(posts, ["/api/data/notes/generate/preview"]);
+  }
+
+  active = writable;
+  await store.refreshCurrentRoute();
+  const html = renderModal(store.getState());
+  assert.doesNotMatch(html, /generate-data-insert-hint|type="submit"[^>]*\sdisabled\b/);
+  assert.deepEqual(await store.submitGenerateDataRows(), { insertedRowCount: 1 });
+  assert.deepEqual(posts, ["/api/data/notes/generate/preview", "/api/data/notes/generate/insert"]);
+  assert.equal(store.getState().modal, null);
 });

@@ -1,6 +1,10 @@
 const Database = require("better-sqlite3");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 const test = require("node:test");
+const { createRuntime } = require("../server/bootstrap/createRuntime");
 const { DataBrowserService } = require("../server/services/sqlite/dataBrowserService");
 
 function createService(db) {
@@ -11,6 +15,26 @@ function createService(db) {
     },
   });
 }
+
+test("read-only databases allow synthetic previews and reject direct inserts", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "sqlite-hub-generate-"));
+  const runtime = createRuntime({ appStateDbPath: path.join(root, "state.db") });
+  t.after(async () => {
+    await runtime.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const { connectionManager, dataBrowserService } = runtime.services;
+  const filePath = path.join(root, "sample.db");
+  connectionManager.createConnection({
+    filePath,
+    initialize: db => db.exec("CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT)"),
+  });
+  connectionManager.openConnection({ filePath, readOnly: true });
+  const payload = { rowCount: 2 };
+  assert.equal(dataBrowserService.previewSyntheticRows("notes", payload).rows.length, 2);
+  assert.throws(() => dataBrowserService.insertSyntheticRows("notes", payload), { code: "SQLITE_READONLY" });
+  assert.equal(connectionManager.getActiveDatabase().prepare("SELECT COUNT(*) FROM notes").pluck().get(), 0);
+});
 
 test("data browser previews and inserts synthetic rows from real table columns", () => {
   const db = new Database(":memory:");

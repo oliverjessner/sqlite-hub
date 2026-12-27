@@ -971,6 +971,54 @@ test("Open Database keeps the label and read-only choice when retrying a missing
   assert.equal(connectionManager.getActiveDatabase().readonly, true);
 });
 
+test("Generate Data previews rows on a read-only database without allowing insertion", async t => {
+  const { page, other, connectionManager } = await openEditor(t, { withSecondConnection: true });
+  await page.locator('nav a[href="#/connections"]').click();
+  await page.locator('[data-action="open-modal"][data-modal="open-connection"]').click();
+  const open = page.locator('[data-form="open-connection"]');
+  await open.locator('input[name="path"]').fill(other.path);
+  await open.locator('input[name="readOnly"]').check();
+  await open.locator('button[type="submit"]').click();
+  await page.waitForURL("**/#/overview");
+  assert.equal(connectionManager.getActiveConnection().id, other.id);
+  assert.equal(connectionManager.getActiveDatabase().readonly, true);
+
+  await page.locator('nav a[data-group="data"]').click();
+  const posts = [];
+  page.on("request", request => {
+    const { pathname } = new URL(request.url());
+    if (request.method() === "POST" && /\/generate\/(preview|insert)$/.test(pathname)) posts.push(pathname);
+  });
+  await page.locator('[data-action="open-generate-data-modal"]').click();
+  const form = page.locator('[data-form="generate-data"]');
+  const insert = form.locator('button[type="submit"]').filter({ hasText: "Insert Rows" });
+  const count = form.locator('input[name="rowCount"]');
+  const reason = form.getByText(/read-only/i);
+  await reason.waitFor();
+  const reasonId = await reason.getAttribute("id");
+  assert.ok(reasonId);
+  assert.ok((await insert.getAttribute("aria-describedby"))?.split(/\s+/).includes(reasonId));
+  assert.equal(await insert.evaluate(button => button.disabled), true);
+  await count.fill("2");
+  const preview = "/api/data/notes/generate/preview";
+  await Promise.all([
+    waitForSuccessfulPost(page, preview),
+    form.locator('[data-action="preview-generate-data"]').click(),
+  ]);
+  const rows = form.locator(".synthetic-generator-preview tbody tr");
+  await rows.first().waitFor();
+  assert.equal(await rows.count(), 2);
+  assert.equal(await insert.evaluate(button => button.disabled), true);
+
+  await count.press("Enter");
+  assert.ok(await form.evaluate(node => node.checkValidity()));
+  await form.evaluate(node => node.requestSubmit());
+  await form.locator('[data-action="close-modal"]').click();
+  await form.waitFor({ state: "detached" });
+  assert.deepEqual(posts, [preview]);
+  assert.deepEqual(committedTitles(other), ["Other database"]);
+});
+
 for (const resolution of ["commit", "rollback"]) {
   test(`switching databases can be cancelled, then completed with ${resolution} on the original file`, async t => {
     const session = await openEditor(t, { withSecondConnection: true });

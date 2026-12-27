@@ -57,6 +57,7 @@ Follow these rules exactly when creating or modifying UI controls.
 
 ## UX behavior
 
+- In **Generate Synthetic Data**, keep **Preview** available for a read-only database. Disable **Insert Rows** and link the button to a visible explanation with `aria-describedby`.
 - All drawers must close with `Escape`.
 - All modal windows must close with `Escape`.
 - Open dropdowns and menu popovers must close with `Escape`.
