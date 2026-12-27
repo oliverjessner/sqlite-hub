@@ -375,11 +375,18 @@ export function getQueryHistory(options = {}) {
   return request(`/api/sql/history${query ? `?${query}` : ""}`);
 }
 
-export function clearQueryHistory() {
-  return request("/api/sql/history", {
-    method: "DELETE",
-  });
+function deletionTarget(path) {
+  return {
+    preview: () => request(`${path}/deletion-impact`, {
+      validateData: data => Number.isSafeInteger(data?.chartCount) && data.chartCount >= 0 &&
+        Array.isArray(data.documents) && data.documents.every(doc => typeof doc?.filename === "string") &&
+        typeof data.token === "string" && data.token.length > 0,
+    }),
+    remove: token => request(path, { method: "DELETE", headers: { "If-Match": `"${token}"` } }),
+  };
 }
+
+export const recentHistoryDeletion = deletionTarget("/api/sql/history");
 
 export function getQueryHistoryItem(historyId) {
   return request(`/api/sql/history/${encodeURIComponent(historyId)}`);
@@ -424,10 +431,8 @@ export function publishQueryHistoryChartPng(chartId, png) {
   });
 }
 
-export function deleteQueryHistoryChart(chartId) {
-  return request(`/api/charts/${encodeURIComponent(chartId)}`, {
-    method: "DELETE",
-  });
+export function chartDeletion(chartId) {
+  return deletionTarget(`/api/charts/${encodeURIComponent(chartId)}`);
 }
 
 export function getQueryHistoryRuns(historyId, options = {}) {
@@ -465,10 +470,8 @@ export function updateQueryHistoryNotes(historyId, notes) {
   });
 }
 
-export function deleteQueryHistoryItem(historyId) {
-  return request(`/api/sql/history/${encodeURIComponent(historyId)}`, {
-    method: "DELETE",
-  });
+export function queryHistoryDeletion(historyId) {
+  return deletionTarget(`/api/sql/history/${encodeURIComponent(historyId)}`);
 }
 
 export function getStructureOverview() {
