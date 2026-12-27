@@ -159,4 +159,4 @@ test("invalid saved SQL tabs fall back to usable drafts and cannot restore a res
   assert.equal(editor.activeQueryTabId, "x");
   assert.equal(editor.sqlText, "SELECT 1");
   assert.equal(editor.result, null);
-}
+});
