@@ -314,22 +314,12 @@ function renderTransactionStatus(busy) {
   `;
 }
 
-export function renderEditorView(state, { isResultsRoute = false } = {}) {
+function renderEditorWorkspace(state, isResultsRoute) {
+    if (state.editor.historyCompact && state.editor.historyPanelVisible) return '';
     const editorSectionClass = state.editor.editorPanelVisible ? 'min-h-[27.5%] max-h-[60%]' : 'flex-none';
     const resultsSectionClass = 'flex-1';
-    const busy = Boolean(state.editor.executing || state.connections.resolvingTransaction);
 
-    return {
-        main: `
-    <section class="view-surface flex h-full min-h-0 flex-col overflow-hidden">
-      ${state.connections.transactionId ? renderTransactionStatus(busy) : ''}
-      ${state.editor.tabStorageError ? `
-        <p class="shrink-0 border-b border-primary-container/25 bg-primary-container/10 px-4 py-2 text-sm text-primary-container"
-           data-tab-storage-error role="status">
-          Your browser couldn’t save your SQL tabs. Copy your SQL before reloading or closing this page.
-        </p>
-      ` : ''}
-      <div class="flex min-h-0 flex-1 flex-col overflow-hidden xl:flex-row">
+    return `
         <div class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           <section class="${editorSectionClass} flex min-h-0 flex-col">
             ${renderQueryEditor({
@@ -347,10 +337,29 @@ export function renderEditorView(state, { isResultsRoute = false } = {}) {
             ${renderResultsSurface(state, isResultsRoute)}
           </section>
         </div>
+    `;
+}
+
+export function renderEditorView(state, { isResultsRoute = false } = {}) {
+    const busy = Boolean(state.editor.executing || state.connections.resolvingTransaction);
+
+    return {
+        main: `
+    <section class="view-surface flex h-full min-h-0 flex-col overflow-hidden">
+      ${state.connections.transactionId ? renderTransactionStatus(busy) : ''}
+      ${state.editor.tabStorageError ? `
+        <p class="shrink-0 border-b border-primary-container/25 bg-primary-container/10 px-4 py-2 text-sm text-primary-container"
+           data-tab-storage-error role="status">
+          Your browser couldn’t save your SQL tabs. Copy your SQL before reloading or closing this page.
+        </p>
+      ` : ''}
+      <div class="flex min-h-0 flex-1 flex-col overflow-hidden xl:flex-row">
+        ${renderEditorWorkspace(state, isResultsRoute)}
         ${
             state.editor.historyPanelVisible
                 ? renderQueryHistoryPanel({
                       items: state.editor.history,
+                      compact: state.editor.historyCompact,
                       executing: busy,
                       loading: state.editor.historyLoading,
                       loadingMore: state.editor.historyLoadingMore,

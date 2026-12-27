@@ -5,11 +5,12 @@ export function renderQueryHistoryHeader({
     icon = 'history',
     closeAction = 'toggle-query-history-panel',
     closeTitle = 'Hide query history',
+    closeLabel = '',
     nextValue = 'false',
     actionsMarkup = '',
 } = {}) {
     return `
-      <div class="flex items-center justify-between gap-3">
+      <div class="flex${closeLabel ? ' flex-wrap' : ''} items-center justify-between gap-3">
         <div class="flex items-center gap-2">
           <span class="material-symbols-outlined text-[18px] text-primary-container">${escapeHtml(icon)}</span>
           <span class="font-body text-xs font-black uppercase tracking-[0.18em] text-primary-container">
@@ -19,13 +20,14 @@ export function renderQueryHistoryHeader({
         <div class="flex items-center gap-2">
           ${actionsMarkup}
           <button
-            class="query-history-icon-button"
+            class="${closeLabel ? 'standard-button' : 'query-history-icon-button'}"
             data-action="${escapeHtml(closeAction)}"
             data-next-value="${escapeHtml(nextValue)}"
-            title="${escapeHtml(closeTitle)}"
+            title="${escapeHtml(closeLabel || closeTitle)}"
             type="button"
           >
-            <span class="material-symbols-outlined text-[18px]">close</span>
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">${closeLabel ? 'arrow_back' : 'close'}</span>
+            ${escapeHtml(closeLabel)}
           </button>
         </div>
       </div>

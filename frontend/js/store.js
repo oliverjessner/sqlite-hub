@@ -166,6 +166,7 @@ let finishTransactionSwitch = null;
 let queryHistoryLoadVersion = 0;
 let queryHistoryDetailLoadVersion = 0;
 let queryHistorySearchTimer = null;
+let desktopHistoryVisible = readStoredBoolean(UI_PREFERENCE_STORAGE_KEYS.sqlEditorHistoryVisible, true);
 let chartsLoadVersion = 0;
 let chartsDetailLoadVersion = 0;
 let mediaTaggingPreviewVersion = 0;
@@ -546,7 +547,8 @@ const state = {
         ...tabStorage.load(null),
         editorPanelVisible: readStoredBoolean(UI_PREFERENCE_STORAGE_KEYS.sqlEditorEditorVisible, true),
         history: [],
-        historyPanelVisible: readStoredBoolean(UI_PREFERENCE_STORAGE_KEYS.sqlEditorHistoryVisible, true),
+        historyCompact: false,
+        historyPanelVisible: desktopHistoryVisible,
         historyLoading: false,
         historyLoadingMore: false,
         historyError: null,
@@ -1662,6 +1664,12 @@ function setMissingDatabaseState() {
 
 function syncRouteContext() {
     const { route } = state;
+
+    if (state.editor.historyCompact && state.editor.historyPanelVisible &&
+        route.name !== 'editor' && route.name !== 'editorResults') {
+        state.editor.historyPanelVisible = false;
+        clearQueryHistoryDetailState();
+    }
 
     if (route.name === 'editorResults') {
         state.editor.activeTab = 'results';
@@ -7597,6 +7605,19 @@ export async function setQueryHistoryTab(tab) {
     await refreshQueryHistoryState();
 }
 
+export function setQueryHistoryCompact(compact) {
+    if (state.editor.historyCompact === compact) return;
+    state.editor.historyCompact = compact;
+    state.editor.historyPanelVisible = !compact && desktopHistoryVisible;
+    // Keep an open detail form mounted across resizes so unsaved notes survive.
+    if (state.route.name === 'editor' || state.route.name === 'editorResults') emitChange();
+}
+
+function returnToCompactEditor() {
+    state.editor.historyPanelVisible = false;
+    state.editor.editorPanelVisible = true;
+}
+
 export function setQueryHistoryPanelVisibility(visible) {
     const nextValue = typeof visible === 'boolean' ? visible : !Boolean(state.editor.historyPanelVisible);
 
@@ -7604,8 +7625,16 @@ export function setQueryHistoryPanelVisibility(visible) {
         return;
     }
 
-    state.editor.historyPanelVisible = nextValue;
-    storeBoolean(UI_PREFERENCE_STORAGE_KEYS.sqlEditorHistoryVisible, nextValue);
+    if (state.editor.historyCompact && !nextValue) {
+        clearQueryHistoryDetailState();
+        returnToCompactEditor();
+    } else {
+        state.editor.historyPanelVisible = nextValue;
+    }
+    if (!state.editor.historyCompact) {
+        desktopHistoryVisible = nextValue;
+        storeBoolean(UI_PREFERENCE_STORAGE_KEYS.sqlEditorHistoryVisible, nextValue);
+    }
     emitChange();
 }
 
@@ -7673,6 +7702,7 @@ export function openQueryHistoryInEditor(historyId, options = {}) {
 
     setActiveQueryHistoryItem(historyId);
     clearQueryHistoryDetailState();
+    if (state.editor.historyCompact) returnToCompactEditor();
     state.editor.sqlText = options.append ? [state.editor.sqlText.trim(), rawSql].filter(Boolean).join('\n\n') : rawSql;
     updateActiveQueryTab({
         sqlText: state.editor.sqlText,

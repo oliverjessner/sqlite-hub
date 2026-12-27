@@ -65,6 +65,7 @@ export function renderQueryHistoryListItem(item, activeHistoryId, selectedHistor
 
 export function renderQueryHistoryPanel({
     items = [],
+    compact = false,
     executing = false,
     loading = false,
     loadingMore = false,
@@ -102,9 +103,13 @@ export function renderQueryHistoryPanel({
     `;
 
     return `
-    <aside class="query-history-panel border-l border-outline-variant/10 bg-surface-container-lowest">
+    <aside class="query-history-panel${compact ? ' query-history-panel--compact' : ''} border-l border-outline-variant/10 bg-surface-container-lowest"
+           aria-label="Query History">
       <div class="query-history-panel__header">
-        ${renderQueryHistoryHeader({ actionsMarkup: historyActionsMenu })}
+        ${renderQueryHistoryHeader({
+            actionsMarkup: historyActionsMenu,
+            closeLabel: compact ? 'Back to Editor' : '',
+        })}
         ${renderQueryHistoryTabs({
             tabs: [
                 { id: 'recent', label: 'Recent' },

@@ -176,6 +176,7 @@ import {
     previewGenerateDataRows,
     previewDiscoveredDatabase,
     setQueryHistoryPanelVisibility,
+    setQueryHistoryCompact,
     selectDataTable,
     startDataCellEdit,
     updateDataCellDraft,
@@ -359,6 +360,7 @@ let lastRenderedPanelOpen = false;
 let lastRenderedLockedRoute = false;
 let pendingNewTableDesignerAutofocus = false;
 let pendingQueryEditorFocus = false;
+let editorSelectionBeforeHistory = null;
 let pendingMediaTaggingTagSearchFocus = false;
 let documentAutosaveTimer = null;
 let pendingDocumentAutosaveId = null;
@@ -1511,9 +1513,7 @@ function resolveView(state) {
     }
 }
 
-function captureFocusedInputState() {
-    const activeElement = document.activeElement;
-
+function captureFocusedInputState(activeElement = document.activeElement) {
     if (
         !activeElement ||
         !(
@@ -1652,6 +1652,24 @@ function focusQueryEditorInput() {
     input.focus({ preventScroll: true });
     input.setSelectionRange(input.value.length, input.value.length);
     return true;
+}
+
+function showEditorHistory(visible) {
+    const input = shellRefs.view.querySelector('[data-bind="current-query"]');
+    if (visible || input) editorSelectionBeforeHistory = captureFocusedInputState(input);
+    setQueryHistoryPanelVisibility(visible);
+    if (visible) {
+        shellRefs.view.querySelector('[data-bind="query-history-search"]')?.focus({ preventScroll: true });
+        return;
+    }
+    restoreEditorFocusAfterHistory();
+}
+
+function restoreEditorFocusAfterHistory() {
+    if (!restoreFocusedInputState(editorSelectionBeforeHistory) && !focusQueryEditorInput()) {
+        shellRefs.view.querySelector('[data-action="toggle-editor-panel"]')?.focus({ preventScroll: true });
+    }
+    editorSelectionBeforeHistory = null;
 }
 
 function focusMediaTaggingTagSearchInput() {
@@ -2067,6 +2085,19 @@ function renderApp(state) {
 }
 
 const router = createRouter(setRoute, prepareDocumentNavigation);
+
+// Match the editor's xl:flex-row layout. A compact history is a temporary view.
+const wideEditor = window.matchMedia('(min-width: 80rem)');
+setQueryHistoryCompact(!wideEditor.matches);
+wideEditor.addEventListener('change', event => {
+    const inHistory = isEditorRouteName(lastRenderedRouteName) && document.activeElement?.closest('.query-history-panel');
+    if (inHistory && !event.matches) {
+        editorSelectionBeforeHistory = captureFocusedInputState(shellRefs.view.querySelector('[data-bind="current-query"]'));
+    }
+    setQueryHistoryCompact(!event.matches);
+    if (inHistory && !shellRefs.view.querySelector('.query-history-panel')) restoreEditorFocusAfterHistory();
+    editorSelectionBeforeHistory = null;
+});
 
 document.addEventListener('visibilitychange', () => {
     if (document.hidden) flushEditorTabs();
@@ -3542,17 +3573,16 @@ async function handleAction(actionNode) {
                 await setQueryHistoryTab(actionNode.dataset.tab);
             }
             return;
-        case 'toggle-query-history-panel':
-            if (getState().route.name === 'charts') {
-                setChartsHistoryPanelVisibility(
-                    actionNode.dataset.nextValue ? actionNode.dataset.nextValue === 'true' : undefined,
-                );
-            } else {
-                setQueryHistoryPanelVisibility(
-                    actionNode.dataset.nextValue ? actionNode.dataset.nextValue === 'true' : undefined,
-                );
+        case 'toggle-query-history-panel': {
+            const state = getState();
+            const next = actionNode.dataset.nextValue;
+            if (state.route.name === 'charts') {
+                setChartsHistoryPanelVisibility(next ? next === 'true' : undefined);
+            } else if (isEditorRouteName(state.route.name)) {
+                showEditorHistory(next ? next === 'true' : !state.editor.historyPanelVisible);
             }
             return;
+        }
         case 'toggle-editor-panel':
             setEditorPanelVisibility(
                 actionNode.dataset.nextValue ? actionNode.dataset.nextValue === 'true' : undefined,
@@ -3578,6 +3608,7 @@ async function handleAction(actionNode) {
                     notify: getState().route.name !== 'charts',
                 })
             ) {
+                if (!wideEditor.matches) focusQueryEditorInput();
                 router.navigate('/editor');
             }
             return;
@@ -4450,6 +4481,13 @@ document.addEventListener('keydown', event => {
     if (state.route.name === 'editorResults' && typeof state.editor.selectedRowIndex === 'number') {
         event.preventDefault();
         clearEditorRowSelection();
+        return;
+    }
+
+    if (isEditorRouteName(state.route.name) && state.editor.historyPanelVisible &&
+        (state.editor.historyCompact || target.closest?.('.query-history-panel'))) {
+        event.preventDefault();
+        showEditorHistory(false);
     }
 });
 

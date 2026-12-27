@@ -2620,3 +2620,12 @@ input.table-designer-main__name[type='text'] {
         width: 100%;
     }
 }
+
+.query-history-panel--compact {
+    flex: 1 1 0;
+    width: 100%;
+}
+
+.query-history-panel--compact .query-history-tabs {
+    flex-wrap: wrap;
+}
