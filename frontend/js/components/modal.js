@@ -1465,8 +1465,7 @@ function renderDeleteDataSheetColumnForm(modal) {
     `;
 }
 
-function renderRowUpdatePreviewForm(modal) {
-    const preview = modal.preview ?? {};
+function renderRowUpdatePreviewDetails(preview) {
     const changes = preview.changes ?? [];
     const params = preview.params ?? [];
     const warnings = preview.warnings ?? [];
@@ -1528,15 +1527,6 @@ function renderRowUpdatePreviewForm(modal) {
         : '';
 
     return `
-    <form class="space-y-5" data-form="apply-row-update-preview">
-      <div class="space-y-2">
-        <div class="text-[10px] font-mono uppercase tracking-[0.18em] text-on-surface-variant/55">
-          ${escapeHtml(modal.tableName ?? 'Table Row')}
-        </div>
-        <p class="text-sm leading-7 text-on-surface-variant/70">
-          Review the SQL and changed values before applying this row update.
-        </p>
-      </div>
       ${warningsMarkup}
       <div class="space-y-2">
         <div class="text-[10px] font-mono uppercase tracking-[0.18em] text-on-surface-variant/55">SQL Preview</div>
@@ -1547,12 +1537,39 @@ function renderRowUpdatePreviewForm(modal) {
         ${changesMarkup}
       </div>
       ${paramsMarkup}
-      ${renderError(modal.error)}
-      <div class="flex items-center justify-between gap-3 pt-2">
-        <button class="standard-button" data-action="close-modal" type="button">Cancel</button>
-        <button class="signature-button" type="submit">
-          ${modal.submitting ? 'Applying...' : 'Apply Changes'}
+  `;
+}
+
+function renderRowUpdatePreviewForm(modal) {
+    if (modal.kind !== 'row-update-preview') return '';
+
+    const preview = modal.loading ? null : modal.preview;
+    const disabled = modal.submitting ? 'disabled' : '';
+
+    return `
+    <form class="space-y-5" data-form="apply-row-update-preview">
+      <div class="space-y-2">
+        <div class="text-[10px] font-mono uppercase tracking-[0.18em] text-on-surface-variant/55">
+          ${escapeHtml(modal.tableName ?? 'Table Row')}
+        </div>
+        ${modal.loading ? '<p class="text-sm text-on-surface-variant" role="status" data-row-update-preview-loading>Loading preview...</p>' : ''}
+        ${preview ? `
+          <p class="text-sm leading-7 text-on-surface-variant/70">
+            Review the SQL and changed values before applying this row update.
+          </p>
+        ` : ''}
+      </div>
+      ${modal.error ? `<div role="alert">${renderError(modal.error)}</div>` : ''}
+      ${preview ? renderRowUpdatePreviewDetails(preview) : ''}
+      <div class="flex flex-wrap items-center justify-between gap-3 pt-2">
+        <button class="standard-button" data-action="close-modal" type="button" autofocus ${disabled}>
+          Back to Edit
         </button>
+        ${preview ? `
+          <button class="signature-button" type="submit" ${disabled}>
+            ${modal.submitting ? 'Applying...' : 'Apply Changes'}
+          </button>
+        ` : ''}
       </div>
     </form>
   `;
@@ -2906,7 +2923,7 @@ export function renderModal(state) {
         },
         'row-update-preview': {
             eyebrow: 'Mutation // Review row update',
-            title: 'Review Update',
+            title: 'Review Changes',
             body: renderRowUpdatePreviewForm(modal),
         },
         'chart-editor': {
@@ -3030,7 +3047,7 @@ export function renderModal(state) {
             class="control-icon-button border border-outline-variant/20 text-on-surface-variant hover:bg-surface-container-highest hover:text-primary-container"
             data-action="close-modal"
             type="button"
-            ${modal.kind === 'transaction-switch' && modal.submitting ? 'disabled' : ''}
+            ${modal.submitting && (modal.kind === 'transaction-switch' || modal.kind === 'row-update-preview') ? 'disabled' : ''}
           >
             <span class="material-symbols-outlined">close</span>
           </button>

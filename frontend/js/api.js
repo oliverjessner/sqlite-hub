@@ -665,6 +665,7 @@ export function previewDataTableRowUpdate(tableName, payload) {
   return request(`/api/data/${encodeURIComponent(tableName)}/rows/preview-update`, {
     method: "POST",
     body: payload,
+    validateData: data => typeof data?.sql === "string" && data.sql.length > 0 && Array.isArray(data.changes),
   });
 }
 

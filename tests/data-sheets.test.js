@@ -30,7 +30,11 @@ async function fixture(t, options = {}) {
       if (url === '/api/connections/active') data = { id: 'test', readOnly: false };
       else if (url.startsWith('/api/connections/')) data = [];
       else if (url === '/api/data') data = { tables: service.listTables() };
-      else if (options.method === 'PATCH' && url === '/api/data/items/rows') {
+      else if (url === '/api/data/items/row' && options.method === 'POST') {
+        data = service.getTableRow('items', JSON.parse(options.body));
+      } else if (url === '/api/data/items/rows/preview-update' && options.method === 'POST') {
+        data = service.previewTableRowUpdate('items', JSON.parse(options.body));
+      } else if (options.method === 'PATCH' && url === '/api/data/items/rows') {
         if (patchGate) await patchGate;
         data = service.updateTableRow('items', JSON.parse(options.body));
       } else if (options.method === 'POST' && /\/rows$/.test(url)) {
@@ -138,6 +142,77 @@ test('Tables has sibling modes; each mode reloads its correct range and Browse r
   assert.equal(requests.length, count + 2);
   store.selectDataRow(1);
   assert.match(renderDataView(store.getState()).panel, /Row Editor/);
+});
+
+test('Browse keeps the draft controls mounted through failed previews and failed writes', async t => {
+  const { store, requests, db } = await fixture(t);
+  const { renderDataRowEditorPanel } = await import(moduleUrl('views/data.js'));
+  store.selectDataRow(0);
+  const original = renderDataRowEditorPanel(store.getState());
+  const panels = new Set();
+  store.subscribe(state => panels.add(renderDataRowEditorPanel(state)));
+  const pending = store.openDataRowUpdatePreview('0', { name: 'Alpha' });
+  assert.equal(store.getState().modal.loading, true);
+  assert.equal(await store.submitRowUpdatePreviewConfirmation(), null);
+  assert.equal(await pending, null);
+  assert.match(store.getState().modal.error.message, /No row values changed/);
+  assert.equal(await store.submitRowUpdatePreviewConfirmation(), null);
+  store.closeModal();
+
+  await store.openDataRowUpdatePreview('0', { name: 'Beta', score: null });
+  assert.equal(await store.submitRowUpdatePreviewConfirmation(), null);
+  const { modal } = store.getState();
+  assert.equal(modal.submitting, false);
+  assert.match(modal.error.message, /UNIQUE/);
+  assert.deepEqual(modal.values, { name: 'Beta', score: null });
+  store.closeModal();
+  assert.deepEqual([...panels], [original]);
+  assert.equal(requests.filter(request => request.method === 'PATCH').length, 1);
+  assert.deepEqual(db.prepare('SELECT name, score FROM items WHERE id=1').get(), { name: 'Alpha', score: 5 });
+});
+
+test('Browse ignores a cancelled preview and never applies a review to a different selection', async t => {
+  const { store, requests } = await fixture(t);
+  store.selectDataRow(0);
+  const pending = store.openDataRowUpdatePreview('0', { name: 'Old draft' });
+  store.closeModal();
+  const next = store.openDataRowUpdatePreview('0', { name: 'New draft' });
+  assert.equal(await pending, null);
+  await next;
+  assert.equal(store.getState().modal.preview.changes[0].newValue, 'New draft');
+  store.selectDataRow(1);
+  assert.equal(await store.submitRowUpdatePreviewConfirmation(), null);
+  assert.equal(store.getState().modal, null);
+  assert.equal(store.getState().dataBrowser.selectedRowIndex, 1);
+  assert.equal(requests.some(request => request.method === 'PATCH'), false);
+});
+
+test('Browse applies the reviewed values only once for a targeted row outside the visible page', async t => {
+  const { store, db, requests, setGate } = await fixture(t);
+  const identity = store.getState().dataBrowser.table.rows[1].__identity;
+  await store.setDataSearchColumn('name');
+  await store.setDataSearchQuery('Alpha');
+  store.openDataRowByIdentity('items', identity);
+  await store.refreshCurrentRoute();
+  const { dataBrowser } = store.getState();
+  assert.equal(dataBrowser.selectedRowIndex, null);
+  assert.equal(dataBrowser.selectedRow.name, 'Beta');
+  const values = { name: 'Reviewed', score: '12' };
+  await store.openDataRowUpdatePreview('', values, identity);
+  values.name = 'Later edit';
+  const gate = Promise.withResolvers();
+  setGate(gate.promise);
+  const applying = store.submitRowUpdatePreviewConfirmation();
+  store.closeModal();
+  assert.equal(store.getState().modal.submitting, true);
+  assert.equal(await store.submitRowUpdatePreviewConfirmation(), null);
+  gate.resolve();
+  await applying;
+  assert.equal(store.getState().modal, null);
+  const patches = requests.filter(request => request.method === 'PATCH');
+  assert.equal(patches.length, 1);
+  assert.deepEqual(JSON.parse(patches[0].body), { identity, values: { name: 'Reviewed', score: '12' } });
+  assert.deepEqual(db.prepare('SELECT name, score FROM items ORDER BY id').raw().all(), [['Alpha', 5], ['Reviewed', 12]]);
 });
 
 test('Sheets uses real metadata for editable, primary key, generated, BLOB, unsafe and read-only cells', async t => {

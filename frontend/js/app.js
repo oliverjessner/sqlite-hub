@@ -1952,7 +1952,13 @@ function renderApp(state) {
     }
 
     if (modalChanged) {
+        // Keep the original controls, including disabled values behind Set NULL, in place.
+        const returningToRow = !state.modal && !panelChanged && shellRefs.shell.inert;
+        shellRefs.shell.inert = state.modal?.kind === 'row-update-preview';
         replaceChildrenFromRenderedMarkup(shellRefs.modal, modalMarkup);
+        if (returningToRow) {
+            shellRefs.panel.querySelector('button[form][type="submit"]')?.focus({ preventScroll: true });
+        }
     }
 
     if (toastMarkup !== lastRenderedToastMarkup) {

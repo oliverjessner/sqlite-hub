@@ -204,6 +204,82 @@ test("row editor JSON actions render as an export dropdown", async () => {
   assert.doesNotMatch(html, /Copy as JSON|Export as JSON/);
 });
 
+async function renderRowReview(options) {
+  const { getState } = await loadFrontendModule("../frontend/js/store.js");
+  const { renderModal } = await loadFrontendModule("../frontend/js/components/modal.js");
+  const state = getState();
+  state.modal = {
+    kind: "row-update-preview",
+    tableName: "notes",
+    preview: null,
+    loading: false,
+    submitting: false,
+    error: null,
+    ...options,
+  };
+  return renderModal(state);
+}
+
+const rowPreview = {
+  sql: "UPDATE notes SET title = ?, body = ? WHERE id = ?",
+  changes: [
+    { column: "title", oldValue: "NULL", newValue: null },
+    { column: "body", oldValue: null, newValue: "" },
+  ],
+  params: [{ index: 1, value: null }, { index: 2, value: "" }, { index: 3, value: 7 }],
+  warnings: ["Check <title> before applying."],
+};
+
+function assertReviewNavigation(html, disabled) {
+  const closeButtons = html.match(/<button[^>]*data-action="close-modal"[^>]*>/g);
+  assert.equal(closeButtons?.length, 2);
+  for (const button of closeButtons) {
+    assert.equal(button.includes("disabled"), disabled, button);
+  }
+  assert.match(html, /data-action="close-modal"[^>]*autofocus[^>]*>\s*Back to Edit\s*</);
+}
+
+test("row review opens immediately and only offers a return to editing until a preview loads", async () => {
+  const loading = await renderRowReview({ loading: true });
+  assert.match(loading, /<h2[^>]*>\s*Review Changes\s*</);
+  assert.match(loading, /role="status"[^>]*data-row-update-preview-loading>Loading preview/);
+  const failed = await renderRowReview({ error: { code: "PREVIEW_FAILED", message: "Invalid <value>" } });
+  assert.match(failed, /role="alert"[\s\S]*Invalid &lt;value&gt;/);
+  assert.doesNotMatch(failed, /Loading preview/);
+  for (const html of [loading, failed]) {
+    assert.match(html, /data-form="apply-row-update-preview"/);
+    assertReviewNavigation(html, false);
+    assert.doesNotMatch(html, /type="submit"|Apply Changes|SQL Preview|Changed Values|No changed values/);
+  }
+});
+
+test("row review keeps the SQL, warnings, parameters and distinct SQL NULL and empty values", async () => {
+  const html = await renderRowReview({ preview: rowPreview });
+  assertReviewNavigation(html, false);
+  assert.ok(html.includes(rowPreview.sql));
+  assert.match(html, /Check &lt;title&gt; before applying/);
+  assert.match(html, /<td[^>]*>NULL<\/td>/);
+  assert.match(html, /Parameters/);
+  assert.equal(html.match(/data-value-state="null"/g)?.length, 3);
+  assert.equal(html.match(/data-value-state="empty"/g)?.length, 2);
+  assert.match(html, /type="submit"\s*>\s*Apply Changes\s*</);
+});
+
+test("row review locks both exits and Apply while saving and permits retry after a failed apply", async () => {
+  const saving = await renderRowReview({ preview: rowPreview, submitting: true });
+  assertReviewNavigation(saving, true);
+  assert.match(saving, /type="submit"[^>]*disabled[^>]*>\s*Applying\.\.\./);
+
+  const failed = await renderRowReview({
+    preview: rowPreview,
+    error: { code: "UPDATE_FAILED", message: "Update rejected" },
+  });
+  assertReviewNavigation(failed, false);
+  assert.match(failed, /role="alert"[\s\S]*Update rejected/);
+  assert.ok(failed.includes(rowPreview.sql));
+  assert.match(failed, /type="submit"\s*>\s*Apply Changes\s*</);
+});
+
 test("data updates can change NULL to empty string and empty string to NULL", () => {
   const db = new Database(":memory:");
 
