@@ -405,7 +405,14 @@ test('Browse, Sheets and query results badge only SQL NULL and empty strings', a
   }
 });
 
-test('Sheets marks primary-key and foreign-key column headers with locks', async t => {
+function sheetHeader(html, name) {
+  const header = html.match(/<th\b[^>]*data-data-sheet-header[^>]*>[\s\S]*?<\/th>/g)
+    ?.find(fragment => fragment.includes(`data-column-name="${name}"`));
+  assert.ok(header, `Missing Sheets header for ${name}`);
+  return header;
+}
+
+test('Sheets separates foreign key links from locks and keeps Browse headers unchanged', async t => {
   const { store, db } = await fixture(t);
   db.exec(`CREATE TABLE linked_items (
     id INTEGER PRIMARY KEY,
@@ -416,12 +423,72 @@ test('Sheets marks primary-key and foreign-key column headers with locks', async
   const { renderDataView } = await import(moduleUrl('views/data.js'));
   const html = renderDataView(store.getState()).main;
 
-  assert.match(html, /data-sheet-column-lock="primary-key"[^>]*aria-label="Primary key column"/);
-  assert.match(html, /data-sheet-column-lock="foreign-key"[^>]*aria-label="Foreign key column"/);
-  assert.equal((html.match(/data-sheet-column-lock=/g) ?? []).length, 2);
+  assert.match(sheetHeader(html, 'id'), /data-sheet-column-lock="primary-key"[^>]*title="Primary-key identity columns cannot be edited\."/);
+  assert.match(sheetHeader(html, 'other_id'), /data-sheet-column-link[^>]*title="Foreign key → other_items.id">link</);
+  assert.doesNotMatch(sheetHeader(html, 'other_id'), /data-sheet-column-lock/);
+  assert.doesNotMatch(sheetHeader(html, 'note'), /data-sheet-column-(lock|link)/);
+  assert.equal(store.startDataCellEdit(0, 'other_id'), true);
+
+  const readOnly = store.getState();
+  readOnly.connections.active.readOnly = true;
+  const header = sheetHeader(renderDataView(readOnly).main, 'other_id');
+  assert.match(header, /data-sheet-column-link/);
+  assert.match(header, /data-sheet-column-lock="read-only"/);
 
   await store.setRoute({ name: 'data', path: '/browse', params: { tableName: null, mode: 'browse' } });
-  assert.doesNotMatch(renderDataView(store.getState()).main, /data-sheet-column-lock=/);
+  assert.doesNotMatch(renderDataView(store.getState()).main, /data-sheet-column-(lock|link)/);
+});
+
+test('Sheets distinguishes whole-column restrictions from individual BLOBs or missing row identities', async t => {
+  const { store } = await fixture(t);
+  const { renderDataView } = await import(moduleUrl('views/data.js'));
+  store.setDataMode('sheets');
+  const state = store.getState();
+  state.dataBrowser.table.rows[0].__identity = null;
+  const html = renderDataView(state).main;
+  assert.match(sheetHeader(html, 'derived'), /data-sheet-column-lock="generated"/);
+  assert.doesNotMatch(sheetHeader(html, 'payload'), /data-sheet-column-lock/);
+  assert.doesNotMatch(sheetHeader(html, 'name'), /data-sheet-column-lock/);
+  for (const [flag, kind] of [['notSafelyUpdatable', 'no-identity'], ['readOnly', 'read-only'], ['isShadow', 'shadow']]) {
+    const copy = structuredClone(state);
+    copy.dataBrowser.table[flag] = true;
+    assert.ok(sheetHeader(renderDataView(copy).main, 'name').includes(`data-sheet-column-lock="${kind}"`));
+  }
+});
+
+test('Sheets resolves implicit composite targets in primary key order and marks a shared primary and foreign key', async t => {
+  const { db, store } = await fixture(t);
+  db.exec(`CREATE TABLE parents (label TEXT, code TEXT, PRIMARY KEY (code, label));
+    CREATE TABLE children (
+      parent_code TEXT PRIMARY KEY, parent_label TEXT,
+      FOREIGN KEY (PARENT_CODE, parent_label) REFERENCES parents
+    );`);
+  await store.setRoute({ name: 'data', path: '/sheets', params: { tableName: 'children', mode: 'sheets' } });
+  const { renderDataView } = await import(moduleUrl('views/data.js'));
+  const html = renderDataView(store.getState()).main;
+  const code = sheetHeader(html, 'parent_code');
+  assert.match(code, /title="Foreign key → parents.code"/);
+  assert.match(code, /data-sheet-column-lock="primary-key"/);
+  assert.match(sheetHeader(html, 'parent_label'), /title="Foreign key → parents.label"/);
+});
+
+test('Sheets escapes all targets on one column and avoids guessing missing primary keys', async t => {
+  const { db, store } = await fixture(t);
+  db.exec(`CREATE TABLE "p<&>" ("code""a" TEXT UNIQUE);
+    CREATE TABLE links (
+      id INTEGER PRIMARY KEY,
+      " key " TEXT REFERENCES "p<&>"("code""a") REFERENCES other_items(id),
+      missing_id INTEGER REFERENCES missing_parent
+    );`);
+  await store.setRoute({ name: 'data', path: '/sheets', params: { tableName: 'links', mode: 'sheets' } });
+  const { renderDataView } = await import(moduleUrl('views/data.js'));
+  const html = renderDataView(store.getState()).main;
+  const header = sheetHeader(html, ' key ');
+  assert.equal(header.match(/data-sheet-column-link/g)?.length, 1);
+  assert.match(header, /p&lt;&amp;&gt;\.code&quot;a/);
+  assert.match(header, /other_items\.id/);
+  assert.doesNotMatch(header, /p<&>/);
+  assert.match(sheetHeader(html, 'missing_id'), /title="Foreign key → missing_parent \(primary key\)"/);
 });
 
 test('Browse and Sheets persist table-panel visibility independently', async t => {

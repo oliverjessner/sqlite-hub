@@ -939,6 +939,46 @@ for (const resolution of ["commit", "rollback"]) {
   });
 }
 
+test("Sheets marks editable foreign keys as links and locks primary and generated columns", async t => {
+  const { page, editor, connectionManager } = await openEditor(t);
+  const db = connectionManager.getActiveDatabase();
+  db.exec(`
+    CREATE TABLE accounts (id INTEGER PRIMARY KEY);
+    INSERT INTO accounts VALUES (1), (2);
+    CREATE TABLE invoices (
+      id INTEGER PRIMARY KEY,
+      account_id INTEGER NOT NULL REFERENCES accounts(id),
+      reference TEXT GENERATED ALWAYS AS ('A-' || account_id) STORED
+    );
+    INSERT INTO invoices (id, account_id) VALUES (10, 1);
+  `);
+  await editor.waitFor();
+  await page.goto(new URL("#/sheets", page.url()).href);
+  await page.locator("[data-table-scope]").waitFor();
+  await page.locator('[data-action="select-data-table"][data-data-table-name="invoices"]').click();
+  const header = name => page.locator(`[data-data-sheet-header][data-column-name="${name}"]`);
+  const cell = name => page.locator(`[data-sheet-cell][data-column-name="${name}"]`);
+  const link = header("account_id").locator("[data-sheet-column-link]");
+  await link.waitFor();
+  assert.equal((await link.textContent()).trim(), "link");
+  assert.equal(await link.getAttribute("title"), "Foreign key → accounts.id");
+  assert.equal(await link.getAttribute("aria-label"), "Foreign key → accounts.id");
+  assert.equal(await header("account_id").locator("[data-sheet-column-lock]").count(), 0);
+  for (const name of ["id", "reference"]) {
+    const lock = header(name).locator("[data-sheet-column-lock]");
+    await lock.waitFor();
+    assert.equal((await lock.textContent()).trim(), "lock");
+    assert.equal(await cell(name).getAttribute("data-action"), null);
+  }
+
+  await cell("account_id").click();
+  const input = cell("account_id").locator("input");
+  await input.fill("2");
+  await input.press("Enter");
+  await cell("reference").getByText("A-2", { exact: true }).waitFor();
+  assert.equal(db.prepare("SELECT account_id FROM invoices WHERE id = 10").pluck().get(), 2);
+});
+
 test("Sheets keeps NULL when moving between untouched cells with the keyboard", async t => {
   const { page, execute } = await openEditor(t);
   const [response] = await Promise.all([

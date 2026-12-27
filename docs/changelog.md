@@ -1,5 +1,6 @@
 # v4.0.0
 
+- Sheets marks foreign keys with a link icon. Hover over it to see the referenced table and column. Locks show why a column cannot be edited.
 - Browse and Sheets show the table name, matching and total row counts, active filter and sort order. Clear the filter in either view. The Export dialog shows which rows Export and Duplicate include across all pages.
 - The SQL Editor restores your tabs and active draft for each database in this browser. Opening a table from Browse reuses an empty tab or creates a new one, keeping existing SQL intact.
 - Table Designer keeps unsaved changes for each database and table while you navigate in the same tab. Imported rows, column settings and the SQL preview stay available. Replacing or discarding a draft requires confirmation.

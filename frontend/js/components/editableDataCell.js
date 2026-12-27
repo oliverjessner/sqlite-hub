@@ -3,17 +3,33 @@ import { renderDataValueBadge } from './badges.js';
 
 const editHint = 'Enter saves changes. Tab saves changes and moves. Escape cancels.';
 
-export function getDataCellReadonlyReason(state, row, columnName) {
+const columnLocks = {
+    readOnly: { kind: 'read-only', reason: 'This database or table is read-only.' },
+    shadow: { kind: 'shadow', reason: 'Shadow tables are read-only.' },
+    unsafe: { kind: 'no-identity', reason: 'This row has no stable identity for safe updates.' },
+    generated: { kind: 'generated', reason: 'Generated columns cannot be edited.' },
+    hidden: { kind: 'metadata', reason: 'Column metadata does not allow editing.' },
+    identity: { kind: 'primary-key', reason: 'Primary-key identity columns cannot be edited.' },
+};
+
+export function getDataColumnLock(state, columnName) {
     const table = state.dataBrowser.table;
+    if (table?.isShadow) return columnLocks.shadow;
+    if (state.connections?.active?.readOnly || table?.readOnly) return columnLocks.readOnly;
+    if (table?.notSafelyUpdatable) return columnLocks.unsafe;
     const column = table?.columnMeta?.find(item => item.name === columnName);
-    if (state.connections?.active?.readOnly || table?.readOnly) return 'This database or table is read-only.';
-    if (table?.isShadow) return 'Shadow tables are read-only.';
-    if (table?.notSafelyUpdatable || !row?.__identity) return 'This row has no stable identity for safe updates.';
-    if (column?.generated) return 'Generated columns cannot be edited.';
-    if (!column || !column.visible) return 'Column metadata does not allow editing.';
+    if (column?.generated) return columnLocks.generated;
+    if (!column?.visible) return columnLocks.hidden;
     if (column.primaryKeyPosition > 0 || table.identityStrategy?.columns?.includes(columnName)) {
-        return 'Primary-key identity columns cannot be edited.';
+        return columnLocks.identity;
     }
+    return null;
+}
+
+export function getDataCellReadonlyReason(state, row, columnName) {
+    const lock = getDataColumnLock(state, columnName);
+    if (lock) return lock.reason;
+    if (!row?.__identity) return columnLocks.unsafe.reason;
     const value = row[columnName];
     if (isBlobPreview(value) || (value !== null && typeof value === 'object')) return 'BLOB values cannot be edited in Sheets.';
     return '';

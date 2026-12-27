@@ -1,4 +1,4 @@
-import { renderEditableDataCell } from '../components/editableDataCell.js';
+import { getDataColumnLock, renderEditableDataCell } from '../components/editableDataCell.js';
 import { renderDataGrid } from '../components/dataGrid.js';
 import { renderTableScope } from '../components/tableScope.js';
 import { renderRowEditorPanel } from '../components/rowEditorPanel.js';
@@ -286,21 +286,42 @@ function getSortIcon(columnName, sortColumn, sortDirection) {
     return sortDirection === 'desc' ? 'south' : 'north';
 }
 
-function renderSheetColumnLock(lockKind) {
-    const lockLabel = lockKind === 'primary-key'
-        ? 'Primary key column'
-        : lockKind === 'foreign-key'
-          ? 'Foreign key column'
-          : '';
-
-    return lockKind
-        ? `<span class="material-symbols-outlined shrink-0 text-sm leading-none opacity-60" data-sheet-column-lock="${lockKind}" aria-label="${lockLabel}" title="${lockLabel}">lock</span>`
-        : '';
+function columnKey(name) {
+    // SQLite folds ASCII case in identifiers but keeps spaces in quoted names.
+    return name.replace(/[A-Z]/g, letter => letter.toLowerCase());
 }
 
-function renderSortableHeader(columnName, sortColumn, sortDirection, action, options = {}) {
+function getSheetReferences(foreignKeys) {
+    const references = new Map();
+    for (const { referencedTable, mappings } of foreignKeys) {
+        for (const mapping of mappings ?? []) {
+            if (mapping.from == null) continue;
+            const key = columnKey(mapping.from);
+            const target = mapping.to ?? mapping.resolvedTo;
+            if (!references.has(key)) references.set(key, new Set());
+            references.get(key).add(target == null ? `${referencedTable} (primary key)` : `${referencedTable}.${target}`);
+        }
+    }
+    return references;
+}
+
+function renderSheetColumnIndicators(lock, targets) {
+    const icons = [];
+    if (targets?.size) {
+        const label = escapeHtml(`Foreign key → ${[...targets].join(', ')}`);
+        icons.push(`<span class="material-symbols-outlined shrink-0 text-sm leading-none text-primary-container"
+            data-sheet-column-link role="img" aria-label="${label}" title="${label}">link</span>`);
+    }
+    if (lock) {
+        const label = escapeHtml(lock.reason);
+        icons.push(`<span class="material-symbols-outlined shrink-0 text-sm leading-none opacity-60"
+            data-sheet-column-lock="${lock.kind}" role="img" aria-label="${label}" title="${label}">lock</span>`);
+    }
+    return icons.join('');
+}
+
+function renderSortableHeader(columnName, sortColumn, sortDirection, action) {
     const isActive = columnName === sortColumn;
-    const lockKind = String(options.lockKind ?? '');
 
     return `
     <button
@@ -313,9 +334,6 @@ function renderSortableHeader(columnName, sortColumn, sortDirection, action, opt
     >
       <span class="flex min-w-0 items-center gap-2">
         <span class="truncate">${escapeHtml(columnName)}</span>
-        ${
-            renderSheetColumnLock(lockKind)
-        }
       </span>
       <span class="material-symbols-outlined text-sm leading-none">${getSortIcon(
           columnName,
@@ -326,7 +344,7 @@ function renderSortableHeader(columnName, sortColumn, sortDirection, action, opt
   `;
 }
 
-function renderSheetColumnHeader(columnName, sortColumn, sortDirection, lockKind, disabled) {
+function renderSheetColumnHeader(columnName, sortColumn, sortDirection, indicators, disabled) {
     const isActive = columnName === sortColumn;
     const nextSortLabel = isActive && sortDirection === 'asc' ? 'Sort descending' : 'Sort ascending';
     const disabledAttribute = disabled ? 'disabled aria-disabled="true"' : '';
@@ -334,9 +352,9 @@ function renderSheetColumnHeader(columnName, sortColumn, sortDirection, lockKind
 
     return `
       <div class="data-sheet-column-header flex min-w-0 items-center gap-1" data-column-name="${escapeHtml(columnName)}">
-        <span class="flex min-w-0 flex-1 items-center gap-2">
-          <span class="truncate" title="${escapeHtml(columnName)}">${escapeHtml(columnName)}</span>
-          ${renderSheetColumnLock(lockKind)}
+        <span class="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+          <span class="max-w-full truncate" title="${escapeHtml(columnName)}">${escapeHtml(columnName)}</span>
+          ${indicators}
           ${
               isActive
                   ? `<span class="material-symbols-outlined shrink-0 text-sm leading-none" aria-label="Sorted ${escapeHtml(sortDirection)}">${getSortIcon(columnName, sortColumn, sortDirection)}</span>`
@@ -499,17 +517,7 @@ function renderTableSurface(state) {
         columns: table.columnMeta ?? [],
         foreignKeys: table.foreignKeys ?? [],
     };
-    const sheetForeignKeyColumns = new Set(
-        (table.foreignKeys ?? []).flatMap(foreignKey =>
-            (foreignKey.mappings ?? []).map(mapping => String(mapping.from ?? '').trim()).filter(Boolean),
-        ),
-    );
-    const getSheetLockKind = columnName => {
-        if (!sheetsMode) return '';
-        const column = (table.columnMeta ?? []).find(item => item.name === columnName);
-        if (Number(column?.primaryKeyPosition ?? 0) > 0) return 'primary-key';
-        return sheetForeignKeyColumns.has(columnName) ? 'foreign-key' : '';
-    };
+    const sheetReferences = sheetsMode ? getSheetReferences(tableMeta.foreignKeys) : null;
     const dataColumns = (table.columns ?? []).map(columnName => {
         const sheetColumnWidth = state.dataBrowser.sheetColumnWidths?.[columnName] ?? 192;
 
@@ -526,7 +534,7 @@ function renderTableSurface(state) {
                   columnName,
                   sortColumn,
                   sortDirection,
-                  getSheetLockKind(columnName),
+                  renderSheetColumnIndicators(getDataColumnLock(state, columnName), sheetReferences.get(columnKey(columnName))),
                   sheetSchemaDisabled,
               )
             : renderSortableHeader(columnName, sortColumn, sortDirection, 'sort-data-column'),
