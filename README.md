@@ -94,9 +94,13 @@ The same generator is available through the [CLI](./docs/CLI.md) and [local API]
 
 ### Table Advisor
 
-The Table Advisor analyzes one table at a time and produces a deterministic, local health report. It does not call an external service; the result is derived from SQLite schema metadata, indexes, foreign keys, row counts, and column profiles from the active database.
+Opening a table shows schema findings for keys, indexes, defaults and naming. **Refresh schema** updates these findings without scanning the rows.
 
-For each table, SQLite Hub calculates a score, lists findings by severity, shows the evidence behind each finding, and includes copyable SQL suggestions where a direct fix is useful. The advisor can flag missing primary keys, foreign-key-like columns without constraints, join/filter columns without indexes, likely-unique values without a UNIQUE index, enum-like columns that could use a `CHECK` constraint, mostly-null columns, empty strings mixed with nullable text, timestamp columns that need defaults or update logic, and generic column names that hide intent.
+Choose **Analyze data** to profile committed rows in a separate read-only process. Progress counts completed columns. **Cancel** or leaving the view stops the analysis. SQLite Hub runs one table profile at a time and keeps the SQL Editor available. It remembers the time and scope of the last completed run for each table in the current database schema. Refreshing the page returns to schema findings.
+
+For a quick look, select **Sample the first 1,000 rows** before starting. Each column uses the same rows in rowid order or, for `WITHOUT ROWID` tables, primary key order. The sample can miss issues elsewhere. It produces no score, data-based SQL fixes or recommendations to enforce uniqueness or require values.
+
+A full analysis calculates a score, lists findings by severity, shows the evidence behind each finding and includes SQL suggestions where a direct fix is useful. The advisor can flag likely-unique values without a UNIQUE index, enum-like values that could use a `CHECK` constraint, mostly-null columns and empty strings mixed with nullable text.
 
 ### Tables: Browse and Sheets
 
@@ -319,7 +323,7 @@ File information and object counts appear first. Table statistics and the schema
 
 Select **Run integrity check** to run SQLite's full `integrity_check` on a separate read-only connection. The check sees committed data and may take time on large files. **Not checked** means there is no recorded result for this file. SQLite Hub stores the last completed result and timestamp in its local app state. Run the check again after changes to verify the latest data.
 
-If a backup restore reports that Overview is still reading the database, retry after the statistics or integrity check finishes.
+If a backup restore reports that Overview or Table Advisor is still reading the database, retry when the reader finishes.
 
 ### Connections
 

@@ -144,11 +144,11 @@ function readQuickCheckResult(db) {
 }
 
 class BackupService {
-  constructor({ connectionManager, appStateStore, backupRootDirectory = null, queryWorker = null, overviewService = null }) {
+  constructor({ connectionManager, appStateStore, backupRootDirectory = null, queryWorker = null, readers = [] }) {
     this.connectionManager = connectionManager;
     this.appStateStore = appStateStore;
     this.queryWorker = queryWorker;
-    this.overviewService = overviewService;
+    this.readers = readers;
     this.backupRootDirectory = path.resolve(
       backupRootDirectory ?? path.join(appStateStore.stateDirectory, "backups")
     );
@@ -655,8 +655,8 @@ class BackupService {
   replaceActiveDatabase(backup, activeConnection) {
     // After releasing the editor session, no reader may retain the old WAL
     // across the synchronous file swap, including readers from an earlier tab.
-    if (this.overviewService?.isReading(this.connectionManager.activeSession.fileId)) {
-      throw new BusyError("Wait for the overview or integrity check to finish before restoring a backup.");
+    if (this.readers.some(reader => reader.isReading(this.connectionManager.activeSession.fileId))) {
+      throw new BusyError("Wait for Overview or Table Advisor to finish before restoring a backup.");
     }
     const targetPath = activeConnection.path;
     const rollbackPath = `${targetPath}.sqlite-hub-restore-${Date.now()}.bak`;

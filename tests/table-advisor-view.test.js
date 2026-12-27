@@ -15,6 +15,100 @@ function loadTableAdvisorViewModule() {
   return tableAdvisorViewModulePromise;
 }
 
+async function renderAdvisor({ result, ...advisor } = {}) {
+  const { renderTableAdvisorView } = await loadTableAdvisorViewModule();
+  return renderTableAdvisorView({
+    tableAdvisor: {
+      tables: [{ name: "notes", columnCount: 2 }],
+      selectedTableName: "notes",
+      result: {
+        tableName: "notes", scope: "schema", canAnalyze: true, analyzedAt: null,
+        score: null, rowCount: null, issues: [], issueCount: 0,
+        ...result,
+      },
+      ...advisor,
+    },
+  }).main;
+}
+
+test("schema checks show no data metrics and keep the last data analysis separate", async () => {
+  const initial = await renderAdvisor();
+  assert.match(initial, /data-advisor-scope="schema"[^>]*>\s*<span[^>]*>Schema only</);
+  assert.match(initial, /No schema issues found/);
+  assert.match(initial, /data-action="refresh-view"[^>]*>[\s\S]*?Refresh schema/);
+  assert.match(initial, /data-action="analyze-table-data"[^>]*>Analyze data</);
+  assert.match(initial, /class="standard-checkbox">\s*<input type="checkbox" data-bind="advisor-sample"/);
+  assert.doesNotMatch(initial, /data-bind="advisor-sample"[^>]*(checked|disabled)|data-action="analyze-table-data"[^>]*disabled/);
+  assert.doesNotMatch(initial, /data-advisor-last-analysis|data-advisor-progress|data-advisor-rows|>Score</);
+
+  const analyzedAt = "2026-03-15T10:42:00.000Z";
+  const refreshed = await renderAdvisor({ lastAnalysis: { scope: "sample", analyzedAt } });
+  assert.match(refreshed, /data-advisor-scope="schema"/);
+  assert.match(refreshed, /data-advisor-last-analysis>\s*Last data analysis · Sample/);
+  assert.ok(refreshed.includes(`<time datetime="${analyzedAt}">`));
+  assert.doesNotMatch(refreshed, /data-advisor-rows|>Score</);
+});
+
+test("protected tables cannot start a scan or select a sample", async () => {
+  const html = await renderAdvisor({ result: { canAnalyze: false } });
+  assert.match(html, /unavailable for this protected table/);
+  assert.match(html, /data-bind="advisor-sample"[^>]*disabled/);
+  assert.match(html, /data-action="analyze-table-data"[^>]*disabled/);
+});
+
+test("sample results label the actual sample size and do not claim a whole-table score", async () => {
+  const html = await renderAdvisor({
+    sample: true,
+    result: { scope: "sample", rowCount: 73, analyzedAt: "2026-03-15T10:42:00.000Z" },
+  });
+  assert.match(html, /data-advisor-scope="sample"/);
+  assert.match(html, /data-bind="advisor-sample"[^>]*checked/);
+  assert.match(html, /first 1,000 rows/);
+  assert.match(html, /data-advisor-rows>[\s\S]*?Sample rows[\s\S]*?>\s*73\s*</);
+  assert.match(html, /may miss issues in other rows/);
+  assert.match(html, /No issues found in this sample/);
+  assert.doesNotMatch(html, />Score<|No table advisor issues found for this table/);
+});
+
+test("column progress begins indeterminate and reports only completed columns", async () => {
+  const { renderAdvisorProgress } = await loadTableAdvisorViewModule();
+  assert.equal(renderAdvisorProgress({ running: false }), "");
+  const start = await renderAdvisor({ running: true });
+  assert.match(start, /data-advisor-controls[\s\S]*data-action="cancel-table-analysis"[^>]*>Cancel<[\s\S]*data-advisor-progress/);
+  assert.match(start, /data-action="analyze-table-data"[^>]*disabled/);
+  assert.match(start, /data-bind="advisor-sample"[^>]*disabled/);
+  assert.match(start, /<progress\b/);
+  assert.doesNotMatch(start, /<progress\b[^>]*value=/);
+  const progress = completed => renderAdvisorProgress({
+    running: true, sample: true, progress: { completed, total: 2, columnName: "id <A>" },
+  });
+  assert.match(progress(0), /0 of 2 columns[\s\S]*First column/);
+  assert.match(progress(1), /role="status"[\s\S]*Analyzing sample[\s\S]*1 of 2 columns[\s\S]*Last completed/);
+  assert.match(progress(1), /id &lt;A&gt;[\s\S]*<progress[^>]*value="1" max="2"/);
+});
+
+test("a running, cancelled or failed scan keeps previous findings and SQL actions available", async () => {
+  const result = {
+    scope: "full", rowCount: 1001, score: 0, analyzedAt: "2026-03-15T10:42:00.000Z", issueCount: 1,
+    issues: [{ category: "schema", title: "Missing key", id: "key", sql: "SELECT 1;", fixAvailable: true }],
+  };
+  const running = await renderAdvisor({ result, running: true, sample: true });
+  const cancelled = await renderAdvisor({ result, cancelled: true });
+  const failed = await renderAdvisor({ result, analysisError: { message: "Failed <scan>" } });
+  assert.match(running, /Analyzing sample/);
+  assert.match(cancelled, /data-advisor-cancelled>Analysis cancelled/);
+  assert.match(failed, /role="alert"[\s\S]*Failed &lt;scan&gt;/);
+  for (const html of [running, cancelled, failed]) {
+    assert.match(html, /data-advisor-scope="full"/);
+    assert.match(html, />Score<[\s\S]*?>0<\/div>/);
+    assert.match(html, /data-advisor-rows>[\s\S]*?Rows analyzed[\s\S]*?1,001/);
+    assert.match(html, /Missing key[\s\S]*copy-table-advisor-sql[\s\S]*insert-table-advisor-sql/);
+  }
+  for (const html of [cancelled, failed]) {
+    assert.doesNotMatch(html, /data-advisor-progress|cancel-table-analysis|data-action="analyze-table-data"[^>]*disabled/);
+  }
+});
+
 test("table advisor view renders table list, score, grouped issues, and copy SQL", async () => {
   const { renderTableAdvisorView } = await loadTableAdvisorViewModule();
   const rendered = renderTableAdvisorView({

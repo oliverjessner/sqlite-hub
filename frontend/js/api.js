@@ -56,6 +56,7 @@ async function parseResponse(response, validateData) {
 async function fetchResponse(path, options) {
   const init = {
     method: options.method ?? "GET",
+    ...(options.signal ? { signal: options.signal } : {}),
     headers: {
       ...(options.body ? { "Content-Type": "application/json" } : {}),
       ...(options.headers ?? {}),
@@ -64,7 +65,8 @@ async function fetchResponse(path, options) {
   };
   try {
     return await fetch(path, init);
-  } catch {
+  } catch (error) {
+    if (options.signal?.aborted) throw error;
     throw networkError();
   }
 }
@@ -632,8 +634,42 @@ export function getDataTable(tableName, options = {}) {
   return request(`/api/data/${encodeURIComponent(tableName)}${query ? `?${query}` : ""}`);
 }
 
-export function analyzeTableAdvisor(tableName) {
+export function getTableAdvisorSchema(tableName) {
   return request(`/api/data/${encodeURIComponent(tableName)}/advisor`);
+}
+
+export async function analyzeTableAdvisor(tableName, body, { signal, onProgress }) {
+  const response = await fetchResponse(`/api/data/${encodeURIComponent(tableName)}/advisor`, {
+    method: "POST", body, signal,
+  });
+  if (!response.ok) return parseResponse(response);
+  if (!response.headers.get("content-type")?.includes("application/x-ndjson") || !response.body) {
+    throw unexpectedResponse(response);
+  }
+
+  // Network chunks can split a line, a UTF-8 character, or contain several events.
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let pending = "";
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) throw unexpectedResponse(response);
+      const lines = (pending + value).split("\n");
+      pending = lines.pop();
+      for (const line of lines) {
+        const event = JSON.parse(line);
+        if (event?.success === false) throw requestError(response, event.message, event.error, event.warnings);
+        if (event?.success === true && event.data) return event.data;
+        if (!event?.progress) throw unexpectedResponse(response);
+        onProgress(event.progress);
+      }
+    }
+  } catch (error) {
+    if (signal.aborted || error.diagnostics) throw error;
+    throw error instanceof SyntaxError ? unexpectedResponse(response) : networkError(response);
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
 }
 
 export function getDataTableRow(tableName, payload) {

@@ -318,6 +318,92 @@ test("Overview shows storage before statistics and remembers manual integrity ch
   assert.equal(checks, 1);
 });
 
+const advisorPath = "/api/data/notes/advisor";
+
+async function openAdvisor(t) {
+  const { page, editor, connectionManager } = await openEditor(t);
+  connectionManager.getActiveDatabase().exec(`
+    WITH RECURSIVE seq(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM seq WHERE id < 1000)
+    INSERT INTO notes (title) SELECT 'Title ' || id FROM seq;
+    INSERT INTO notes (title) VALUES ('');
+  `);
+  const posts = [];
+  page.on("request", request => {
+    if (request.method() === "POST" && new URL(request.url()).pathname === advisorPath) posts.push(request.postDataJSON());
+  });
+  async function waitForSchema() {
+    const response = await page.waitForResponse(r =>
+      r.request().method() === "GET" && new URL(r.url()).pathname === advisorPath);
+    assert.equal(response.status(), 200);
+    await page.locator('[data-advisor-scope="schema"]').waitFor();
+    return (await response.json()).data;
+  }
+  await editor.waitFor();
+  const [schema] = await Promise.all([waitForSchema(), page.goto(new URL("#/table-advisor/notes", page.url()).href)]);
+  const analyze = page.locator('[data-action="analyze-table-data"]').filter({ hasText: /Analyze data/i });
+  await analyze.waitFor();
+  assert.deepEqual(posts, []);
+  return { page, analyze, posts, schema, waitForSchema };
+}
+
+test("Table Advisor analyzes only on request and reloads the last analysis time without rerunning", async t => {
+  const { page, analyze, posts, schema, waitForSchema } = await openAdvisor(t);
+  const sample = page.locator('[data-bind="advisor-sample"]');
+  const last = page.locator("[data-advisor-last-analysis] time");
+  const empty = page.locator("h4").filter({ hasText: /title contains empty strings/i });
+  const rows = page.locator("[data-advisor-rows]");
+  assert.equal(schema.lastAnalysis, null);
+  assert.equal(await last.count(), 0);
+  assert.equal(await empty.count(), 0);
+  await sample.uncheck();
+  await Promise.all([waitForSuccessfulPost(page, advisorPath), analyze.click()]);
+  await page.locator('[data-advisor-scope="full"]').waitFor();
+  await rows.filter({ hasText: /1\D?001\b/ }).waitFor();
+  await empty.waitFor();
+  const analyzedAt = await last.getAttribute("datetime");
+  assert.equal(new Date(analyzedAt).toISOString(), analyzedAt);
+  assert.deepEqual(posts, [{ sessionId: schema.sessionId, schemaVersion: schema.schemaVersion, sample: false }]);
+
+  const [reloaded] = await Promise.all([waitForSchema(), page.reload()]);
+  assert.equal(reloaded.lastAnalysis.analyzedAt, analyzedAt);
+  assert.equal(reloaded.lastAnalysis.scope, "full");
+  assert.equal(await last.getAttribute("datetime"), analyzedAt);
+  assert.equal(await empty.count(), 0);
+  assert.equal(posts.length, 1);
+  await sample.check();
+  await Promise.all([waitForSuccessfulPost(page, advisorPath), analyze.click()]);
+  await page.locator('[data-advisor-scope="sample"]').waitFor();
+  await rows.filter({ hasText: /1\D?000\b/ }).waitFor();
+  assert.equal(await page.locator("h4").filter({ hasText: /is nullable but currently always filled/i }).count(), 0);
+  assert.deepEqual(posts[1], { sessionId: reloaded.sessionId, schemaVersion: reloaded.schemaVersion, sample: true });
+  assert.equal(posts.length, 2);
+});
+
+test("cancelling Table Advisor returns to the schema without a late result", async t => {
+  const { page, analyze } = await openAdvisor(t);
+  const release = Promise.withResolvers();
+  await page.route(url => url.pathname === advisorPath, async route => {
+    if (route.request().method() !== "POST") return route.continue();
+    await release.promise;
+    await route.abort();
+  });
+  try {
+    await Promise.all([
+      page.waitForRequest(r => r.method() === "POST" && new URL(r.url()).pathname === advisorPath),
+      analyze.click(),
+    ]);
+    await page.locator("[data-advisor-progress]").waitFor();
+    await page.locator('[data-action="cancel-table-analysis"]').click();
+    await page.locator("[data-advisor-cancelled]").waitFor();
+  } finally {
+    release.resolve();
+    await page.unrouteAll({ behavior: "wait" });
+  }
+  await page.locator('[data-advisor-scope="schema"]').waitFor();
+  assert.ok(await analyze.isEnabled());
+  assert.equal(await page.locator("[data-advisor-progress], [data-advisor-last-analysis] time").count(), 0);
+});
+
 test("database shortcuts keep the connection and Top Tables opens Browse by mouse or keyboard", async t => {
   const { page, editor, connectionManager, sample } = await openEditor(t);
   const name = "sales #2 / EU & UK";

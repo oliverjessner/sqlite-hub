@@ -4,7 +4,7 @@ import {
     formatNumber,
     highlightSql,
 } from '../utils/format.js';
-import { renderVirtualTableBadge } from '../components/badges.js';
+import { renderStatusBadge, renderVirtualTableBadge } from '../components/badges.js';
 import { renderWorkspaceOpenDropdown } from '../components/workspaceOpenDropdown.js';
 import { dataTablePath } from '../router.js';
 
@@ -17,6 +17,7 @@ const CATEGORY_LABELS = {
 };
 
 const CATEGORY_ORDER = ['schema', 'constraints', 'performance', 'data-quality', 'documentation'];
+const SCOPE_LABELS = { schema: 'Schema only', sample: 'Sample', full: 'Full table' };
 
 function getScoreClass(score) {
     if (score >= 80) {
@@ -36,7 +37,7 @@ function renderError(error) {
     }
 
     return `
-      <div class="border border-error/20 bg-error-container/10 px-6 py-5 text-sm text-on-surface">
+      <div class="border border-error/20 bg-error-container/10 px-6 py-5 text-sm text-on-surface" role="alert">
         <div class="font-body text-xs font-bold uppercase tracking-[0.18em] text-error">
           ${escapeHtml(error.code ?? 'REQUEST_FAILED')}
         </div>
@@ -146,24 +147,103 @@ function renderTableList(state) {
     `;
 }
 
-function renderSummary(result = {}) {
-    const score = Number(result.score ?? 0);
+export function renderAdvisorProgress({ running, progress, sample }) {
+    if (!running) return '';
+    const { completed, total, columnName } = progress ?? {};
+    const measured = Number.isInteger(total) && total > 0 &&
+        Number.isInteger(completed) && completed >= 0 && completed <= total;
 
     return `
-      <div class="grid grid-cols-1 gap-3 md:grid-cols-3">
-        <div class="border border-outline-variant/10 bg-surface-container-low px-4 py-3">
-          <div class="font-mono text-[10px] uppercase tracking-[0.2em] text-on-surface-variant/55">Score</div>
-          <div class="mt-2 text-3xl font-black ${getScoreClass(score)}">${escapeHtml(formatNumber(score))}</div>
+      <div class="space-y-2" data-advisor-progress role="status" aria-atomic="true">
+        <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span>
+            ${sample ? 'Analyzing sample' : 'Analyzing full table'}
+            ${measured ? ` · ${formatNumber(completed)} of ${formatNumber(total)} ${total === 1 ? 'column' : 'columns'}` : '…'}
+          </span>
+          ${columnName ? `
+            <span class="min-w-0 break-words text-on-surface-variant">
+              ${completed === 0 ? 'First column' : 'Last completed'} · <strong>${escapeHtml(columnName)}</strong>
+            </span>
+          ` : ''}
         </div>
+        <progress class="w-full" aria-label="Columns analyzed"
+                  ${measured ? `value="${completed}" max="${total}"` : ''}></progress>
+      </div>
+    `;
+}
+
+function renderAnalysisControls(advisor) {
+    const { result, lastAnalysis, running, sample, cancelled } = advisor;
+    const scope = result.scope ?? 'full';
+    const last = result.analyzedAt ? result : lastAnalysis;
+    const disabled = running || advisor.loading || !result.canAnalyze ? 'disabled' : '';
+    const issueCount = result.issueCount ?? result.issues?.length ?? 0;
+    const description = result.canAnalyze === false
+        ? 'Data analysis is unavailable for this protected table.'
+        : scope === 'schema'
+          ? 'These findings cover the schema only. Analyze all rows to get a score.'
+          : scope === 'sample'
+            ? 'Data checks cover only this sample and may miss issues in other rows.'
+            : '';
+
+    return `
+      <section class="shell-section space-y-3 p-4" aria-label="Table analysis" data-advisor-controls>
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex min-w-0 flex-wrap items-center gap-2">
+            <h2 class="min-w-0 break-words font-bold">${escapeHtml(result.tableName)}</h2>
+            <span data-advisor-scope="${escapeHtml(scope)}">${renderStatusBadge(SCOPE_LABELS[scope], scope === 'sample' ? 'primary' : 'muted')}</span>
+            ${scope === 'schema' ? `<span class="text-xs">${formatNumber(issueCount)} ${issueCount === 1 ? 'issue' : 'issues'}</span>` : ''}
+          </div>
+          ${last?.analyzedAt ? `
+            <span class="text-xs text-on-surface-variant" data-advisor-last-analysis>
+              Last data analysis · ${escapeHtml(SCOPE_LABELS[last.scope ?? scope])} ·
+              <time datetime="${escapeHtml(last.analyzedAt)}">${escapeHtml(formatDateTime(last.analyzedAt))}</time>
+            </span>
+          ` : ''}
+        </div>
+        ${description ? `<p class="text-sm leading-5 text-on-surface-variant">${description}</p>` : ''}
+        <div class="flex flex-wrap items-center gap-3">
+          <div class="min-w-0">
+            <label class="standard-checkbox">
+              <input type="checkbox" data-bind="advisor-sample" ${sample ? 'checked' : ''} ${disabled} />
+              <span>Sample the first 1,000 rows</span>
+            </label>
+          </div>
+          <button class="signature-button" type="button" data-action="analyze-table-data" ${disabled}>Analyze data</button>
+          ${running ? '<button class="standard-button" type="button" data-action="cancel-table-analysis">Cancel</button>' : ''}
+        </div>
+        ${renderAdvisorProgress(advisor)}
+        ${cancelled && !running ? `
+          <p class="text-sm text-on-surface-variant" role="status" data-advisor-cancelled>Analysis cancelled. Previous findings are still shown.</p>
+        ` : ''}
+        ${renderError(advisor.analysisError)}
+      </section>
+    `;
+}
+
+function renderSummary(result) {
+    if (result.scope === 'schema') return '';
+    const sample = result.scope === 'sample';
+    const showScore = !sample && Number.isFinite(result.score);
+
+    return `
+      <div class="grid grid-cols-1 gap-3 ${showScore ? 'md:grid-cols-3' : 'md:grid-cols-2'}">
+        ${showScore ? `
+          <div class="border border-outline-variant/10 bg-surface-container-low px-4 py-3">
+            <div class="font-mono text-[10px] uppercase tracking-[0.2em] text-on-surface-variant/55">Score</div>
+            <div class="mt-2 text-3xl font-black ${getScoreClass(result.score)}">${formatNumber(result.score)}</div>
+          </div>
+        ` : ''}
         <div class="border border-outline-variant/10 bg-surface-container-low px-4 py-3">
           <div class="font-mono text-[10px] uppercase tracking-[0.2em] text-on-surface-variant/55">Issues</div>
-          <div class="mt-2 text-3xl font-black text-on-surface">${escapeHtml(formatNumber(result.issueCount ?? 0))}</div>
+          <div class="mt-2 text-3xl font-black text-on-surface">${formatNumber(result.issueCount ?? result.issues?.length ?? 0)}</div>
         </div>
-        <div class="border border-outline-variant/10 bg-surface-container-low px-4 py-3">
-          <div class="font-mono text-[10px] uppercase tracking-[0.2em] text-on-surface-variant/55">Rows</div>
-          <div class="mt-2 text-3xl font-black text-on-surface">${escapeHtml(formatNumber(result.rowCount ?? 0))}</div>
-          <div class="mt-1 truncate font-mono text-[10px] uppercase tracking-[0.14em] text-on-surface-variant/45">
-            ${escapeHtml(formatDateTime(result.analyzedAt))}
+        <div class="border border-outline-variant/10 bg-surface-container-low px-4 py-3" data-advisor-rows>
+          <div class="font-mono text-[10px] uppercase tracking-[0.2em] text-on-surface-variant/55">
+            ${sample ? 'Sample rows' : 'Rows analyzed'}
+          </div>
+          <div class="mt-2 text-3xl font-black text-on-surface">
+            ${Number.isFinite(result.rowCount) ? formatNumber(result.rowCount) : 'Unknown'}
           </div>
         </div>
       </div>
@@ -260,9 +340,14 @@ function renderIssues(result = {}) {
     const issues = result.issues ?? [];
 
     if (!issues.length) {
+        const empty = result.scope === 'schema'
+            ? 'No schema issues found.'
+            : result.scope === 'sample'
+              ? 'No issues found in this sample.'
+              : 'No table advisor issues found for this table.';
         return `
           <div class="border border-outline-variant/10 bg-surface-container-lowest px-4 py-6 text-sm leading-6 text-on-surface-variant/70">
-            No table advisor issues found for this table.
+            ${empty}
           </div>
         `;
     }
@@ -324,22 +409,19 @@ function renderAdvisorBody(state) {
           <div class="flex min-h-[280px] items-center justify-center border border-outline-variant/10 bg-surface-container-low">
             <div class="text-center text-on-surface-variant/40">
               <span class="material-symbols-outlined mb-3 text-4xl">progress_activity</span>
-              <p class="font-mono text-[10px] uppercase tracking-[0.22em]">ANALYZING_TABLE</p>
+              <p role="status" class="font-mono text-[10px] uppercase tracking-[0.22em]">Loading schema…</p>
             </div>
           </div>
         `;
     }
 
-    if (advisor.analysisError) {
-        return renderError(advisor.analysisError);
-    }
-
     if (!advisor.result) {
-        return '';
+        return renderError(advisor.analysisError);
     }
 
     return `
       <div class="space-y-6">
+        ${renderAnalysisControls(advisor)}
         ${renderSummary(advisor.result)}
         ${renderIssues(advisor.result)}
       </div>
@@ -387,8 +469,8 @@ function renderToolbar(state) {
               ],
           })}
           <button class="standard-button" data-action="refresh-view" type="button">
-            <span class="material-symbols-outlined text-sm">refresh</span>
-            Refresh
+            <span class="material-symbols-outlined text-sm" aria-hidden="true">refresh</span>
+            Refresh schema
           </button>
         </div>
       </header>

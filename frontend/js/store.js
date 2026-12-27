@@ -157,6 +157,7 @@ function createClosedTableDesignerConstraintsDrawer() {
 }
 
 let routeLoadVersion = 0;
+let advisorController = null;
 let connectionsLoadVersion = 0;
 let databaseStatusVersion = 0;
 let databaseStatusTimer = null;
@@ -544,6 +545,11 @@ const state = {
         tables: [],
         selectedTableName: null,
         result: null,
+        lastAnalysis: null,
+        running: false,
+        progress: null,
+        cancelled: false,
+        sample: false,
         loading: false,
         analysisLoading: false,
         error: null,
@@ -1826,6 +1832,7 @@ async function refreshConnectionsState() {
         // A failed sidebar request must not leave the previous database's drafts active.
         const connectionChanged = !sameDatabase(state.connections.active, activeResponse.data);
         if (connectionChanged) {
+            resetTableAdvisor();
             if (state.route.name === 'data') {
                 ++routeLoadVersion;
                 clearLinkedTable();
@@ -2860,89 +2867,131 @@ async function loadData(version, route) {
     }
 }
 
-async function loadTableAdvisorResult(version, tableName) {
-    if (!tableName) {
-        state.tableAdvisor.result = null;
-        state.tableAdvisor.analysisError = null;
-        state.tableAdvisor.analysisLoading = false;
-        return;
-    }
+function stopAdvisorRequest() {
+    advisorController?.abort();
+    advisorController = null;
+    state.tableAdvisor.running = false;
+    state.tableAdvisor.progress = null;
+}
 
-    state.tableAdvisor.analysisLoading = true;
-    state.tableAdvisor.analysisError = null;
-    state.tableAdvisor.result = null;
+function resetTableAdvisor() {
+    stopAdvisorRequest();
+    const advisor = state.tableAdvisor;
+    advisor.result = null;
+    advisor.lastAnalysis = null;
+    advisor.analysisLoading = false;
+    advisor.analysisError = null;
+    advisor.cancelled = false;
+    advisor.sample = false;
+}
+
+async function loadTableAdvisor(version, route) {
+    const advisor = state.tableAdvisor;
+    const active = state.connections.active;
+    const current = () => version === routeLoadVersion && sameDatabase(active, state.connections.active);
+    resetTableAdvisor();
+    advisor.loading = true;
+    advisor.error = null;
     emitChange();
 
     try {
-        const response = await api.analyzeTableAdvisor(tableName);
-
-        if (version !== routeLoadVersion) {
+        const response = await api.getDataTables();
+        if (!current()) return;
+        const tables = (response.data?.tables ?? []).filter(table => !table.isShadow);
+        advisor.tables = tables;
+        const requested = route.params?.tableName;
+        const preferred = requested ?? advisor.selectedTableName;
+        const match = tables.find(table => table.name === preferred);
+        if (requested && !match) {
+            advisor.selectedTableName = null;
+            advisor.error = { message: 'This table is unavailable. Select another table.' };
             return;
         }
+        const tableName = match?.name ?? tables[0]?.name ?? null;
+        advisor.selectedTableName = tableName;
+        if (!tableName) return;
 
-        state.tableAdvisor.result = response.data ?? null;
-        state.tableAdvisor.analysisError = null;
+        advisor.loading = false;
+        advisor.analysisLoading = true;
+        emitChange();
+        const { data } = await api.getTableAdvisorSchema(tableName);
+        if (!current()) return;
+        if (!sameDatabase(active, data?.connection) || data.tableName !== tableName) {
+            throw new Error('The active database changed. Refresh the schema.');
+        }
+        advisor.result = data;
+        advisor.lastAnalysis = data.lastAnalysis;
     } catch (error) {
-        if (version !== routeLoadVersion) {
-            return;
+        if (!current()) return;
+        if (advisor.analysisLoading) {
+            advisor.analysisError = normalizeError(error);
+        } else {
+            advisor.tables = [];
+            advisor.selectedTableName = null;
+            advisor.error = normalizeError(error);
         }
-
-        state.tableAdvisor.result = null;
-        state.tableAdvisor.analysisError = normalizeError(error);
     } finally {
-        if (version === routeLoadVersion) {
-            state.tableAdvisor.analysisLoading = false;
+        if (current()) {
+            advisor.loading = false;
+            advisor.analysisLoading = false;
             emitChange();
         }
     }
 }
 
-async function loadTableAdvisor(version, route) {
-    state.tableAdvisor.loading = true;
-    state.tableAdvisor.error = null;
-    state.tableAdvisor.analysisError = null;
+export function setAdvisorSample(sample) {
+    if (state.tableAdvisor.running) return;
+    state.tableAdvisor.sample = sample;
+    emitChange();
+}
+
+export function cancelTableAnalysis() {
+    if (!advisorController) return;
+    stopAdvisorRequest();
+    state.tableAdvisor.cancelled = true;
+    emitChange();
+}
+
+export async function analyzeTableData() {
+    const advisor = state.tableAdvisor;
+    const previous = advisor.result;
+    if (state.route.name !== 'tableAdvisor' || advisorController || !previous?.canAnalyze ||
+        previous.tableName !== advisor.selectedTableName) return;
+    const { sessionId, schemaVersion, tableName } = previous;
+    const { sample } = advisor;
+    const controller = new AbortController();
+    advisorController = controller;
+    advisor.running = true;
+    advisor.cancelled = false;
+    advisor.analysisError = null;
+    advisor.progress = { completed: 0, total: previous.table.columnCount };
     emitChange();
 
     try {
-        const response = await api.getDataTables();
-
-        if (version !== routeLoadVersion) {
-            return;
+        let lastUpdate = 0;
+        const result = await api.analyzeTableAdvisor(tableName, { sessionId, schemaVersion, sample }, {
+            signal: controller.signal,
+            onProgress(progress) {
+                if (controller !== advisorController || Date.now() - lastUpdate < 75) return;
+                lastUpdate = Date.now();
+                advisor.progress = progress;
+                emitChange();
+            },
+        });
+        if (controller !== advisorController) return;
+        if (result.tableName !== tableName || result.sessionId !== sessionId || result.schemaVersion !== schemaVersion ||
+            result.scope !== (sample ? 'sample' : 'full')) {
+            throw new Error('The table changed. Refresh the schema before analyzing data.');
         }
-
-        const tables = (response.data?.tables ?? []).filter(table => !table?.isShadow);
-        const requestedTableName = route.params?.tableName ?? null;
-        const selectedTableName =
-            requestedTableName && tables.some(table => table.name === requestedTableName)
-                ? requestedTableName
-                : (state.tableAdvisor.selectedTableName && tables.some(table => table.name === state.tableAdvisor.selectedTableName)
-                      ? state.tableAdvisor.selectedTableName
-                      : (tables[0]?.name ?? null));
-
-        state.tableAdvisor.tables = tables;
-        state.tableAdvisor.selectedTableName = selectedTableName;
-        state.tableAdvisor.error = null;
-
-        if (!selectedTableName) {
-            state.tableAdvisor.result = null;
-            return;
-        }
-
-        state.tableAdvisor.loading = false;
-        emitChange();
-        await loadTableAdvisorResult(version, selectedTableName);
+        advisor.result = result;
+        advisor.lastAnalysis = { analyzedAt: result.analyzedAt, scope: result.scope };
     } catch (error) {
-        if (version !== routeLoadVersion) {
-            return;
-        }
-
-        state.tableAdvisor.tables = [];
-        state.tableAdvisor.selectedTableName = null;
-        state.tableAdvisor.result = null;
-        state.tableAdvisor.error = normalizeError(error);
+        if (controller === advisorController) advisor.analysisError = normalizeError(error);
     } finally {
-        if (version === routeLoadVersion) {
-            state.tableAdvisor.loading = false;
+        if (controller === advisorController) {
+            advisorController = null;
+            advisor.running = false;
+            advisor.progress = null;
             emitChange();
         }
     }
@@ -3325,6 +3374,7 @@ async function previewMediaTaggingDraft(options = {}) {
 }
 
 function invalidateDatabaseCaches(options = {}) {
+    resetTableAdvisor();
     const preserveDataBrowserState = options.preserveDataBrowserState === true;
 
     if (!preserveDataBrowserState) {
@@ -3412,6 +3462,8 @@ function invalidateDatabaseCaches(options = {}) {
 }
 
 async function loadRouteData(route, options = {}) {
+    // The response stream owns the analysis. Navigation and refresh release its reader.
+    if (advisorController) stopAdvisorRequest();
     // Even a cached view or a switch prompt supersedes any pending table selection.
     const version = ++routeLoadVersion;
     clearRouteSlices();

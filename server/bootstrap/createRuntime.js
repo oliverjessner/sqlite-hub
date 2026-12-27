@@ -15,7 +15,8 @@ function createRuntime(paths = resolveAppStatePaths(PACKAGE_ROOT)) {
   let services;
   const connectionManager = new ConnectionManager({
     appStateStore,
-    shouldFailFast: () => services?.queryWorker.busy || services?.overviewService.busy,
+    shouldFailFast: () => services?.queryWorker.busy || services?.overviewService.busy ||
+      services?.tableAdvisorJobs.isReading(connectionManager.activeSession?.fileId),
     assertCanSwitch: () => services?.queryWorker.assertCanSwitch(),
   });
 
@@ -25,7 +26,7 @@ function createRuntime(paths = resolveAppStatePaths(PACKAGE_ROOT)) {
     } finally {
       if (appStateStore.db.open) appStateStore.db.close();
     }
-    return Promise.all([services?.queryWorker.close(), services?.overviewService.close()]);
+    return Promise.all([services?.queryWorker.close(), services?.overviewService.close(), services?.tableAdvisorJobs.close()]);
   }
 
   try {
