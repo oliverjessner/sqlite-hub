@@ -267,6 +267,96 @@ for (const source of ["displayed", "run"]) {
   });
 }
 
+async function openImportedTableDraft(t, options) {
+  const session = await openEditor(t, options);
+  const { page, editor } = session;
+  const tableName = page.locator('[data-bind="table-designer-field"][data-field="tableName"]');
+  const product = page.locator('[data-bind="table-designer-column-field"][data-field="name"]').nth(1);
+  const source = page.locator(".table-designer-import-source__file");
+  const preview = page.locator(".table-designer-preview__body");
+  await editor.waitFor();
+  await page.goto(new URL("#/table-designer/new", page.url()).href);
+  await tableName.waitFor();
+  await page.locator('summary[title="Import data"]').click();
+  const [chooser] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    page.locator('[data-action="import-table-designer-data"][data-import-format="csv"]').click(),
+  ]);
+  await chooser.setFiles({
+    name: "stock.csv", mimeType: "text/csv", buffer: Buffer.from(`id,label\n1,"Tea, green"\n2,O'Brien\n`),
+  });
+  await source.waitFor();
+  await tableName.fill("inventory");
+  await product.fill("product");
+  const sql = await preview.filter({ hasText: '"product"' }).innerText();
+  assert.match(sql, /CREATE TABLE "inventory"/);
+  assert.match(sql, /INSERT INTO "inventory".*'Tea, green'/);
+  assert.match(sql, /INSERT INTO "inventory".*'O''Brien'/);
+
+  async function checkDraft() {
+    assert.equal(await tableName.inputValue(), "inventory");
+    assert.equal(await product.inputValue(), "product");
+    assert.equal(await source.innerText(), "stock.csv");
+    assert.equal(await page.locator('[data-field="fillImportedRows"]').isChecked(), true);
+    assert.equal(await preview.innerText(), sql);
+  }
+  return { ...session, tableName, source, checkDraft };
+}
+
+test("Table Designer keeps the edited CSV draft and SQL through Logs and imports the rows", async t => {
+  const { page, sample, checkDraft } = await openImportedTableDraft(t);
+  const logs = page.locator('[data-action="toggle-logs"]');
+  await logs.click();
+  await page.locator("[data-logs-view]").waitFor();
+  await logs.click();
+  await page.waitForURL("**/#/table-designer/new");
+  await checkDraft();
+  await Promise.all([
+    waitForSuccessfulPost(page, "/api/table-designer/save"),
+    page.locator("[data-table-designer-save-button]").click(),
+  ]);
+  await page.waitForURL("**/#/table-designer/inventory");
+  const db = new Database(sample.path, { readonly: true });
+  try {
+    const rows = db.prepare("SELECT id, product FROM inventory ORDER BY id").raw().all();
+    assert.deepEqual(rows, [[1, "Tea, green"], [2, "O'Brien"]]);
+  } finally {
+    db.close();
+  }
+});
+
+test("Table Designer isolates drafts per database and discards only after confirmation", async t => {
+  const { page, sample, other, connectionManager, tableName, source, checkDraft } =
+    await openImportedTableDraft(t, { withSecondConnection: true });
+  async function switchDatabase(connection, route) {
+    await page.locator(".sidebar-db-picker summary").click();
+    await page.locator(`.sidebar-db-picker [data-connection-id="${connection.id}"]`).click();
+    await page.waitForURL("**/#/overview");
+    await tableName.waitFor({ state: "detached" });
+    assert.equal(connectionManager.getActiveConnection().id, connection.id);
+    await page.goto(new URL(route, page.url()).href);
+  }
+  await switchDatabase(other, "#/table-designer/new");
+  assert.equal(await tableName.inputValue(), "");
+  assert.equal(await source.count(), 0);
+  await switchDatabase(sample, "#/table-designer");
+  await checkDraft();
+
+  const discard = page.locator('[data-action="discard-table-draft"]');
+  const confirm = page.locator('[data-action="confirm-discard-table-draft"]');
+  await discard.click();
+  await confirm.waitFor();
+  assert.match(await page.locator("[data-discard-table-draft]").innerText(), /inventory.*2 imported rows/);
+  await page.keyboard.press("Escape");
+  await confirm.waitFor({ state: "detached" });
+  await checkDraft();
+  await discard.click();
+  await confirm.click();
+  await source.waitFor({ state: "detached" });
+  assert.equal(await tableName.inputValue(), "");
+  assert.equal(await page.locator('[data-field="fillImportedRows"]').isDisabled(), true);
+});
+
 async function openDocuments(t, options) {
   const session = await openEditor(t, options);
   const { page, editor, sample, services } = session;

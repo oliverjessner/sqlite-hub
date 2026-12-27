@@ -15,7 +15,12 @@ function getFilteredTables(tables, searchQuery) {
 
 export function renderTableDesignerSidebar(state) {
     const tables = (state.tableDesigner.tables ?? []).filter(table => !table?.isShadow);
-    const filteredTables = getFilteredTables(tables, state.tableDesigner.searchQuery);
+    const drafts = new Set(state.tableDesigner.otherDraftNames ?? []);
+    const missing = [...drafts].filter(name => !tables.some(table => table.name === name));
+    const filteredTables = getFilteredTables(
+        [...missing.map(name => ({ name, missing: true })), ...tables],
+        state.tableDesigner.searchQuery,
+    );
     const isNewDraft = state.tableDesigner.draft?.mode === 'create';
 
     return `
@@ -50,10 +55,10 @@ export function renderTableDesignerSidebar(state) {
                   <div>Loading SQLite schema...</div>
                 </div>
               `
-                : isNewDraft
+                : isNewDraft || state.tableDesigner.hasNewDraft
                   ? `
                   <button
-                    class="table-designer-sidebar__item subnavi-item is-active border border-primary-container/30 bg-surface-container-high px-4 py-3 text-left transition-colors"
+                    class="table-designer-sidebar__item subnavi-item ${isNewDraft ? 'is-active' : ''} border border-primary-container/30 bg-surface-container-high px-4 py-3 text-left transition-colors"
                     data-action="navigate"
                     data-to="/table-designer/new"
                     type="button"
@@ -95,9 +100,8 @@ export function renderTableDesignerSidebar(state) {
                         ${renderVirtualTableBadge(table)}
                       </div>
                       <div class="mt-1 truncate text-[10px] uppercase tracking-[0.16em] text-on-surface-variant/45">
-                        ${escapeHtml(formatNumber(table.columnCount ?? 0))} column${
-                            Number(table.columnCount ?? 0) === 1 ? '' : 's'
-                        }
+                        ${table.missing ? 'Table removed' : `${escapeHtml(formatNumber(table.columnCount ?? 0))} column${Number(table.columnCount ?? 0) === 1 ? '' : 's'}`}
+                        ${drafts.has(table.name) ? ' · Unsaved draft' : ''}
                       </div>
                     </button>
                   `,

@@ -196,6 +196,9 @@ import {
     saveQueryHistoryNotes,
     saveQueryHistoryTitle,
     saveCurrentTableDesignerDraft,
+    discardCurrentTableDraft,
+    confirmDiscardTableDraft,
+    hasUnsavedTableDrafts,
     toggleChartsResultsPanel,
     toggleChartsSqlPanel,
     toggleCurrentDocumentTodo,
@@ -637,10 +640,12 @@ function syncTableDesignerDraftUi(sourceNode) {
 
     const saveButton = shellRefs.view.querySelector('[data-table-designer-save-button]');
     if (saveButton instanceof HTMLButtonElement) {
-        saveButton.disabled = !draft.canSave;
+        saveButton.disabled = !draft.canSave || state.tableDesigner.saving;
     } else {
         synced = false;
     }
+    const discardButton = shellRefs.view.querySelector('[data-action="discard-table-draft"]');
+    if (discardButton) discardButton.disabled = !state.tableDesigner.hasDraft || state.tableDesigner.saving;
 
     const feedbackNode = shellRefs.view.querySelector('[data-table-designer-feedback]');
     if (feedbackNode instanceof HTMLElement) {
@@ -1743,7 +1748,8 @@ async function handleTableDesignerImport(fileInput) {
 
     try {
         const text = await readFileAsText(file);
-        const imported = queueTableDesignerImport(file.name, text, { format });
+        if (!fileInput.isConnected) return;
+        const imported = await queueTableDesignerImport(file.name, text, { format });
 
         if (!imported) {
             return;
@@ -1803,8 +1809,9 @@ function renderApp(state) {
     }
     // Loading can finish without a markup change. Unlock the editor before
     // the render fast path returns, including after a cancelled navigation.
-    shellRefs.view.inert = state.route.name === 'documents' &&
-        (state.documents.loading || state.documents.creating || state.documents.changing || state.connections.loading);
+    shellRefs.view.inert = (state.route.name === 'documents' &&
+        (state.documents.loading || state.documents.creating || state.documents.changing || state.connections.loading)) ||
+        (state.route.name === 'tableDesigner' && (state.tableDesigner.saving || state.connections.loading));
 
     const previousRoutePath = lastRenderedRoutePath;
     const previousRouteName = lastRenderedRouteName;
@@ -1963,8 +1970,8 @@ function renderApp(state) {
 
     if (modalChanged) {
         // Keep the original controls, including disabled values behind Set NULL, in place.
-        const returningToRow = !state.modal && !panelChanged && shellRefs.shell.inert && state.route.name !== 'documents';
-        shellRefs.shell.inert = ['row-update-preview', 'document-save-error'].includes(state.modal?.kind);
+        const returningToRow = !state.modal && !panelChanged && shellRefs.modal.querySelector('[data-form="apply-row-update-preview"]');
+        shellRefs.shell.inert = ['row-update-preview', 'document-save-error', 'discard-table-draft'].includes(state.modal?.kind);
         replaceChildrenFromRenderedMarkup(shellRefs.modal, modalMarkup);
         if (returningToRow) {
             shellRefs.panel.querySelector('button[form][type="submit"]')?.focus({ preventScroll: true });
@@ -2044,7 +2051,7 @@ function renderApp(state) {
 const router = createRouter(setRoute, prepareDocumentNavigation);
 
 window.addEventListener('beforeunload', event => {
-    if (!hasPendingDocumentChanges()) return;
+    if (!hasPendingDocumentChanges() && !hasUnsavedTableDrafts()) return;
     event.preventDefault();
     event.returnValue = true;
 });
@@ -3696,6 +3703,18 @@ async function handleAction(actionNode) {
             return;
         case 'remove-table-designer-check':
             removeCurrentTableDesignerCheckConstraint(actionNode.dataset.constraintId);
+            return;
+        case 'new-table-designer': {
+            const { draft, hasDraft } = getState().tableDesigner;
+            if (draft?.mode === 'create' && hasDraft) await discardCurrentTableDraft();
+            else router.navigate('/table-designer/new');
+            return;
+        }
+        case 'discard-table-draft':
+            await discardCurrentTableDraft();
+            return;
+        case 'confirm-discard-table-draft':
+            confirmDiscardTableDraft();
             return;
         case 'save-table-designer': {
             const savedTableName = await saveCurrentTableDesignerDraft();

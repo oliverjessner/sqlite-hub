@@ -168,6 +168,10 @@ let lastOpenDocumentId = null;
 let documentSave = null;
 let documentNavigation = null;
 let finishDocumentSaveError = null;
+// Keep inactive drafts (including imported rows) out of getState()'s structured clones.
+const designerWorkspaces = new Map();
+let activeDesignerDraft = null;
+let finishDiscardTableDraft = null;
 let databaseDiscoveryPollTimer = null;
 
 function readStoredDataPageSize(fallback = DEFAULT_DATA_PAGE_SIZE) {
@@ -639,7 +643,9 @@ const state = {
         draft: null,
         tablesVisible: readStoredBoolean(UI_PREFERENCE_STORAGE_KEYS.tableDesignerTablesVisible, true),
         sqlPreviewVisible: readStoredBoolean(UI_PREFERENCE_STORAGE_KEYS.tableDesignerSqlPreviewVisible, true),
-        pendingImportedDraft: null,
+        hasDraft: false,
+        hasNewDraft: false,
+        otherDraftNames: [],
         constraintsDrawer: createClosedTableDesignerConstraintsDrawer(),
         loading: false,
         detailLoading: false,
@@ -1595,7 +1601,7 @@ function setMissingDatabaseState() {
         UI_PREFERENCE_STORAGE_KEYS.tableDesignerSqlPreviewVisible,
         true,
     );
-    state.tableDesigner.pendingImportedDraft = null;
+    clearActiveDesignerDraft();
     state.tableDesigner.saving = false;
     state.tableDesigner.searchQuery = '';
     state.tableDesigner.supportedTypes = [];
@@ -2834,96 +2840,133 @@ async function loadStructure(version) {
     }
 }
 
-async function loadTableDesignerDetail(version, tableName) {
-    if (!tableName) {
-        state.tableDesigner.draft = null;
-        return;
+function designerWorkspace() {
+    const connection = state.connections.active;
+    if (!connection) return null;
+    const key = JSON.stringify([connection.id, connection.path]);
+    if (!designerWorkspaces.has(key)) {
+        designerWorkspaces.set(key, { drafts: new Map(), selected: undefined, saving: null });
     }
+    return designerWorkspaces.get(key);
+}
 
-    state.tableDesigner.detailLoading = true;
-    state.tableDesigner.saveError = null;
-    emitChange();
+export function hasUnsavedTableDrafts() {
+    for (const workspace of designerWorkspaces.values()) {
+        if (workspace.drafts.size) return true;
+    }
+    return false;
+}
 
-    try {
-        const response = await api.getTableDesignerTable(tableName);
+function clearActiveDesignerDraft() {
+    activeDesignerDraft = null;
+    const designer = state.tableDesigner;
+    designer.draft = null;
+    designer.hasDraft = false;
+    designer.hasNewDraft = false;
+    designer.otherDraftNames = [];
+    designer.constraintsDrawer = createClosedTableDesignerConstraintsDrawer();
+    designer.loading = false;
+    designer.detailLoading = false;
+    designer.saving = false;
+}
 
-        if (version !== routeLoadVersion) {
-            return;
-        }
+function designerSchema(draft) {
+    return JSON.stringify([draft.tableName, draft.columns, draft.uniqueConstraints, draft.checkConstraints]);
+}
 
-        state.tableDesigner.selectedTableName = tableName;
-        state.tableDesigner.constraintsDrawer = createClosedTableDesignerConstraintsDrawer();
-        state.tableDesigner.draft = decorateTableDesignerDraft(response.data?.draft ?? null);
-    } catch (error) {
-        if (version !== routeLoadVersion) {
-            return;
-        }
+// SQL generation can report a clean draft for incomplete edits. Preserve these
+// too, without serializing an import or its SQL preview on each keystroke.
+function rememberDesignerDraft() {
+    const designer = state.tableDesigner;
+    const { draft } = designer;
+    if (!draft || !activeDesignerDraft) return;
+    const { workspace, name, baseline, conflict } = activeDesignerDraft;
+    if (conflict) draft.canSave = false;
+    designer.hasDraft = Boolean(draft.importFormat || draft.dirty || designerSchema(draft) !== baseline);
+    if (designer.hasDraft) workspace.drafts.set(name, { draft, baseline });
+    else workspace.drafts.delete(name);
+    designer.hasNewDraft = workspace.drafts.has(null);
+    designer.saveError = null;
+}
 
-        state.tableDesigner.error = normalizeError(error);
-        state.tableDesigner.draft = null;
-    } finally {
-        if (version === routeLoadVersion) {
-            state.tableDesigner.detailLoading = false;
-            emitChange();
-        }
+function showDesignerDraft(workspace, name, source) {
+    const designer = state.tableDesigner;
+    const cached = workspace.drafts.get(name);
+    const fresh = decorateTableDesignerDraft(source);
+    const schema = fresh && designerSchema(fresh);
+    const conflict = Boolean(name && cached && cached.baseline !== schema);
+    activeDesignerDraft = { workspace, name, baseline: cached?.baseline ?? schema, conflict };
+    workspace.selected = name;
+    designer.selectedTableName = name;
+    designer.draft = cached ? decorateTableDesignerDraft(cached.draft) : fresh;
+    if (cached) cached.draft = designer.draft;
+    designer.hasDraft = Boolean(cached);
+    designer.hasNewDraft = workspace.drafts.has(null);
+    designer.otherDraftNames = [...workspace.drafts.keys()].filter(key => key !== null && key !== name);
+    if (conflict) {
+        designer.draft.canSave = false;
+        designer.error = {
+            code: 'SCHEMA_CHANGED',
+            message: 'The original table changed or was removed. Your draft is still available. Reload the schema to check again or discard this draft to use the current schema.',
+        };
     }
 }
 
 async function loadTableDesigner(version, route) {
-    state.tableDesigner.loading = true;
-    state.tableDesigner.error = null;
+    const designer = state.tableDesigner;
+    const workspace = designerWorkspace();
+    const isCurrent = () => version === routeLoadVersion && workspace === designerWorkspace();
+    const checkDatabase = response => {
+        if (response.metadata?.databaseKey && response.metadata.databaseKey !== state.connections.active.id) {
+            throw new Error('The active database changed. Reopen the original database to continue editing.');
+        }
+    };
+    clearActiveDesignerDraft();
+    designer.loading = true;
+    designer.error = null;
     emitChange();
 
     try {
+        // A failed save keeps the cached draft. Reopen it even if the request
+        // finished while the user was already on their way back.
+        if (workspace.saving) await workspace.saving.catch(() => {});
+        if (!isCurrent()) return;
         const response = await api.getTableDesignerOverview();
+        if (!isCurrent()) return;
+        checkDatabase(response);
+        designer.tables = response.data?.tables ?? [];
+        designer.supportedTypes = response.data?.supportedTypes ?? [];
+        designer.hasNewDraft = workspace.drafts.has(null);
 
-        if (version !== routeLoadVersion) {
+        // null identifies the new-table slot. Edits keep their original table
+        // name as key, including while the user is renaming the table.
+        const requested = route.params?.isNew ? null : route.params?.tableName ?? workspace.selected;
+        if (requested === null) {
+            showDesignerDraft(workspace, null, createNewTableDesignerDraft());
             return;
         }
-
-        state.tableDesigner.tables = response.data?.tables ?? [];
-        state.tableDesigner.supportedTypes = response.data?.supportedTypes ?? [];
-
-        if (route.params?.isNew) {
-            const importedDraft = state.tableDesigner.pendingImportedDraft;
-            state.tableDesigner.selectedTableName = null;
-            state.tableDesigner.detailLoading = false;
-            state.tableDesigner.pendingImportedDraft = null;
-            state.tableDesigner.constraintsDrawer = createClosedTableDesignerConstraintsDrawer();
-            state.tableDesigner.draft = decorateTableDesignerDraft(importedDraft ?? createNewTableDesignerDraft());
+        const exists = designer.tables.some(table => table.name === requested);
+        if (!exists && workspace.drafts.has(requested)) {
+            showDesignerDraft(workspace, requested, null);
             return;
         }
+        const name = exists ? requested : designer.tables[0]?.name;
+        designer.selectedTableName = name ?? null;
+        if (!name) return;
 
-        const requestedTableName = route.params?.tableName ?? null;
-        const tableName =
-            requestedTableName && state.tableDesigner.tables.some(table => table.name === requestedTableName)
-                ? requestedTableName
-                : state.tableDesigner.selectedTableName &&
-                    state.tableDesigner.tables.some(table => table.name === state.tableDesigner.selectedTableName)
-                  ? state.tableDesigner.selectedTableName
-                  : (state.tableDesigner.tables[0]?.name ?? null);
-
-        if (!tableName) {
-            state.tableDesigner.selectedTableName = null;
-            state.tableDesigner.detailLoading = false;
-            state.tableDesigner.constraintsDrawer = createClosedTableDesignerConstraintsDrawer();
-            state.tableDesigner.draft = null;
-            return;
-        }
-
-        await loadTableDesignerDetail(version, tableName);
+        designer.detailLoading = true;
+        emitChange();
+        const detail = await api.getTableDesignerTable(name);
+        if (!isCurrent()) return;
+        checkDatabase(detail);
+        showDesignerDraft(workspace, name, detail.data.draft);
     } catch (error) {
-        if (version !== routeLoadVersion) {
-            return;
-        }
-
-        state.tableDesigner.tables = [];
-        state.tableDesigner.selectedTableName = null;
-        state.tableDesigner.draft = null;
-        state.tableDesigner.error = normalizeError(error);
+        if (!isCurrent()) return;
+        designer.error = normalizeError(error);
     } finally {
-        if (version === routeLoadVersion) {
-            state.tableDesigner.loading = false;
+        if (isCurrent()) {
+            designer.loading = false;
+            designer.detailLoading = false;
             emitChange();
         }
     }
@@ -3124,7 +3167,7 @@ function invalidateDatabaseCaches(options = {}) {
         UI_PREFERENCE_STORAGE_KEYS.tableDesignerSqlPreviewVisible,
         true,
     );
-    state.tableDesigner.pendingImportedDraft = null;
+    clearActiveDesignerDraft();
     state.tableDesigner.saving = false;
     state.tableDesigner.searchQuery = '';
     state.tableDesigner.supportedTypes = [];
@@ -3272,6 +3315,10 @@ function startModalSubmission() {
 }
 
 function closeModalInternal() {
+    if (state.modal?.kind === 'discard-table-draft') {
+        finishDiscardTableDraft?.(false);
+        return;
+    }
     if (state.modal?.kind === 'document-save-error') {
         resolveDocumentSaveError('stay');
         return;
@@ -3404,6 +3451,11 @@ export async function initializeApp() {
 
 export async function setRoute(route) {
     if (hasPendingDocumentChanges() && !await prepareDocumentNavigation()) return;
+    if (state.modal?.kind === 'discard-table-draft') {
+        closeModalInternal();
+        state.modal = null;
+    }
+    if (state.route.name === 'tableDesigner' && route.name !== 'tableDesigner') clearActiveDesignerDraft();
     if (state.modal?.kind === 'transaction-switch' && !state.modal.submitting) closeModalInternal();
     if (state.modal?.kind === 'row-update-preview') state.modal = null;
     const browser = state.dataBrowser;
@@ -7811,7 +7863,7 @@ export function updateCurrentTableDesignerField(field, value, options = {}) {
         value,
         getTableDesignerContext(),
     );
-    state.tableDesigner.saveError = null;
+    rememberDesignerDraft();
 
     if (options.notify !== false) {
         emitChange();
@@ -7838,7 +7890,7 @@ export function updateCurrentTableDesignerColumnField(columnId, field, value, op
         );
     }
 
-    state.tableDesigner.saveError = null;
+    rememberDesignerDraft();
 
     if (options.notify !== false) {
         emitChange();
@@ -7858,7 +7910,7 @@ export function updateCurrentTableDesignerConstraintField(constraintKind, constr
         value,
         getTableDesignerContext(),
     );
-    state.tableDesigner.saveError = null;
+    rememberDesignerDraft();
 
     if (options.notify !== false) {
         emitChange();
@@ -8113,10 +8165,12 @@ export async function saveTableDesignerCheckEditor() {
             error: null,
         },
     };
+    const pendingDrawer = state.tableDesigner.constraintsDrawer;
     emitChange();
 
     try {
         await api.validateTableDesignerCheck({ draft, expression });
+        if (state.tableDesigner.draft !== draft || state.tableDesigner.constraintsDrawer !== pendingDrawer) return false;
 
         const seed = {
             expression,
@@ -8165,7 +8219,7 @@ export async function saveTableDesignerCheckEditor() {
             );
         }
 
-        state.tableDesigner.saveError = null;
+        rememberDesignerDraft();
         state.tableDesigner.constraintsDrawer = {
             ...drawer,
             editingConstraintId: '',
@@ -8174,6 +8228,7 @@ export async function saveTableDesignerCheckEditor() {
         emitChange();
         return true;
     } catch (error) {
+        if (state.tableDesigner.draft !== draft || state.tableDesigner.constraintsDrawer !== pendingDrawer) return false;
         state.tableDesigner.constraintsDrawer = {
             ...drawer,
             editor: {
@@ -8197,7 +8252,7 @@ export function removeCurrentTableDesignerCheckConstraint(constraintId) {
         constraintId,
         getTableDesignerContext(),
     );
-    state.tableDesigner.saveError = null;
+    rememberDesignerDraft();
     emitChange();
 }
 
@@ -8208,7 +8263,7 @@ export function addCurrentTableDesignerColumn() {
 
     const previousColumnIds = new Set(state.tableDesigner.draft.columns.map(column => column.id));
     state.tableDesigner.draft = addTableDesignerColumn(state.tableDesigner.draft, getTableDesignerContext());
-    state.tableDesigner.saveError = null;
+    rememberDesignerDraft();
     emitChange();
 
     const nextColumn = state.tableDesigner.draft.columns.find(column => !previousColumnIds.has(column.id));
@@ -8216,12 +8271,49 @@ export function addCurrentTableDesignerColumn() {
     return nextColumn?.id ?? null;
 }
 
-function queueTableDesignerDraft(imported) {
-    state.tableDesigner.pendingImportedDraft = imported.draft;
-    state.tableDesigner.selectedTableName = null;
-    state.tableDesigner.saveError = null;
-    state.tableDesigner.error = null;
-    emitChange();
+function confirmTableDraftDiscard(workspace, name, replacementName = '') {
+    const entry = workspace.drafts.get(name);
+    if (!entry || finishDiscardTableDraft || workspace.saving) return false;
+    const previousModal = state.modal;
+    const version = routeLoadVersion;
+    return new Promise(resolve => {
+        finishDiscardTableDraft = discard => {
+            finishDiscardTableDraft = null;
+            state.modal = previousModal;
+            const confirmed = discard && version === routeLoadVersion && workspace === designerWorkspace() &&
+                workspace.drafts.get(name) === entry;
+            emitChange();
+            resolve(confirmed);
+        };
+        openModal('discard-table-draft', {
+            tableName: entry.draft.tableName || name,
+            importRowCount: entry.draft.importRows?.length ?? 0,
+            replacementName,
+        });
+    });
+}
+
+export function confirmDiscardTableDraft() {
+    if (state.modal?.kind === 'discard-table-draft') finishDiscardTableDraft?.(true);
+}
+
+export async function discardCurrentTableDraft() {
+    if (!activeDesignerDraft) return;
+    const { workspace, name } = activeDesignerDraft;
+    if (!await confirmTableDraftDiscard(workspace, name)) return;
+    workspace.drafts.delete(name);
+    await refreshCurrentRoute();
+}
+
+async function queueTableDesignerDraft(imported) {
+    const workspace = designerWorkspace();
+    if (!workspace || workspace.saving) return null;
+    if (workspace.drafts.has(null) &&
+        !await confirmTableDraftDiscard(workspace, null, imported.draft.tableName || imported.draft.importSourceFileName)) {
+        return null;
+    }
+    workspace.drafts.set(null, { draft: imported.draft });
+    workspace.selected = null;
     return imported;
 }
 
@@ -8232,7 +8324,7 @@ function queueTableDuplicate(result, fileName, sourceName) {
     return queueTableDesignerDraft(imported);
 }
 
-export function queueTableDesignerImport(fileName, text, options = {}) {
+export async function queueTableDesignerImport(fileName, text, options = {}) {
     const format = String(options.format ?? '').trim().toLowerCase();
 
     try {
@@ -8269,35 +8361,43 @@ export function removeCurrentTableDesignerColumn(columnId) {
         columnId,
         getTableDesignerContext(),
     );
-    state.tableDesigner.saveError = null;
+    rememberDesignerDraft();
     emitChange();
 }
 
 export async function saveCurrentTableDesignerDraft() {
-    if (!state.tableDesigner.draft) {
-        return null;
-    }
+    const active = activeDesignerDraft;
+    const { draft } = state.tableDesigner;
+    if (!active || active.workspace !== designerWorkspace() || active.workspace.saving ||
+        active.conflict || !draft?.canSave || state.connections.loading) return null;
 
+    const { workspace, name } = active;
+    const submitted = workspace.drafts.get(name);
+    const isCurrent = () => active === activeDesignerDraft && workspace === designerWorkspace() &&
+        draft === state.tableDesigner.draft;
     state.tableDesigner.saving = true;
     state.tableDesigner.saveError = null;
+    workspace.saving = api.saveTableDesignerDraft({ draft, databaseKey: state.connections.active.id });
     emitChange();
 
     try {
-        const response = await api.saveTableDesignerDraft({
-            draft: state.tableDesigner.draft,
-        });
-
+        const response = await workspace.saving;
+        const savedName = response.data?.savedTableName;
+        if (!savedName) throw new Error('The server did not confirm the table save.');
+        if (submitted !== workspace.drafts.get(name)) return null;
+        workspace.drafts.delete(name);
+        if (workspace.selected === name) workspace.selected = savedName;
+        if (!isCurrent()) return null;
         state.tableDesigner.tables = response.data?.tables ?? state.tableDesigner.tables;
-        state.tableDesigner.selectedTableName = response.data?.savedTableName ?? state.tableDesigner.selectedTableName;
-        state.tableDesigner.draft = decorateTableDesignerDraft(response.data?.draft ?? null);
+        showDesignerDraft(workspace, savedName, response.data.draft);
         pushToast(response.message || 'Table schema saved.', 'success');
-        return response.data?.savedTableName ?? null;
+        return savedName;
     } catch (error) {
-        state.tableDesigner.saveError = normalizeError(error);
-        emitChange();
+        if (isCurrent()) state.tableDesigner.saveError = normalizeError(error);
         return null;
     } finally {
-        state.tableDesigner.saving = false;
+        workspace.saving = null;
+        if (workspace === designerWorkspace()) state.tableDesigner.saving = false;
         emitChange();
     }
 }
@@ -9606,9 +9706,13 @@ export async function duplicateCurrentQueryAsTable(filename = '') {
     const { source, exportFilename, sql, result, modal } = request;
 
     try {
+        const workspace = designerWorkspace();
+        const version = routeLoadVersion;
         const displayed = source === 'displayed';
         const rows = displayed ? result : (await api.getQueryDuplicate(sql)).data;
-        const imported = queueTableDuplicate(rows, exportFilename, displayed ? 'Displayed rows' : 'SQL query');
+        if (version !== routeLoadVersion || workspace !== designerWorkspace() || (modal && modal !== state.modal)) return null;
+        const imported = await queueTableDuplicate(rows, exportFilename, displayed ? 'Displayed rows' : 'SQL query');
+        if (!imported) return null;
 
         if (modal && modal === state.modal) closeModalInternal();
         pushToast(
@@ -9723,8 +9827,13 @@ export async function duplicateCurrentDataTableAsTable(filename = '') {
     beginCurrentDataTableExport();
 
     try {
+        const workspace = designerWorkspace();
+        const version = routeLoadVersion;
+        const modal = state.modal;
         const response = await api.getTableDuplicate(tableName, getCurrentDataTableExportOptions());
-        const imported = queueTableDuplicate(response.data, exportFilename, tableName);
+        if (version !== routeLoadVersion || workspace !== designerWorkspace() || modal !== state.modal) return null;
+        const imported = await queueTableDuplicate(response.data, exportFilename, tableName);
+        if (!imported) return null;
 
         closeModalInternal();
         pushToast(

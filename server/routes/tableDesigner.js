@@ -1,9 +1,10 @@
 const express = require("express");
-const { route, successResponse } = require("../utils/errors");
+const { ConflictError, route, successResponse } = require("../utils/errors");
 const { recordUserAction } = require("../utils/userActionLog");
 
 function createTableDesignerRouter({ tableDesignerService, appStateStore = null, connectionManager = null }) {
   const router = express.Router();
+  const activeDatabaseKey = () => connectionManager?.getActiveConnection()?.id ?? null;
 
   router.get(
     "/",
@@ -13,6 +14,7 @@ function createTableDesignerRouter({ tableDesignerService, appStateStore = null,
       res.json(
         successResponse({
           data,
+          metadata: { databaseKey: activeDatabaseKey() },
           readOnly: false,
         })
       );
@@ -41,6 +43,7 @@ function createTableDesignerRouter({ tableDesignerService, appStateStore = null,
       res.json(
         successResponse({
           data,
+          metadata: { databaseKey: activeDatabaseKey() },
           readOnly: false,
         })
       );
@@ -50,6 +53,13 @@ function createTableDesignerRouter({ tableDesignerService, appStateStore = null,
   router.post(
     "/save",
     route((req, res) => {
+      const databaseKey = req.body?.databaseKey;
+      if (databaseKey !== undefined && (!databaseKey || databaseKey !== activeDatabaseKey())) {
+        throw new ConflictError("The active database changed. Reopen the database for this draft before saving.", {
+          code: "DATABASE_CHANGED",
+        });
+      }
+
       const data = tableDesignerService.saveDraft(req.body ?? {});
       const isCreate = String(req.body?.draft?.mode ?? req.body?.mode ?? "").trim() !== "edit";
       const fillsImportedRows = Boolean(req.body?.draft?.fillImportedRows ?? req.body?.fillImportedRows);

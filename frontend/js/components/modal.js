@@ -1928,6 +1928,32 @@ function renderClearQueryHistoryForm(modal) {
     });
 }
 
+function renderDiscardTableDraftModal(modal) {
+    if (modal.kind !== 'discard-table-draft') return '';
+
+    const tableName = modal.tableName?.trim() ? modal.tableName : 'Unnamed table';
+    const importedRows = modal.importRowCount > 0
+        ? `, including ${formatNumber(modal.importRowCount)} imported row${modal.importRowCount === 1 ? '' : 's'}`
+        : '';
+
+    return `
+      <div class="space-y-5" data-discard-table-draft>
+        <div class="space-y-3 break-words text-sm leading-6 text-on-surface">
+          <p>You’ll lose only your unsaved changes to <strong>${escapeHtml(tableName)}</strong>${importedRows}.</p>
+          ${modal.replacementName ? `<p>Table Designer will open a new draft for <strong>${escapeHtml(modal.replacementName)}</strong>.</p>` : ''}
+          <p class="text-on-surface-variant">The database will remain unchanged.</p>
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-3 pt-2">
+          <button class="standard-button" data-action="close-modal" type="button" autofocus>Keep Draft</button>
+          <button class="delete-button" data-action="confirm-discard-table-draft" type="button">
+            <span class="material-symbols-outlined text-sm" aria-hidden="true">delete</span>
+            Discard Draft
+          </button>
+        </div>
+      </div>
+    `;
+}
+
 function renderDocumentSaveErrorModal(modal) {
     if (modal.kind !== 'document-save-error') return '';
 
@@ -2979,6 +3005,11 @@ export function renderModal(state) {
             eyebrow: 'History // Confirm permanent deletion',
             title: 'Clear Recent',
             body: renderClearQueryHistoryForm(modal),
+        },
+        'discard-table-draft': {
+            eyebrow: 'Table Designer // Unsaved changes',
+            title: modal.replacementName ? 'Replace Draft?' : 'Discard Draft?',
+            body: renderDiscardTableDraftModal(modal),
         },
         'document-save-error': {
             eyebrow: 'Documents // Autosave',

@@ -105,6 +105,7 @@ All app modals use the shared shell in `frontend/js/components/modal.js` through
 | `delete-chart`                       | Charts detail chart actions in `frontend/js/views/charts.js`                                                           | `openDeleteQueryChartModal()` in `frontend/js/store.js`; `open-delete-query-chart-modal` action in `frontend/js/app.js`                                                                    | `renderDeleteChartForm()`                    |
 | `delete-query-history`               | Query history detail/actions in `frontend/js/components/queryHistoryDetail.js`                                         | `openDeleteQueryHistoryModal()` in `frontend/js/store.js`; `open-delete-query-history-modal` action in `frontend/js/app.js`                                                                | `renderDeleteQueryHistoryForm()`             |
 | `clear-query-history`                | Clear Recent in the SQL Editor query history menu                                                                      | `openClearQueryHistoryModal()` in `frontend/js/store.js` opens the dialog. `frontend/js/app.js` handles `open-clear-query-history-modal`.                                                  | `renderClearQueryHistoryForm()`              |
+| `discard-table-draft`                | Discarding a Table Designer draft or replacing it with an import or duplicate                                          | `frontend/js/app.js` handles `confirm-discard-table-draft` and `close-modal` for the pending draft change.                                                                                 | `renderDiscardTableDraftModal()`             |
 | `document-save-error`                | Leaving an unsaved document or switching databases after a failed save                                                 | `frontend/js/app.js` handles `retry-document-save`, `discard-document-changes` and `close-modal` for the pending navigation.                                                               | `renderDocumentSaveErrorModal()`             |
 | `delete-document`                    | Documents route actions in `frontend/js/views/documents.js`                                                            | `openDeleteDocumentModal()` in `frontend/js/store.js`; `delete-document` action in `frontend/js/app.js`                                                                                    | `renderDeleteDocumentForm()`                 |
 | `delete-api-token`                   | Settings API token actions in `frontend/js/views/settings.js`                                                          | `openDeleteSettingsApiTokenModal()` in `frontend/js/store.js`; `open-delete-api-token-modal` action in `frontend/js/app.js`                                                                | `renderDeleteApiTokenForm()`                 |
@@ -146,6 +147,11 @@ All app modals use the shared shell in `frontend/js/components/modal.js` through
 - Keep the `Query modified` indicator with the result tabs so it stays visible when the editor is collapsed.
 - Use two `standard-button panel-toggle-button` controls with `aria-pressed` for the export source. Describe the displayed row count, sort order and preview limits separately from the fresh read-only run on the active database.
 - Default to displayed rows for any result set, including one with zero rows. Otherwise select the current SQL. All formats, including Duplicate, use the same selection.
+
+## Table Designer drafts
+
+- Keep drafts in memory per database and table until the tab reloads or closes. Refresh the table catalog when opening Table Designer. Restoring a draft never runs DDL.
+- Ask before discarding a draft or replacing it with an import or duplicate. Focus **Keep Draft** and show how many imported rows would be lost, if any. **Discard Draft** leaves the database unchanged.
 
 ## Table duplicates
 
