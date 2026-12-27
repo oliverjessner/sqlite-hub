@@ -1,5 +1,6 @@
 # v4.0.0
 
+- Escape closes one menu at a time and returns focus to its button, including column menus in **Sheets**. If a dialog or drawer contains unsaved multiline text, press Escape again to discard the changes.
 - In **Browse**, Tab into the table and move between rows with ↑ and ↓. Press Enter to open the Row Editor and Escape to return to the row. Screen readers can now announce the applied sort direction.
 - Dialogs now announce their title to screen readers, focus the first field or a safe action and keep Tab and Shift+Tab inside. Workspace shortcuts pause until the dialog closes, then focus returns to the control that opened it.
 - On phones, use the menu in the top bar to navigate and switch databases. In narrow windows, **Tables** opens over Browse or Sheets. Browse groups actions under **More** and keeps active filters visible when you collapse **Filter**.

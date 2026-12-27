@@ -88,6 +88,15 @@ async function waitForSuccessfulPost(page, pathname) {
   return response;
 }
 
+async function checkMenuEscape(page, menu) {
+  await menu.locator("summary").click();
+  await page.keyboard.press("Tab");
+  await menu.locator("button:focus").waitFor();
+  await page.keyboard.press("Escape");
+  await menu.locator("summary:focus").waitFor();
+  assert.equal(await menu.getAttribute("open"), null);
+}
+
 async function openQueryResults(t, sql) {
   const { page, editor, results, execute, sample } = await openEditor(t);
   await Promise.all([waitForSuccessfulPost(page, "/api/sql/execute"), execute(sql)]);
@@ -439,6 +448,7 @@ test("compact query history returns focus to the draft with Back to Editor or Es
   await notes.waitFor();
   await page.keyboard.press("Escape");
   await notes.waitFor({ state: "hidden" });
+  await page.locator('.query-history-item-hit:focus').waitFor();
   await search.waitFor();
   await page.keyboard.press("Escape");
   await page.locator('textarea[data-bind="current-query"]:focus').waitFor();
@@ -731,6 +741,8 @@ test("mobile navigation opens the sidebar for Browse, Settings and the database 
   await page.locator('nav[aria-label="Settings sections"]').waitFor();
 
   await openNavigation();
+  await checkMenuEscape(page, sidebar.locator(".sidebar-db-picker"));
+  await checkNavigation(true);
   await sidebar.locator(".sidebar-db-picker summary").click();
   await Promise.all([
     waitForSuccessfulPost(page, "/api/connections/select-active"),
@@ -1728,6 +1740,7 @@ test("Sheets marks editable foreign keys as links and locks primary and generate
     assert.equal(await cell(name).getAttribute("data-action"), null);
   }
 
+  await checkMenuEscape(page, header("account_id").locator("[data-data-sheet-column-menu]"));
   await cell("account_id").click();
   const input = cell("account_id").locator("input");
   await input.fill("2");
@@ -1760,6 +1773,51 @@ test("Sheets keeps NULL when moving between untouched cells with the keyboard", 
   await page.reload();
   await titles.nth(1).waitFor();
   assert.deepEqual((await titles.allInnerTexts()).map(value => value.trim()), ["NULL", "NULL"]);
+});
+
+test("Escape closes only the open menu and keeps a multiline Row Editor draft", async t => {
+  const { page, sample } = await openQueryResults(t, "INSERT INTO notes (title) VALUES ('Stored'); SELECT id, title FROM notes;");
+  await page.locator('[data-action="select-editor-row"]').getByText("Stored", { exact: true }).click();
+  const title = page.locator('#app-panel [data-row-editor-column-name="title"] [data-row-editor-value-source]');
+  const draft = "First line\nSecond line";
+  await title.fill(draft);
+  const columnMenu = '[data-result-column-header][data-column-name="id"] [data-copy-column-menu]';
+  for (const selector of [
+    columnMenu,
+    ".sidebar-db-picker",
+    "#app-panel [data-dropdown-button]",
+  ]) {
+    await checkMenuEscape(page, page.locator(selector));
+    assert.equal(await title.inputValue(), draft);
+  }
+
+  await page.locator(`${columnMenu} summary`).click();
+  await page.locator(`${columnMenu} [data-copy-mode="markdown-todo"]`).click();
+  const preview = page.locator('#modal-root textarea[name="editedText"]');
+  await preview.fill("Edited preview");
+  await page.keyboard.press("Escape");
+  await page.locator("#modal-root [data-escape-warning]").waitFor();
+  assert.equal(await preview.inputValue(), "Edited preview");
+  await page.keyboard.press("Escape");
+  await preview.waitFor({ state: "detached" });
+  await page.locator(`${columnMenu} summary:focus`).waitFor();
+  assert.equal(await title.inputValue(), draft);
+
+  const warning = page.locator("#app-panel [data-escape-warning]");
+  await page.keyboard.down("Escape");
+  await page.keyboard.down("Escape");
+  await page.keyboard.up("Escape");
+  await warning.waitFor();
+  assert.equal(await title.inputValue(), draft);
+  assert.equal(await title.evaluate(field => field === document.activeElement), true);
+  await title.fill("Changed again");
+  await warning.waitFor({ state: "detached" });
+  await page.keyboard.press("Escape");
+  await warning.waitFor();
+  await page.keyboard.press("Escape");
+  await title.waitFor({ state: "detached" });
+  await page.locator('[data-action="select-editor-row"]:focus').waitFor();
+  assert.deepEqual(committedTitles(sample), ["Stored"]);
 });
 
 test("the Row Editor previews SQL NULL, literal NULL and empty text in SQL results and Browse", async t => {
