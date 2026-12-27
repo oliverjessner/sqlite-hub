@@ -237,6 +237,33 @@ test('Sheets follows the next editable cell by identity when an update changes t
   assert.deepEqual(editingCell.identity, table.rows[1].__identity);
 });
 
+test('Sheets keeps the loaded range and Tab target when editing a filter column past the first batch', async t => {
+  const { store, db, requests } = await fixture(t);
+  const insert = db.prepare('INSERT INTO items(name,score) VALUES(?,?)');
+  for (let i = 0; i < 310; i++) insert.run(`Match ${i}`, i);
+  await store.setDataSearchColumn('name');
+  await store.setDataSearchQuery('Match');
+  await store.sortDataTableByColumn('id');
+  await store.setRoute({ name: 'data', path: '/sheets', params: { mode: 'sheets' } });
+  await store.loadMoreDataSheets();
+  await store.loadMoreDataSheets();
+  const before = store.getState().dataBrowser.table;
+  assert.equal(before.rows.length, 300);
+  assert.equal(store.startDataCellEdit(275, 'name'), true);
+  store.updateDataCellDraft('Match edited');
+  assert.equal(await store.commitDataCellEdit(1), true);
+  const { table, editingCell, sheetsHasMore } = store.getState().dataBrowser;
+  assert.equal(table.rows.length, 300);
+  assert.equal(table.rowCount, 310);
+  assert.equal(table.rows[275].name, 'Match edited');
+  assert.equal(editingCell.columnName, 'score');
+  assert.deepEqual(editingCell.identity, before.rows[275].__identity);
+  assert.equal(sheetsHasMore, true);
+  assert.equal(await store.loadMoreDataSheets(), true);
+  assert.match(requests.at(-1).url, /offset=300/);
+  assert.equal(store.getState().dataBrowser.table.rows.length, 310);
+});
+
 test('filtered Sheets counts new rows outside the filter and follows renamed or removed columns', async t => {
   const { store } = await fixture(t);
   await store.selectDataTable('other_items');

@@ -52,6 +52,8 @@ const DEFAULT_SETTINGS = {
 };
 const DEFAULT_DATA_PAGE_SIZE = 50;
 const DATA_PAGE_SIZES = [25, 50, 100, 250];
+const SHEET_BATCH_SIZE = 100;
+const MAX_DATA_REQUEST_SIZE = 250;
 const DATA_FILTER_OPERATORS = new Set(['=', '!=', '<', '>', '<=', '>=', 'equals']);
 const DATA_ROW_SIZE_STORAGE_KEY = 'data_row_size';
 const CHARTS_HISTORY_TAB_STORAGE_KEY = 'charts_history_tab';
@@ -2521,7 +2523,10 @@ async function loadDataTable(version, options = {}) {
     const tableName = state.dataBrowser.selectedTable;
     const routeRowPrimaryKey = options.rowPrimaryKey ?? null;
     const sheetsMode = (options.mode ?? state.dataBrowser.mode) === 'sheets';
-    const pageSize = sheetsMode ? 100 : normalizeDataPageSize(state.dataBrowser.pageSize, DEFAULT_DATA_PAGE_SIZE);
+    const sheetRange = Math.max(SHEET_BATCH_SIZE, options.sheetRange ?? 0);
+    const pageSize = sheetsMode
+        ? Math.min(MAX_DATA_REQUEST_SIZE, sheetRange)
+        : normalizeDataPageSize(state.dataBrowser.pageSize, DEFAULT_DATA_PAGE_SIZE);
     const page = Math.max(1, Number(state.dataBrowser.page) || 1);
     const sortColumn = state.dataBrowser.sortColumn;
     const sortDirection = normalizeSortDirection(state.dataBrowser.sortDirection);
@@ -2542,7 +2547,7 @@ async function loadDataTable(version, options = {}) {
     emitChange();
 
     try {
-        const response = await api.getDataTable(tableName, {
+        const request = {
             limit: pageSize,
             offset: sheetsMode ? 0 : (page - 1) * pageSize,
             sortColumn,
@@ -2550,10 +2555,25 @@ async function loadDataTable(version, options = {}) {
             filterColumn: state.dataBrowser.searchColumn,
             filterOperator: state.dataBrowser.filterOperator,
             filterValue: state.dataBrowser.searchQuery,
-        });
+        };
+        const response = await api.getDataTable(tableName, request);
 
-        if (version !== routeLoadVersion) {
-            return;
+        if (version !== routeLoadVersion) return;
+
+        // Refresh the previously loaded range before replacing the grid, so scroll and Tab stay on the same rows.
+        if (sheetsMode && sheetRange > pageSize && response.data?.rows) {
+            const rows = response.data.rows;
+            const end = Math.min(sheetRange, response.data.rowCount);
+            while (rows.length < end) {
+                const batch = await api.getDataTable(tableName, {
+                    ...request,
+                    offset: rows.length,
+                    limit: Math.min(MAX_DATA_REQUEST_SIZE, end - rows.length),
+                });
+                if (version !== routeLoadVersion) return;
+                if (!batch.data?.rows?.length) break;
+                rows.push(...batch.data.rows);
+            }
         }
 
         state.dataBrowser.table = applyDataSheetLayout(response.data ?? null);
@@ -8931,7 +8951,7 @@ export async function commitDataCellEdit(direction = 0, { setNull = false } = {}
             // SQLite decides membership and ordering, including generated values and collations.
             const next = browser.editingCell;
             const refresh = ++routeLoadVersion;
-            await loadDataTable(refresh);
+            await loadDataTable(refresh, { sheetRange: table.rows.length });
             if (refresh !== routeLoadVersion || !browser.table || browser.mode !== 'sheets') return true;
             if (table.filter && browser.table.rowCount < table.rowCount) {
                 pushToast('Row saved. It no longer matches the filter.', 'muted');
@@ -9168,7 +9188,7 @@ export async function loadMoreDataSheets() {
 
     try {
         const response = await api.getDataTable(tableName, {
-            limit: 100,
+            limit: SHEET_BATCH_SIZE,
             offset,
             sortColumn: browser.sortColumn,
             sortDirection: normalizeSortDirection(browser.sortDirection),
@@ -9191,7 +9211,7 @@ export async function loadMoreDataSheets() {
         Object.assign(table, applyDataSheetLayout({
             ...table,
             ...response.data,
-            limit: 100,
+            limit: SHEET_BATCH_SIZE,
             offset: 0,
             page: 1,
             rows: [...(table.rows ?? []), ...nextRows],
@@ -9380,7 +9400,7 @@ export async function insertDataSheetRow() {
         if (browser.table !== table || browser.mode !== 'sheets') return false;
         if (table.filter || table.sort?.column) {
             const refresh = ++routeLoadVersion;
-            await loadDataTable(refresh);
+            await loadDataTable(refresh, { sheetRange: table.rows.length + 1 });
             if (refresh !== routeLoadVersion) return true;
             if (table.filter && browser.table?.rowCount === table.rowCount) {
                 pushToast('Row added. Clear the filter to see it.', 'muted');
