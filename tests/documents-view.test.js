@@ -212,3 +212,44 @@ test("documents sidebar groups root and folder documents and move dropdown lists
   assert.match(main, /data-action="move-document-to-folder"/);
   assert.match(main, /data-folder-id="folder-one"/);
 });
+
+async function renderDocumentSaveError(submitting) {
+  const { getState } = await import("../frontend/js/store.js");
+  const { renderModal } = await import("../frontend/js/components/modal.js");
+  const state = getState();
+  state.modal = {
+    kind: "document-save-error",
+    filename: "Notes <A> & B.md",
+    error: { code: "SAVE_FAILED", message: "Cannot save <draft>" },
+    submitting,
+  };
+  return renderModal(state);
+}
+
+function assertSaveErrorControls(html, disabled) {
+  const buttons = html.match(/<button\b[^>]*>/g);
+  assert.equal(buttons?.length, 4);
+  assert.equal(buttons.filter(tag => tag.includes('data-action="close-modal"')).length, 2);
+  for (const button of buttons) {
+    assert.equal(button.includes("disabled"), disabled, button);
+  }
+}
+
+test("failed document save identifies the draft and focuses Keep Editing before navigation", async () => {
+  const html = await renderDocumentSaveError(false);
+  assert.match(html, /data-document-save-error/);
+  assert.match(html, /Notes &lt;A&gt; &amp; B\.md<\/strong> is still in the editor/);
+  assert.match(html, /role="alert"[\s\S]*SAVE_FAILED[\s\S]*Cannot save &lt;draft&gt;/);
+  assert.doesNotMatch(html, /<draft>|<A>/);
+  assert.match(html, /class="standard-button"[^>]*data-action="close-modal"[^>]*autofocus[^>]*>\s*Keep Editing/);
+  assert.match(html, /class="delete-button"[^>]*data-action="discard-document-changes"[^>]*>[\s\S]*Discard Changes/);
+  assert.match(html, /class="signature-button"[^>]*data-action="retry-document-save"[^>]*>\s*Retry/);
+  assertSaveErrorControls(html, false);
+});
+
+test("retrying a document save replaces the error with progress and disables every action", async () => {
+  const html = await renderDocumentSaveError(true);
+  assert.match(html, /role="status">Saving your changes/);
+  assert.doesNotMatch(html, /role="alert"|SAVE_FAILED/);
+  assertSaveErrorControls(html, true);
+});

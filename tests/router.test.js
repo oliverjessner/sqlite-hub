@@ -92,3 +92,35 @@ test('the router replaces a legacy Data URL with the canonical Browse URL', asyn
     global.window = originalWindow;
   }
 });
+
+test("a pending document save keeps the original hash and only resumes the latest destination", async t => {
+  const { createRouter } = await loadRouterModule();
+  const previousWindow = global.window;
+  t.after(() => { global.window = previousWindow; });
+  const location = { hash: "#/documents/first" };
+  let change, pending;
+  const visits = [];
+  global.window = {
+    location,
+    history: { replaceState(_state, _title, hash) { location.hash = hash; } },
+    addEventListener(_event, listener) { change = listener; },
+  };
+  createRouter(route => visits.push(route.path), () => pending).start();
+  pending = Promise.resolve(false);
+  location.hash = "#/browse";
+  await change();
+  assert.equal(location.hash, "#/documents/first");
+  assert.deepEqual(visits, ["/documents/first"]);
+
+  const { promise, resolve } = Promise.withResolvers();
+  pending = promise;
+  location.hash = "#/documents/second";
+  const first = change();
+  location.hash = "#/logs";
+  const second = change();
+  assert.equal(location.hash, "#/documents/first");
+  resolve(true);
+  await Promise.all([first, second]);
+  assert.equal(location.hash, "#/logs");
+  assert.deepEqual(visits, ["/documents/first", "/logs"]);
+});

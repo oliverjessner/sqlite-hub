@@ -443,7 +443,14 @@ function renderDocumentDetail(documents, databaseId) {
     return `
       <main class="documents-view__detail">
         ${renderDocumentsTitlebar(documents, { showDocumentActions: true })}
-        ${documents.saveError ? `<div class="documents-error">${escapeHtml(documents.saveError.message)}</div>` : ''}
+        ${documents.saveError && !documents.changing ? `
+          <div class="documents-error flex flex-wrap items-center gap-3" role="alert">
+            ${escapeHtml(documents.saveError.message)}
+            ${documents.dirty && documents.saveError.draft ? `
+              <button type="button" class="standard-button" data-action="save-document">Retry</button>
+              <button type="button" class="delete-button" data-action="discard-document-changes">Discard Changes</button>
+            ` : ''}
+          </div>` : ''}
         <div class="${workspaceClasses}">
           ${renderDocumentEditor(documents)}
           ${renderDocumentPreview(documents, databaseId)}
