@@ -215,6 +215,59 @@ for (const mode of ["DELETE", "WAL"]) {
   });
 }
 
+test("database shortcuts keep the connection and Top Tables opens Browse by mouse or keyboard", async t => {
+  const { page, editor, connectionManager, sample } = await openEditor(t);
+  const name = "sales #2 / EU & UK";
+  connectionManager.getActiveDatabase().exec(`
+    INSERT INTO notes (title) VALUES ('Other table');
+    CREATE TABLE "${name}" (title TEXT);
+    INSERT INTO "${name}" VALUES ('First sale'), ('Second sale');
+  `);
+  const switches = [];
+  page.on("request", request => {
+    const { pathname } = new URL(request.url());
+    if (request.method() === "POST" && /^\/api\/connections\/(select-active|open)$/.test(pathname)) switches.push(pathname);
+  });
+  const overview = page.locator('.sidebar-footer a[href="#/overview"]');
+  const row = page.locator("[data-top-tables] tbody tr").filter({ hasText: name });
+  const records = page.locator('[data-action="select-data-row"]');
+  async function checkBrowse() {
+    await page.waitForURL("**/#/browse");
+    await page.locator("[data-table-scope]").getByText(name, { exact: true }).waitFor();
+    await records.getByText("First sale", { exact: true }).waitFor();
+  }
+
+  await editor.waitFor();
+  const backups = page.locator('.sidebar-footer a[href="#/backups"]');
+  await backups.focus();
+  await page.keyboard.press("Enter");
+  await page.waitForURL("**/#/backups");
+  await page.locator('[data-action="refresh-backups"]').waitFor();
+  assert.ok(await backups.evaluate(link => link === document.activeElement));
+  assert.equal(await backups.getAttribute("aria-current"), "page");
+  await overview.click();
+  await page.waitForURL("**/#/overview");
+  await row.waitFor();
+  assert.equal(await overview.getAttribute("aria-current"), "page");
+  const count = row.getByRole("cell", { name: "2", exact: true });
+  await count.scrollIntoViewIfNeeded();
+  const box = await count.boundingBox();
+  assert.ok(box);
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await checkBrowse();
+
+  await page.locator('[data-action="select-data-table"][data-data-table-name="notes"]').click();
+  await records.getByText("Other table", { exact: true }).waitFor();
+  await overview.click();
+  const link = row.locator("a");
+  assert.equal(await link.getAttribute("href"), `#/data/${encodeURIComponent(name)}`);
+  await link.focus();
+  await page.keyboard.press("Enter");
+  await checkBrowse();
+  assert.deepEqual(switches, []);
+  assert.equal(connectionManager.getActiveConnection().id, sample.id);
+});
+
 test("the SQL editor preserves drafts and history on reload and shows committed rows in Browse", async t => {
   const { page, editor, results, execute } = await openEditor(t);
   await execute("INSERT INTO notes (title) VALUES ('Morning walk'); SELECT title FROM notes;");

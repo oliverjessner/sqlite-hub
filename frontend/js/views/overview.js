@@ -65,7 +65,7 @@ function renderTopTables(overview) {
         <span class="material-symbols-outlined text-xs text-on-surface-variant">table_rows</span>
       </div>
       <div class="custom-scrollbar overflow-auto">
-        <table class="w-full text-left font-mono text-xs">
+        <table data-top-tables aria-label="Top Tables" class="w-full text-left font-mono text-xs">
           <thead>
             <tr class="border-b border-outline-variant/10 text-on-surface/40">
               <th class="p-4 font-normal">TABLE_NAME</th>
@@ -83,7 +83,10 @@ function renderTopTables(overview) {
                       index % 2 === 0 ? "bg-surface-container" : "bg-surface-container-lowest/30"
                     } border-b border-outline-variant/5"
                   >
-                    <td class="p-4 text-primary-container">${escapeHtml(table.name)}</td>
+                    <td class="p-4 text-primary-container">
+                      <a href="#/data/${encodeURIComponent(table.name)}"
+                         aria-label="Open ${escapeHtml(table.name)} in Browse">${escapeHtml(table.name)}</a>
+                    </td>
                     <td class="p-4">${escapeHtml(formatNumber(table.rowCount ?? 0))}</td>
                     <td class="p-4">${escapeHtml(formatNumber(table.indexCount ?? 0))}</td>
                     <td class="p-4">${escapeHtml(

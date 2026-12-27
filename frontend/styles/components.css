@@ -247,6 +247,13 @@
     position: relative;
 }
 
+.sidebar-database-shortcuts {
+    display: grid;
+    gap: var(--spacing-2);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-top: var(--spacing-2);
+}
+
 .sidebar-footer-card {
     align-items: center;
     background: var(--color-surface-lowest);
@@ -313,6 +320,9 @@
     flex-direction: column;
     gap: var(--spacing-2);
     left: 0;
+    /* Leave room for the picker, its shortcut row and the sidebar padding. */
+    max-height: calc(100dvh - var(--top-nav-height) - var(--status-bar-height) - 100% - var(--button-height) - var(--spacing-2) - 3 * var(--spacing-4));
+    overflow-y: auto;
     padding: var(--spacing-2);
     position: absolute;
     right: 0;

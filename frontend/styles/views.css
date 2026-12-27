@@ -19,6 +19,27 @@
     padding: var(--spacing-8);
 }
 
+[data-top-tables] tbody tr {
+    position: relative;
+}
+
+[data-top-tables] tbody tr:hover,
+[data-top-tables] tbody tr:focus-within {
+    background: var(--color-surface-highest);
+}
+
+[data-top-tables] a {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+
+/* Give the entire row the same native link and a single keyboard stop. */
+[data-top-tables] a::after {
+    content: '';
+    inset: 0;
+    position: absolute;
+}
+
 .text-to-struct-view {
     display: flex;
     flex-direction: column;
