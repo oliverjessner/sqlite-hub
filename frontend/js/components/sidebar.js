@@ -2,6 +2,7 @@ import { escapeHtml, formatCompactDateTime, truncateMiddle } from '../utils/form
 import { renderConnectionLogo } from './connectionLogo.js';
 
 const SIDEBAR_LAST_CHILD_STORAGE_PREFIX = 'sqlite_hub_sidebar_last_child';
+const lastVisited = new Map();
 
 const sidebarItems = [
     { label: 'Connections', href: '#/connections', key: 'connections', icon: 'database' },
@@ -95,6 +96,7 @@ function getActiveSidebarChild(item, state) {
 function getLastSidebarChildHref(item, activeChild) {
     const storageKey = `${SIDEBAR_LAST_CHILD_STORAGE_PREFIX}:${item.key}`;
 
+    if (activeChild) lastVisited.set(item.key, activeChild.href);
     try {
         if (activeChild) {
             globalThis.localStorage?.setItem(storageKey, activeChild.href);
@@ -106,10 +108,10 @@ function getLastSidebarChildHref(item, activeChild) {
             return storedHref;
         }
     } catch {
-        // Storage can be unavailable in restricted browser contexts.
+        // Keep the last destination available in this tab if storage is blocked.
     }
 
-    return item.children[0].href;
+    return lastVisited.get(item.key) ?? item.children[0].href;
 }
 
 function getConnectionTimeValue(connection) {
@@ -211,59 +213,83 @@ function renderConnectionQuickPicker(state) {
     `;
 }
 
-export function renderSidebar(state) {
-    const activeKey = getActiveSidebarKey(state.route.name);
-    const expandedKey = sidebarItems.some(item => item.key === activeKey && item.children) ? activeKey : null;
+function renderSidebarGroup(item, state, active) {
+    const activeChild = getActiveSidebarChild(item, state);
+    const groupHref = getLastSidebarChildHref(item, activeChild);
+    const panelId = `sidebar-sublinks-${item.key}`;
+    const name = item.label.replaceAll('_', ' ');
 
     return `
-    <nav class="sidebar-links">
-      ${sidebarItems
-          .map(item => {
-              if (item.children) {
-                  const isExpanded = expandedKey === item.key;
-                  const isActive = activeKey === item.key;
-                  const activeChild = getActiveSidebarChild(item, state);
-                  const groupHref = getLastSidebarChildHref(item, activeChild);
-                  return `
-            <div class="sidebar-group">
-              <a class="sidebar-link ${isActive ? 'is-active' : ''}" href="${groupHref}" data-group="${item.key}">
-                <span class="material-symbols-outlined">${item.icon}</span>
-                <span>${item.label}</span>
-                <span class="material-symbols-outlined ml-auto text-[14px] ${isExpanded ? 'rotate-180' : ''}">expand_more</span>
-              </a>
-              ${
-                  isExpanded
-                      ? `
-              <div class="sidebar-sublinks">
-                ${item.children
-                    .map(
-                        child => `
-                <a class="sidebar-sublink ${child === activeChild ? 'is-active' : ''}"
-                  href="${child.href}"
-                  ${child.mode ? `data-mode="${child.mode}" aria-current="${(state.dataBrowser?.mode ?? 'browse') === child.mode ? 'page' : 'false'}"` : ''}>
-                  ${child.label}
-                </a>
-                `,
-                    )
-                    .join('')}
-              </div>
-              `
-                      : ''
-              }
-            </div>
-          `;
-              }
-              return `
-            <a class="sidebar-link ${item.key === activeKey ? 'is-active' : ''}" href="${item.href}">
-              <span class="material-symbols-outlined">${item.icon}</span>
+      <div class="sidebar-group">
+        <div class="sidebar-group-row">
+          <a class="sidebar-link ${active ? 'is-active' : ''}" href="${groupHref}" data-group="${item.key}">
+            <span class="material-symbols-outlined" aria-hidden="true">${item.icon}</span>
+            <span>${item.label}</span>
+          </a>
+          <button class="control-icon-button sidebar-group-toggle" type="button"
+                  data-action="toggle-sidebar-group" data-group="${item.key}"
+                  aria-label="Toggle ${name} submenu" aria-controls="${panelId}" aria-expanded="${active}">
+            <span class="material-symbols-outlined" aria-hidden="true">expand_more</span>
+          </button>
+        </div>
+        <div class="sidebar-sublinks" id="${panelId}" ${active ? '' : 'hidden'}>
+          ${item.children.map(child => `
+            <a class="sidebar-sublink ${child === activeChild ? 'is-active' : ''}"
+               href="${child.href}" ${child.mode ? `data-mode="${child.mode}"` : ''}
+               ${child === activeChild ? 'aria-current="page"' : ''}>
+              ${child.label}
+            </a>
+          `).join('')}
+        </div>
+      </div>
+    `;
+}
+
+export function renderSidebar(state) {
+    const activeKey = getActiveSidebarKey(state.route.name);
+
+    return `
+    <nav class="sidebar-links custom-scrollbar" aria-label="Main navigation">
+      ${sidebarItems.map(item => {
+          const active = item.key === activeKey;
+          if (item.children) return renderSidebarGroup(item, state, active);
+          return `
+            <a class="sidebar-link ${active ? 'is-active' : ''}" href="${item.href}"
+               ${item.key === state.route.name ? 'aria-current="page"' : ''}>
+              <span class="material-symbols-outlined" aria-hidden="true">${item.icon}</span>
               <span>${item.label}</span>
             </a>
           `;
-          })
-          .join('')}
+      }).join('')}
     </nav>
     <div class="sidebar-footer">
       ${renderConnectionQuickPicker(state)}
     </div>
   `;
+}
+
+// Disclosure is local to the navigation. Keep the current view and its drafts mounted.
+export function toggleSidebarGroup(button, expanded = button.getAttribute('aria-expanded') !== 'true') {
+    const panel = document.getElementById(button.getAttribute('aria-controls'));
+    if (!panel) return;
+    button.setAttribute('aria-expanded', String(expanded));
+    panel.hidden = !expanded;
+}
+
+export function handleSidebarGroupKeydown(event) {
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const group = event.target.closest('.sidebar-group');
+    if (!group) return;
+    const button = group.querySelector('.sidebar-group-toggle');
+    const expanded = button.getAttribute('aria-expanded') === 'true';
+    if (event.key === 'Escape' || event.key === 'ArrowLeft') {
+        if (!expanded) return;
+        event.preventDefault();
+        toggleSidebarGroup(button, false);
+        button.focus();
+    } else if (event.key === 'ArrowRight' && !event.target.closest('.sidebar-sublink')) {
+        event.preventDefault();
+        toggleSidebarGroup(button, true);
+        group.querySelector('.sidebar-sublink').focus();
+    }
 }

@@ -51,11 +51,47 @@
     flex-direction: column;
     gap: var(--spacing-1);
     min-height: 0;
+    overflow-y: auto;
+    padding-bottom: var(--spacing-2);
 }
 
 .sidebar-group {
     display: flex;
     flex-direction: column;
+}
+
+.sidebar-group-row {
+    align-items: center;
+    display: flex;
+    padding-right: var(--spacing-4);
+}
+
+.sidebar-group-row .sidebar-link {
+    flex: 1;
+    min-width: 0;
+    padding-right: var(--spacing-1);
+}
+
+.sidebar-group-row:has(.sidebar-link.is-active) {
+    background: var(--color-surface-high);
+}
+
+.sidebar-group-toggle {
+    color: var(--color-on-surface-variant);
+    flex-shrink: 0;
+}
+
+.sidebar-group-toggle:hover,
+.sidebar-group-toggle[aria-expanded='true'] {
+    color: var(--color-primary-container);
+}
+
+.sidebar-group-toggle:hover {
+    background: var(--color-surface-highest);
+}
+
+.sidebar-group-toggle[aria-expanded='true'] .material-symbols-outlined {
+    transform: rotate(180deg);
 }
 
 .sidebar-sublinks {
@@ -717,6 +753,7 @@
 .query-history-tab:focus-visible,
 .bottom-tab:focus-visible,
 .sidebar-link:focus-visible,
+.sidebar-group-toggle:focus-visible,
 .sidebar-sublink:focus-visible,
 .sidebar-footer-card:focus-visible,
 .sidebar-db-picker-card:focus-visible,

@@ -32,6 +32,26 @@ test("sidebar renders the primary navigation in the requested group order", asyn
   );
 });
 
+test("each sidebar group has a separate disclosure button and a matching panel", async () => {
+  const { renderSidebar } = await loadSidebarModule();
+  const markup = renderSidebar({ route: { name: "backups" }, connections: { active: null, recent: [] } });
+  const groups = [...markup.matchAll(/<div class="sidebar-group">([\s\S]*?)<div class="sidebar-sublinks"([^>]*)>/g)];
+  assert.equal(groups.length, 5);
+  for (const [, header, panel] of groups) {
+    const key = header.match(/<a [^>]+data-group="(\w+)"/)[1];
+    const expanded = key === "workspace";
+    assert.match(header, /<\/a>\s*<button [^>]*type="button"/);
+    assert.match(header, new RegExp(`data-action="toggle-sidebar-group" data-group="${key}"`));
+    assert.match(header, /aria-label="Toggle [^"]+ submenu"/);
+    assert.ok(header.includes(`aria-expanded="${expanded}"`));
+    assert.ok(header.includes(`aria-controls="sidebar-sublinks-${key}"`));
+    assert.ok(panel.includes(`id="sidebar-sublinks-${key}"`));
+    assert.equal(panel.includes("hidden"), !expanded);
+  }
+  assert.equal(markup.match(/aria-current="page"/g).length, 1);
+  assert.match(markup, /href="#\/backups"\s+aria-current="page"/);
+});
+
 test("sidebar exposes table advisor inside the schema group", async () => {
   const { renderSidebar } = await loadSidebarModule();
   const markup = renderSidebar({
@@ -82,6 +102,23 @@ test("sidebar groups reopen their last visited submenu", async (t) => {
   });
 
   assert.match(markup, /href="#\/table-advisor" data-group="schema"/);
+});
+
+test("the sidebar keeps the last page in this tab when storage is disabled", async t => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    get() { throw new Error("Storage unavailable"); },
+  });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, "localStorage", original);
+    else delete globalThis.localStorage;
+  });
+  const { renderSidebar } = await loadSidebarModule();
+  const connections = { active: null, recent: [] };
+  renderSidebar({ route: { name: "mediaTaggingQueue" }, connections });
+  const markup = renderSidebar({ route: { name: "editor" }, connections });
+  assert.match(markup, /href="#\/media-tagging\/queue" data-group="mediaTagging"/);
 });
 
 test("sidebar expands insights and workspace children in their requested order", async () => {
@@ -139,7 +176,8 @@ test("Tables uses the shared submenu with Browse and Sheets and highlights only 
       dataBrowser: { mode, selectedTable: 'order items' },
     });
     assert.match(markup, /sidebar-link is-active[^>]*data-group="data"/);
-    const sublinks = [...markup.matchAll(/<a class="sidebar-sublink[^>]*>[\s\S]*?<\/a>/g)].map(match => match[0]);
+    const tables = markup.match(/id="sidebar-sublinks-data"\s*>([\s\S]*?)<\/div>/)[1];
+    const sublinks = [...tables.matchAll(/<a class="sidebar-sublink[^>]*>[\s\S]*?<\/a>/g)].map(match => match[0]);
     assert.equal(sublinks.length, 2);
     assert.match(sublinks[0], />\s*Browse\s*<\/a>/);
     assert.match(sublinks[1], />\s*Sheets\s*<\/a>/);
