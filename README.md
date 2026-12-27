@@ -120,6 +120,8 @@ Use `Generate` in Browse to create local synthetic test rows from the current ta
 
 Browse also supports duplicating exports as a new table, searchable and hideable table navigation, page sizes up to 250 rows, and advanced filters with column/operator/value controls. Text filters support case-insensitive `contains`, `not contains`, and exact `equals` matching. Browse and Sheets remember hidden table navigation independently.
 
+Browse waits 200 ms after you stop typing. Press **Enter** to search immediately or clear the value to restore all rows. Changing the filter or leaving the page cancels the previous search. Results and totals come from the same read-only snapshot. You can use **Next** while Browse is still counting matches.
+
 Wide tables keep their horizontal scroll position when sorting causes the grid to re-render. Cells use compact previews for long values, BLOBs, and detected file paths, while exports retain complete BLOB content.
 
 [![SQLite Hub data export modal](./frontend/assets/mockups/browse_4_data_export_modal.webp)](./frontend/assets/mockups/browse_4_data_export_modal.webp)
@@ -323,7 +325,7 @@ File information and object counts appear first. Table statistics and the schema
 
 Select **Run integrity check** to run SQLite's full `integrity_check` on a separate read-only connection. The check sees committed data and may take time on large files. **Not checked** means there is no recorded result for this file. SQLite Hub stores the last completed result and timestamp in its local app state. Run the check again after changes to verify the latest data.
 
-If a backup restore reports that Overview or Table Advisor is still reading the database, retry when the reader finishes.
+If a backup restore reports that Browse, Overview or Table Advisor is still reading the database, retry when the reader finishes.
 
 ### Connections
 

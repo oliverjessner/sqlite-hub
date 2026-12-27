@@ -1,5 +1,6 @@
 # v4.0.0
 
+- **Browse** searches after a 200 ms pause or immediately on Enter. Changing the search stops the previous SQLite read. Matching rows appear first, with totals following in the background.
 - Fixed a server crash during SQL execution under `npm run dev`. Node's file watcher can no longer interfere with SQL requests, Overview checks or Table Advisor results.
 - **Table Advisor** shows schema findings immediately. Choose **Analyze data** for a full profile or sample up to 1,000 rows. Follow progress by column, cancel a running analysis and see when the table was last analyzed. Only a full profile earns a score.
 - **Overview** shows file information and object counts first, then loads table statistics and the schema map in the background. Use **Run integrity check** to check the file on demand. SQLite Hub remembers the last result and time for each database. Document Magic Snippets fetch metadata without scanning tables.

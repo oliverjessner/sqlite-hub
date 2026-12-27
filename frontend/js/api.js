@@ -627,11 +627,40 @@ export function getDataTable(tableName, options = {}) {
     params.set("filterColumn", filterColumn);
     params.set("filterOperator", String(options.filterOperator ?? "="));
     params.set("filterValue", filterValue);
+    if (options.stream) {
+      params.set("stream", "1");
+      if (options.connectionId) params.set("connectionId", options.connectionId);
+    }
   }
 
   const query = params.toString();
+  const path = `/api/data/${encodeURIComponent(tableName)}${query ? `?${query}` : ""}`;
+  if (params.has("stream")) return browsePage(path, options.signal);
+  return request(path, { signal: options.signal });
+}
 
-  return request(`/api/data/${encodeURIComponent(tableName)}${query ? `?${query}` : ""}`);
+async function browsePage(path, signal) {
+  const response = await fetchResponse(path, { signal });
+  // A server from before streaming returns the complete page as JSON.
+  if (!response.ok || response.headers.get("content-type")?.includes("application/json")) {
+    return parseResponse(response);
+  }
+  // Resolve as soon as the page arrives. The caller can render and navigate
+  // while the same response continues to deliver the matching and total counts.
+  return new Promise((resolve, reject) => {
+    let receivedPage = false;
+    const counts = readDataStream(response, signal, event => {
+      if (receivedPage || !Array.isArray(event?.page?.rows)) throw unexpectedResponse(response);
+      receivedPage = true;
+      resolve({ data: event.page, counts });
+    }).then(data => {
+      if (!receivedPage || !Number.isInteger(data.rowCount) || !Number.isInteger(data.totalRowCount) ||
+          !Number.isInteger(data.pageCount)) throw unexpectedResponse(response);
+      return { rowCount: data.rowCount, totalRowCount: data.totalRowCount, pageCount: data.pageCount };
+    });
+    // Failures before the page reject this request. Later failures belong to counts.
+    counts.catch(reject);
+  });
 }
 
 export function getTableAdvisorSchema(tableName) {
@@ -643,6 +672,13 @@ export async function analyzeTableAdvisor(tableName, body, { signal, onProgress 
     method: "POST", body, signal,
   });
   if (!response.ok) return parseResponse(response);
+  return readDataStream(response, signal, event => {
+    if (!event?.progress) throw unexpectedResponse(response);
+    onProgress(event.progress);
+  });
+}
+
+async function readDataStream(response, signal, onEvent) {
   if (!response.headers.get("content-type")?.includes("application/x-ndjson") || !response.body) {
     throw unexpectedResponse(response);
   }
@@ -660,12 +696,11 @@ export async function analyzeTableAdvisor(tableName, body, { signal, onProgress 
         const event = JSON.parse(line);
         if (event?.success === false) throw requestError(response, event.message, event.error, event.warnings);
         if (event?.success === true && event.data) return event.data;
-        if (!event?.progress) throw unexpectedResponse(response);
-        onProgress(event.progress);
+        onEvent(event);
       }
     }
   } catch (error) {
-    if (signal.aborted || error.diagnostics) throw error;
+    if (signal?.aborted || error.diagnostics) throw error;
     throw error instanceof SyntaxError ? unexpectedResponse(response) : networkError(response);
   } finally {
     await reader.cancel().catch(() => {});

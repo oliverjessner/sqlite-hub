@@ -140,6 +140,113 @@ function withDataWrite(connectionManager, operation) {
   }
 }
 
+function getTableData(db, tableName, options = {}, onPage = null) {
+  const allowedTableNames = getRawStructureEntries(db)
+    .filter((entry) => entry.type === "table")
+    .map((entry) => entry.name);
+  let safeTableName;
+
+  try {
+    safeTableName = ensureKnownIdentifier(tableName, allowedTableNames, "Table name");
+  } catch (error) {
+    if (error instanceof ValidationError) {
+      throw new NotFoundError(`Table not found: ${String(tableName ?? "")}`);
+    }
+
+    throw error;
+  }
+
+  const tableDetail = getTableDetail(db, safeTableName, { includeRowCount: !onPage });
+  const { limit, offset } = normalizePaginationOptions(options);
+  const sort = normalizeTableSort(tableDetail, options);
+  const filter = normalizeTableFilter(tableDetail, options);
+  const selectExpression =
+    tableDetail.identityStrategy?.type === "rowid" ? "rowid AS __rowid__, *" : "*";
+  const orderClause = buildTableOrderClause(tableDetail, sort);
+  const whereClause = filter ? `WHERE ${filter.clause}` : "";
+  const statement = db.prepare(
+    [
+      "SELECT",
+      selectExpression,
+      "FROM",
+      quoteIdentifier(safeTableName),
+      whereClause,
+      orderClause ? "ORDER BY" : "",
+      orderClause,
+      "LIMIT ? OFFSET ?",
+    ]
+      .filter(Boolean)
+      .join(" ")
+  );
+  const rawRows = statement.all(...(filter?.params ?? []), onPage ? limit + 1 : limit, offset);
+  const hasMore = rawRows.length > limit;
+  if (hasMore) rawRows.pop();
+  const columns = statement
+    .columns()
+    .map((column) => column.name)
+    .filter((columnName) => columnName !== "__rowid__");
+
+  const rows = serializeRows(rawRows).map((row) => {
+    const identity = buildRowIdentity(tableDetail, row);
+
+    if (Object.prototype.hasOwnProperty.call(row, "__rowid__")) {
+      delete row.__rowid__;
+    }
+
+    return {
+      ...row,
+      __identity: identity,
+    };
+  });
+
+  const page = {
+    name: tableDetail.name,
+    type: tableDetail.type,
+    tableKind: tableDetail.tableKind,
+    isVirtual: Boolean(tableDetail.isVirtual),
+    isShadow: Boolean(tableDetail.isShadow),
+    readOnly: Boolean(tableDetail.isShadow),
+    rowCount: null,
+    totalRowCount: null,
+    limit,
+    offset,
+    page: Math.floor(offset / limit) + 1,
+    pageCount: null,
+    columns,
+    columnMeta: tableDetail.columns,
+    foreignKeys: getBrowserForeignKeys(db, tableDetail.foreignKeys),
+    rows,
+    identityStrategy: tableDetail.identityStrategy,
+    notSafelyUpdatable: tableDetail.notSafelyUpdatable,
+    filter: filter
+      ? {
+          column: filter.column,
+          operator: filter.operator,
+          value: filter.value,
+          matchMode: filter.matchMode,
+        }
+      : null,
+    sort,
+  };
+  // An empty page beyond offset zero cannot tell us how many rows were skipped.
+  const returnedRows = rawRows.length;
+  const knownMatches = onPage && !hasMore && (offset === 0 || returnedRows > 0)
+    ? offset + returnedRows
+    : null;
+  const countSql = `SELECT COUNT(*) AS count FROM ${quoteIdentifier(safeTableName)}`;
+  function readCounts() {
+    const totalRowCount = onPage ? db.prepare(countSql).get().count : tableDetail.rowCount;
+    const rowCount = filter
+      ? knownMatches ?? db.prepare(`${countSql} ${whereClause}`).get(...filter.params).count
+      : totalRowCount ?? returnedRows;
+    return { rowCount, totalRowCount, pageCount: Math.max(1, Math.ceil(rowCount / limit)) };
+  }
+
+  // The caller holds the read transaction while the transport flushes the page.
+  if (onPage) return Promise.resolve(onPage({ ...page, hasMore })).then(readCounts);
+  return { ...page, ...readCounts() };
+}
+
 class DataBrowserService {
   constructor({ connectionManager }) {
     this.connectionManager = connectionManager;
@@ -167,101 +274,7 @@ class DataBrowserService {
   }
 
   getTableData(tableName, options = {}) {
-    const db = this.connectionManager.getActiveDatabase();
-    const allowedTableNames = getRawStructureEntries(db)
-      .filter((entry) => entry.type === "table")
-      .map((entry) => entry.name);
-    let safeTableName;
-
-    try {
-      safeTableName = ensureKnownIdentifier(tableName, allowedTableNames, "Table name");
-    } catch (error) {
-      if (error instanceof ValidationError) {
-        throw new NotFoundError(`Table not found: ${String(tableName ?? "")}`);
-      }
-
-      throw error;
-    }
-
-    const tableDetail = getTableDetail(db, safeTableName);
-    const { limit, offset } = normalizePaginationOptions(options);
-    const sort = normalizeTableSort(tableDetail, options);
-    const filter = normalizeTableFilter(tableDetail, options);
-    const selectExpression =
-      tableDetail.identityStrategy?.type === "rowid" ? "rowid AS __rowid__, *" : "*";
-    const orderClause = buildTableOrderClause(tableDetail, sort);
-    const whereClause = filter ? `WHERE ${filter.clause}` : "";
-    const statement = db.prepare(
-      [
-        "SELECT",
-        selectExpression,
-        "FROM",
-        quoteIdentifier(safeTableName),
-        whereClause,
-        orderClause ? "ORDER BY" : "",
-        orderClause,
-        "LIMIT ? OFFSET ?",
-      ]
-        .filter(Boolean)
-        .join(" ")
-    );
-    const rawRows = statement.all(...(filter?.params ?? []), limit, offset);
-    const columns = statement
-      .columns()
-      .map((column) => column.name)
-      .filter((columnName) => columnName !== "__rowid__");
-    const rowCount = filter
-      ? db
-          .prepare(
-            ["SELECT COUNT(*) AS count FROM", quoteIdentifier(safeTableName), whereClause]
-              .filter(Boolean)
-              .join(" ")
-          )
-          .get(...filter.params).count
-      : tableDetail.rowCount ?? rawRows.length;
-
-    const rows = serializeRows(rawRows).map((row) => {
-      const identity = buildRowIdentity(tableDetail, row);
-
-      if (Object.prototype.hasOwnProperty.call(row, "__rowid__")) {
-        delete row.__rowid__;
-      }
-
-      return {
-        ...row,
-        __identity: identity,
-      };
-    });
-
-    return {
-      name: tableDetail.name,
-      type: tableDetail.type,
-      tableKind: tableDetail.tableKind,
-      isVirtual: Boolean(tableDetail.isVirtual),
-      isShadow: Boolean(tableDetail.isShadow),
-      readOnly: Boolean(tableDetail.isShadow),
-      rowCount,
-      totalRowCount: tableDetail.rowCount,
-      limit,
-      offset,
-      page: Math.floor(offset / limit) + 1,
-      pageCount: Math.max(1, Math.ceil(rowCount / limit)),
-      columns,
-      columnMeta: tableDetail.columns,
-      foreignKeys: getBrowserForeignKeys(db, tableDetail.foreignKeys),
-      rows,
-      identityStrategy: tableDetail.identityStrategy,
-      notSafelyUpdatable: tableDetail.notSafelyUpdatable,
-      filter: filter
-        ? {
-            column: filter.column,
-            operator: filter.operator,
-            value: filter.value,
-            matchMode: filter.matchMode,
-          }
-        : null,
-      sort,
-    };
+    return getTableData(this.connectionManager.getActiveDatabase(), tableName, options);
   }
 
   getTableRow(tableName, payload = {}) {
@@ -675,4 +688,5 @@ class DataBrowserService {
 
 module.exports = {
   DataBrowserService,
+  getTableData,
 };

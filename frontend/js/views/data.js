@@ -520,6 +520,30 @@ function renderTableFilterBar(table, state, activeColumn) {
     ].join('');
 }
 
+function describePageRows(table, compact) {
+    const offset = table.offset ?? 0;
+    const length = table.rows?.length ?? 0;
+    if (!length) return 'No rows on this page';
+    const range = `${formatNumber(offset + 1)}-${formatNumber(offset + length)}`;
+    if (table.rowCount == null) return `Rows ${range}`;
+    const total = formatNumber(table.rowCount);
+    if (compact) return `${range} of ${total}`;
+    return `showing ${range} of ${total}${table.filter ? ' filtered' : ''} rows`;
+}
+
+export function browsePagination(browser) {
+    const { table, compact } = browser;
+    const page = table.page ?? browser.page ?? 1;
+    const pageCount = table.pageCount ?? (table.rowCount == null ? null : Math.max(1, Math.ceil(table.rowCount / (table.limit ?? 50))));
+    const pageText = pageCount == null ? `page ${formatNumber(page)}`
+        : `${compact ? '' : 'page '}${formatNumber(page)} / ${formatNumber(pageCount)}`;
+    const columns = compact ? '' : ` // columns ${formatNumber(table.columns?.length ?? 0)}`;
+    return {
+        page, pageText, rowsText: describePageRows(table, compact) + columns,
+        hasNext: pageCount == null ? table.hasMore === true : page < pageCount,
+    };
+}
+
 function renderTableSurface(state) {
     const table = state.dataBrowser.table;
 
@@ -653,11 +677,7 @@ function renderTableSurface(state) {
                   ...dataColumns,
               ]
             : dataColumns;
-    const totalRows = table.rowCount ?? 0;
-    const page = table.page ?? state.dataBrowser.page ?? 1;
-    const pageCount = table.pageCount ?? Math.max(1, Math.ceil(totalRows / (table.limit ?? 50)));
-    const fromRow = totalRows === 0 ? 0 : (table.offset ?? 0) + 1;
-    const toRow = totalRows === 0 ? 0 : Math.min((table.offset ?? 0) + (table.rows?.length ?? 0), totalRows);
+    const { page, pageText, rowsText, hasNext } = browsePagination(state.dataBrowser);
     const pageSizes = Object.freeze([25, 50, 100, 250]);
     const hasActiveFilter = Boolean(table.filter);
     const sheetTableWidth = sheetsMode
@@ -684,7 +704,7 @@ function renderTableSurface(state) {
                 'data-browser-row',
                 rowIndexOnPage % 2 === 0 ? 'data-browser-row--even' : 'data-browser-row--odd',
                 state.dataBrowser.selectedRowIndex === rowIndex ? 'is-selected' : '',
-                sheetsMode ? '' : 'cursor-pointer transition-colors',
+                sheetsMode || state.dataBrowser.tableLoading ? '' : 'cursor-pointer transition-colors',
             ]
                 .filter(Boolean)
                 .join(' ');
@@ -693,6 +713,7 @@ function renderTableSurface(state) {
             const rowIndex = indexedRows[rowIndexOnPage]?.index ?? rowIndexOnPage;
 
             if (sheetsMode) return '';
+            if (state.dataBrowser.tableLoading) return 'aria-disabled="true"';
             return `data-action="select-data-row" data-row-index="${rowIndex}" tabindex="${rowIndex === tabStop ? 0 : -1}"
                     aria-describedby="browse-row-keys" aria-controls="app-panel"`;
         },
@@ -701,11 +722,11 @@ function renderTableSurface(state) {
         ? [
               '<div class="flex min-h-[180px] items-center justify-center border-t border-outline-variant/10">',
               '<p class="font-mono text-[10px] uppercase tracking-[0.22em] text-on-surface-variant/40">',
-              hasActiveFilter ? 'NO_ROWS_MATCH_FILTER' : 'TABLE_IS_EMPTY',
+              !sheetsMode && rowOffset > 0 ? 'NO_ROWS_ON_THIS_PAGE'
+                  : hasActiveFilter ? 'NO_ROWS_MATCH_FILTER' : 'TABLE_IS_EMPTY',
               '</p></div>',
           ].join('')
         : '';
-    const filteredRowsText = hasActiveFilter ? ' filtered' : '';
     const compact = state.dataBrowser.compact;
     const currentPageSize = table.limit ?? state.dataBrowser.pageSize;
     const pageSizeControls = compact
@@ -744,14 +765,8 @@ function renderTableSurface(state) {
         ? ''
         : [
               '<footer class="data-pagination flex flex-wrap items-center justify-between gap-4 border-t border-outline-variant/10 bg-surface-container px-6 py-4">',
-              '<div class="text-[10px] font-mono uppercase tracking-[0.16em] text-on-surface-variant/55">',
-              compact ? '' : 'showing ',
-              escapeHtml(formatNumber(fromRow)),
-              '-',
-              escapeHtml(formatNumber(toRow)),
-              ' of ',
-              escapeHtml(formatNumber(totalRows)),
-              compact ? '' : `${filteredRowsText} rows // columns ${escapeHtml(formatNumber(table.columns?.length ?? 0))}`,
+              '<div data-page-rows class="text-[10px] font-mono uppercase tracking-[0.16em] text-on-surface-variant/55">',
+              escapeHtml(rowsText),
               '</div>',
               '<div class="data-pagination-controls flex flex-wrap items-center gap-4">',
               compact ? pageSizeControls : `
@@ -763,18 +778,15 @@ function renderTableSurface(state) {
               '<button class="standard-button" data-action="set-data-page" data-page="',
               page - 1,
               '" type="button" ',
-              page <= 1 ? 'disabled' : '',
+              state.dataBrowser.tableLoading || page <= 1 ? 'disabled' : '',
               '>Prev</button>',
               '<div class="data-page-number min-w-[7rem] text-center text-[10px] font-mono uppercase tracking-[0.16em] text-on-surface-variant/55">',
-              compact ? '' : 'page ',
-              escapeHtml(formatNumber(page)),
-              ' / ',
-              escapeHtml(formatNumber(pageCount)),
+              escapeHtml(pageText),
               '</div>',
               '<button class="standard-button" data-action="set-data-page" data-page="',
               page + 1,
               '" type="button" ',
-              page >= pageCount ? 'disabled' : '',
+              !state.dataBrowser.tableLoading && hasNext ? '' : 'disabled',
               '>Next</button>',
               '</div></div></footer>',
           ].join('');
@@ -783,6 +795,7 @@ function renderTableSurface(state) {
         '<div class="flex flex-1 min-h-0 flex-col bg-surface-container-lowest">',
         state.dataBrowser.mode === 'sheets' ? '' : renderTableFilterBar(table, state, activeColumn),
         '<div class="custom-scrollbar flex-1 overflow-auto" data-table-horizontal-scroll ',
+        !sheetsMode && state.dataBrowser.tableLoading ? 'aria-busy="true" ' : '',
         sheetsMode ? 'data-sheets-infinite-scroll tabindex="-1" ' : '',
         'data-table-scroll-key="data:',
         escapeHtml(table.name),

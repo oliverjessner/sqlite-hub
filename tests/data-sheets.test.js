@@ -228,6 +228,107 @@ test('Browse and Sheets describe the applied filter and sort, even with no match
   assert.match(renderModal(store.getState()), /all rows in the table/);
 });
 
+// Delay the counts independently of the page and let stale responses arrive
+// even after abort, so these checks do not depend on transport timing.
+async function streamedBrowse(t) {
+  const { store, service } = await fixture(t);
+  const fallback = global.fetch;
+  const streams = [];
+  global.fetch = async (url, init) => {
+    const params = new URL(url, 'http://test').searchParams;
+    if (!params.has('stream')) return fallback(url, init);
+    const data = service.getTableData('items', Object.fromEntries(params));
+    const { rowCount, totalRowCount, pageCount } = data;
+    const page = { ...data, rowCount: null, totalRowCount: null, pageCount: null, hasMore: false };
+    const body = new ReadableStream({
+      start(controller) {
+        const send = event => controller.enqueue(new TextEncoder().encode(JSON.stringify(event) + '\n'));
+        streams.push({
+          signal: init.signal, page: () => send({ page }),
+          finish(event = { success: true, data: { rowCount, totalRowCount, pageCount } }) {
+            send(event);
+            controller.close();
+            return new Promise(resolve => setImmediate(resolve));
+          },
+        });
+      },
+    });
+    return new Response(body, { headers: { 'Content-Type': 'application/x-ndjson' } });
+  };
+  await store.setDataSearchColumn('name');
+  return { store, streams, browser: () => store.getState().dataBrowser };
+}
+
+test('Browse publishes rows before counts and discards late results even during the typing pause', async t => {
+  const { store, streams, browser } = await streamedBrowse(t);
+  const first = store.setDataSearchQuery('a');
+  streams[0].page();
+  await first;
+  assert.equal(browser().tableLoading, false);
+  assert.equal(browser().table.countsPending, true);
+  assert.equal(browser().table.rowCount, null);
+  assert.equal(browser().table.rows.length, 2);
+
+  await store.setDataSearchQuery('Al', { debounce: true });
+  assert.ok(streams[0].signal.aborted);
+  store.selectDataRow(0);
+  await store.setDataPage(2);
+  assert.equal(browser().selectedRowIndex, null);
+  assert.equal(browser().page, 1);
+  assert.equal(streams.length, 1);
+  const second = store.setDataSearchQuery('Al');
+  const third = store.setDataSearchQuery('Beta');
+  assert.ok(streams[1].signal.aborted);
+  streams[2].page();
+  await third;
+  streams[1].page();
+  await second;
+  await Promise.all([streams[0].finish(), streams[1].finish()]);
+  assert.equal(browser().table.rowCount, null);
+  assert.deepEqual(browser().table.rows.map(row => row.name), ['Beta']);
+  store.selectDataRow(0);
+  await streams[2].finish();
+  assert.equal(browser().selectedRowIndex, 0);
+  assert.equal(browser().table.countsPending, false);
+  assert.equal(browser().table.rowCount, 1);
+  assert.equal(browser().table.totalRowCount, 2);
+});
+
+test('Browse keeps visible rows after a count failure and stops reading when the table changes', async t => {
+  const { store, streams, browser } = await streamedBrowse(t);
+  const first = store.setDataSearchQuery('Al');
+  streams[0].page();
+  await first;
+  await streams[0].finish({ success: false, error: { code: 'SQLITE_BUSY' }, message: 'Busy' });
+  assert.equal(browser().table.countsFailed, true);
+  assert.equal(browser().table.countsPending, false);
+  assert.equal(browser().table.rowCount, null);
+  assert.equal(browser().table.rows[0].name, 'Alpha');
+  const second = store.setDataSearchQuery('Beta');
+  streams[1].page();
+  await second;
+  await store.selectDataTable('other_items');
+  assert.ok(streams[1].signal.aborted);
+  await streams[1].finish();
+  assert.equal(browser().table.name, 'other_items');
+  assert.equal(browser().table.totalRowCount, 1);
+  assert.equal(browser().error, null);
+});
+
+test('a late Browse filter cannot retarget a delete confirmation to the new row at the same index', async t => {
+  const { store, requests } = await fixture(t);
+  await store.setDataSearchColumn('name');
+  store.selectDataRow(0);
+  store.openDeleteDataRowModal('0');
+  assert.equal(store.getState().modal.identity.values.id, 1);
+  await store.setDataSearchQuery('Beta');
+  store.selectDataRow(0);
+  assert.equal(store.getState().dataBrowser.table.rows[0].id, 2);
+  assert.equal(await store.submitDeleteRowConfirmation(), null);
+  assert.match(store.getState().modal.error.message, /selection changed/);
+  assert.equal(requests.some(request => request.method === 'DELETE'), false);
+});
+
 test('the scope escapes filter values and distinguishes text matching from numeric comparisons', async t => {
   const { store } = await fixture(t);
   const { renderTableScope } = await import(moduleUrl('components/tableScope.js'));
