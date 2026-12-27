@@ -72,6 +72,15 @@ function committedTitles(connection) {
   }
 }
 
+function tableHash(connection, name = "notes", mode = "browse") {
+  return `#/${mode}/${encodeURIComponent(name)}?connection=${encodeURIComponent(connection.id)}`;
+}
+
+function waitForTableUrl(page, connection, name, mode) {
+  const hash = tableHash(connection, name, mode);
+  return page.waitForURL(url => url.pathname === "/" && !url.search && url.hash === hash);
+}
+
 async function waitForSuccessfulPost(page, pathname) {
   const response = await page.waitForResponse(r =>
     r.request().method() === "POST" && new URL(r.url()).pathname === pathname);
@@ -232,7 +241,7 @@ test("database shortcuts keep the connection and Top Tables opens Browse by mous
   const row = page.locator("[data-top-tables] tbody tr").filter({ hasText: name });
   const records = page.locator('[data-action="select-data-row"]');
   async function checkBrowse() {
-    await page.waitForURL("**/#/browse");
+    await waitForTableUrl(page, sample, name);
     await page.locator("[data-table-scope]").getByText(name, { exact: true }).waitFor();
     await records.getByText("First sale", { exact: true }).waitFor();
   }
@@ -260,7 +269,7 @@ test("database shortcuts keep the connection and Top Tables opens Browse by mous
   await records.getByText("Other table", { exact: true }).waitFor();
   await overview.click();
   const link = row.locator("a");
-  assert.equal(await link.getAttribute("href"), `#/data/${encodeURIComponent(name)}`);
+  assert.equal(await link.getAttribute("href"), tableHash(sample, name));
   await link.focus();
   await page.keyboard.press("Enter");
   await checkBrowse();
@@ -268,8 +277,74 @@ test("database shortcuts keep the connection and Top Tables opens Browse by mous
   assert.equal(connectionManager.getActiveConnection().id, sample.id);
 });
 
+for (const mode of ["browse", "sheets"]) {
+  test(`${mode} restores the selected table and connection from the URL after reload`, async t => {
+    const { page, editor, sample, connectionManager } = await openEditor(t);
+    const name = "sales #1 / EU & UK?";
+    connectionManager.getActiveDatabase().exec(`
+      INSERT INTO notes (title) VALUES ('Initial table');
+      CREATE TABLE "${name}" (id INTEGER PRIMARY KEY, title TEXT);
+      INSERT INTO "${name}" (title) VALUES ('Selected table');
+    `);
+    const rows = page.locator(mode === "browse" ? '[data-action="select-data-row"]' : '[data-sheet-cell]');
+    async function checkSelection() {
+      await waitForTableUrl(page, sample, name, mode);
+      await page.locator("[data-table-scope]").getByText(name, { exact: true }).waitFor();
+      await rows.getByText("Selected table", { exact: true }).waitFor();
+    }
+
+    await editor.waitFor();
+    await page.goto(new URL(`#/${mode}`, page.url()).href);
+    await rows.getByText("Initial table", { exact: true }).waitFor();
+    await waitForTableUrl(page, sample, "notes", mode);
+    await page.locator(`[data-data-table-name="${name}"]`).click();
+    await checkSelection();
+    await page.reload();
+    await checkSelection();
+
+    if (mode === "browse") {
+      await page.goto(new URL("#/data/notes", page.url()).href);
+      await waitForTableUrl(page, sample);
+      await rows.getByText("Initial table", { exact: true }).waitFor();
+    }
+  });
+}
+
+test("a Sheets link to another connection waits for confirmation before reading the table", async t => {
+  const { page, editor, sample, other, connectionManager } = await openEditor(t, { withSecondConnection: true });
+  connectionManager.getActiveDatabase().exec("INSERT INTO notes (title) VALUES ('Original database')");
+  await editor.waitFor();
+  const switches = [];
+  const reads = [];
+  page.on("request", request => {
+    const { pathname } = new URL(request.url());
+    if (pathname === "/api/data/notes") reads.push(connectionManager.getActiveConnection().id);
+    if (request.method() === "POST" && /^\/api\/connections\/(select-active|open)$/.test(pathname)) switches.push(pathname);
+  });
+  const target = tableHash(other, "notes", "sheets");
+  await page.goto(new URL(target, page.url()).href);
+  const confirm = page.locator('[data-action="switch-data-connection"]');
+  await confirm.waitFor();
+  assert.equal(new URL(page.url()).hash, target);
+  assert.equal(connectionManager.getActiveConnection().id, sample.id);
+  assert.deepEqual(switches, []);
+  assert.deepEqual(reads, []);
+  assert.equal(await page.locator('[data-sheet-cell], [data-action="select-data-row"]').count(), 0);
+
+  const [response] = await Promise.all([
+    waitForSuccessfulPost(page, "/api/connections/select-active"),
+    confirm.click(),
+  ]);
+  assert.equal(response.request().postDataJSON().id, other.id);
+  await page.locator('[data-sheet-cell][data-column-name="title"]').getByText("Other database", { exact: true }).waitFor();
+  await waitForTableUrl(page, other, "notes", "sheets");
+  assert.equal(connectionManager.getActiveConnection().id, other.id);
+  assert.deepEqual(switches, ["/api/connections/select-active"]);
+  assert.ok(reads.length && reads.every(id => id === other.id));
+});
+
 test("the SQL editor preserves drafts and history on reload and shows committed rows in Browse", async t => {
-  const { page, editor, results, execute } = await openEditor(t);
+  const { page, editor, results, execute, sample } = await openEditor(t);
   await execute("INSERT INTO notes (title) VALUES ('Morning walk'); SELECT title FROM notes;");
   await results.click();
   await page.getByRole("cell", { name: "Morning walk", exact: true }).waitFor();
@@ -281,7 +356,7 @@ test("the SQL editor preserves drafts and history on reload and shows committed 
   assert.equal(await editor.inputValue(), draft);
   await page.locator(".query-history-sql-preview").filter({ hasText: "Morning walk" }).waitFor();
   await page.locator('nav a[data-group="data"]').click();
-  await page.waitForURL("**/#/browse");
+  await waitForTableUrl(page, sample);
   await page.locator('[data-action="select-data-row"]').getByText("Morning walk", { exact: true }).waitFor();
   await page.locator('nav a[href="#/editor"]').click();
   assert.equal(await editor.inputValue(), draft);
@@ -345,13 +420,13 @@ test("the Workspace arrow toggles without navigation and its link reopens the la
   assert.ok(await page.locator(".sidebar-footer-card").evaluate(card => card.getBoundingClientRect().bottom <= innerHeight));
 });
 
-async function openNotesInSqlEditor(page) {
+async function openNotesInSqlEditor(page, sample) {
   const executions = [];
   page.on("request", request => {
     if (new URL(request.url()).pathname === "/api/sql/execute") executions.push(request.postData());
   });
   await page.locator('nav a[data-group="data"]').click();
-  await page.waitForURL("**/#/browse");
+  await waitForTableUrl(page, sample);
   await page.locator('summary[title="Open notes"]').click();
   await page.locator('[data-action="open-table-in-sql-editor"][data-table-name="notes"]').click();
   await page.waitForURL("**/#/editor");
@@ -384,7 +459,7 @@ test("opening a table preserves SQL drafts, tab titles and the selected tab acro
   }
 
   await editor.fill(draft);
-  const executions = await openNotesInSqlEditor(page);
+  const executions = await openNotesInSqlEditor(page, sample);
   await checkSampleTabs(1);
   await page.reload();
   await checkSampleTabs(1);
@@ -408,12 +483,12 @@ test("opening a table preserves SQL drafts, tab titles and the selected tab acro
 });
 
 test("opening a table from Browse reuses the empty SQL tab", async t => {
-  const { page, editor } = await openEditor(t);
+  const { page, editor, sample } = await openEditor(t);
   const tabs = page.locator('[data-action="select-editor-query-tab"]');
   assert.equal(await editor.inputValue(), "");
   const id = await tabs.getAttribute("data-tab-id");
   assert.ok(id);
-  const executions = await openNotesInSqlEditor(page);
+  const executions = await openNotesInSqlEditor(page, sample);
   assert.equal(await editor.inputValue(), 'SELECT * FROM "notes";');
   assert.equal(await tabs.count(), 1);
   assert.equal(await tabs.getAttribute("data-tab-id"), id);
@@ -473,7 +548,7 @@ test("displayed query CSV follows the visible sort order without re-running unch
 });
 
 test("Browse exports all filtered rows in order and Sheets shows and clears the same filter", async t => {
-  const { page, editor, connectionManager } = await openEditor(t);
+  const { page, editor, connectionManager, sample } = await openEditor(t);
   connectionManager.getActiveDatabase().exec(`
     WITH RECURSIVE seq(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM seq WHERE id < 51)
     INSERT INTO notes (id, title) SELECT id, 'keep-' || id FROM seq;
@@ -501,6 +576,7 @@ test("Browse exports all filtered rows in order and Sheets shows and clears the 
   await rows.first().getByText("keep-51", { exact: true }).waitFor();
   assert.equal(await rows.count(), 50);
   await checkFilter(scope);
+  await waitForTableUrl(page, sample);
 
   await page.locator('[data-action="open-data-export-modal"]').click();
   await checkFilter(page.locator("[data-data-export-scope]"));
@@ -514,6 +590,7 @@ test("Browse exports all filtered rows in order and Sheets shows and clears the 
   await titles.first().getByText("keep-51", { exact: true }).waitFor();
   assert.equal(await titles.count(), 51);
   await checkFilter(scope);
+  await waitForTableUrl(page, sample, "notes", "sheets");
   await page.locator('[data-action="clear-data-filter"]').click();
   await titles.first().getByText("outside", { exact: true }).waitFor();
   assert.equal(await titles.count(), 52);
@@ -694,7 +771,7 @@ async function openDocuments(t, options) {
 }
 
 test("Documents saves immediately when selecting another document or leaving for Browse", async t => {
-  const { page, first, second, content, secondDocument, browse, waitForDocument, savedContent } = await openDocuments(t);
+  const { page, sample, first, second, content, secondDocument, browse, waitForDocument, savedContent } = await openDocuments(t);
   await content.fill("First edit");
   await secondDocument.click();
   await waitForDocument(second);
@@ -702,14 +779,14 @@ test("Documents saves immediately when selecting another document or leaving for
 
   await content.fill("Second edit");
   await browse.click();
-  await page.waitForURL("**/#/browse");
+  await waitForTableUrl(page, sample);
   await content.waitFor({ state: "detached" });
   assert.equal(await savedContent(second), "Second edit");
 });
 
 for (const action of ["Retry", "Discard Changes"]) {
   test(`a document save failure keeps the draft on screen until ${action} resumes navigation`, async t => {
-    const { page, first, second, content, secondDocument, browse, waitForDocument, savedContent } = await openDocuments(t);
+    const { page, sample, first, second, content, secondDocument, browse, waitForDocument, savedContent } = await openDocuments(t);
     const draft = "Unsaved work";
     const attempts = [];
     await page.route(`**/api/documents/${first.id}`, route => {
@@ -738,7 +815,7 @@ for (const action of ["Retry", "Discard Changes"]) {
       assert.equal(await savedContent(first), draft);
     } else {
       await discard.click();
-      await page.waitForURL("**/#/browse");
+      await waitForTableUrl(page, sample);
       await content.waitFor({ state: "detached" });
       assert.deepEqual(attempts, [draft]);
       assert.equal(await savedContent(first), first.content);
@@ -1013,7 +1090,7 @@ test("the open transaction survives reload and the editor keeps its draft across
 
 test("Query and Browse exports warn while the editor has uncommitted changes", async t => {
   const session = await openEditor(t);
-  const { page, editor } = session;
+  const { page, editor, sample } = session;
   const warning = page.locator("#modal-root [data-transaction-export-warning]");
   const cancel = page.locator('[data-export-modal] [data-action="close-modal"]');
   await beginTransaction(session);
@@ -1025,7 +1102,7 @@ test("Query and Browse exports warn while the editor has uncommitted changes", a
   await warning.waitFor({ state: "detached" });
 
   await page.locator('nav a[data-group="data"]').click();
-  await page.waitForURL("**/#/browse");
+  await waitForTableUrl(page, sample);
   await page.locator('[data-action="open-data-export-modal"]').click();
   await warning.waitFor();
   assert.match(await warning.innerText(), /uncommitted/i);

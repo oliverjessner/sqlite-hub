@@ -6,6 +6,18 @@ function decodeRouteValue(value) {
     }
 }
 
+export function dataTablePath(mode, tableName, connectionId) {
+    const root = mode === 'sheets' ? '/sheets' : '/browse';
+    if (!tableName) return root;
+    const query = connectionId == null ? '' : `?connection=${encodeURIComponent(connectionId)}`;
+    return `${root}/${encodeURIComponent(tableName)}${query}`;
+}
+
+export function dataConnectionMismatch(route, active) {
+    const id = route?.params?.connectionId;
+    return route?.name === 'data' && id != null && id !== active?.id;
+}
+
 export function parseHash(hash = window.location.hash) {
     const normalized = hash.startsWith('#') ? hash.slice(1) : hash;
     const queryIndex = normalized.indexOf('?');
@@ -62,26 +74,23 @@ export function parseHash(hash = window.location.hash) {
             return { name: 'editor', path: '/editor', params: {} };
         case 'browse':
         case 'sheets':
+        case 'data': {
+            const mode = segments[0] === 'sheets' ? 'sheets' : 'browse';
+            const tableName = segments[1] ? decodeRouteValue(segments[1]) : null;
+            const query = new URLSearchParams(queryWithFragment.split('#')[0]);
+            const connectionId = tableName ? query.get('connection') : null;
             return {
                 name: 'data',
-                path: `/${segments[0]}`,
+                path: dataTablePath(mode, tableName, connectionId),
                 params: {
-                    tableName: null,
-                    mode: segments[0],
-                    rowPrimaryKey: null,
+                    tableName,
+                    mode,
+                    connectionId,
+                    // Legacy row bookmarks open the drawer once. Never copy a key into a new link.
+                    rowPrimaryKey: segments[0] === 'data' ? decodedRouteFragment : null,
                 },
             };
-        case 'data':
-            // Legacy Data URLs remain readable for existing bookmarks and row deep links.
-            return {
-                name: 'data',
-                path: '/browse',
-                params: {
-                    tableName: segments[1] ? decodeRouteValue(segments[1]) : null,
-                    mode: 'browse',
-                    rowPrimaryKey: decodedRouteFragment,
-                },
-            };
+        }
         case 'structure':
             return {
                 name: 'structure',
@@ -137,14 +146,9 @@ export function createRouter(onRouteChange, beforeRouteChange) {
             window.history.replaceState(null, '', hash);
         }
         const route = parseHash(hash);
-        const isLegacyDataRoute = /^#\/data(?:\/|#|\?|$)/.test(hash);
-
-        if (isLegacyDataRoute) {
-            window.history.replaceState(null, '', '#/browse');
-        }
-
         if (route.name !== 'logs') {
-            lastMenuHash = isLegacyDataRoute ? '#/browse' : hash;
+            lastMenuHash = route.name === 'data' ? `#${route.path}` : hash;
+            if (hash !== lastMenuHash) window.history.replaceState(null, '', lastMenuHash);
         }
         onRouteChange(route);
     };
@@ -159,6 +163,15 @@ export function createRouter(onRouteChange, beforeRouteChange) {
             }
 
             handleRouteChange();
+        },
+        syncDataRoute(route) {
+            // A selection changes the current entry without another route load.
+            // A pending hashchange (including Back/Forward) owns the next entry.
+            if (route.name !== 'data' || !route.params?.tableName || !route.params.connectionId) return;
+            const hash = `#${route.path}`;
+            if (hash === lastMenuHash || window.location.hash !== lastMenuHash) return;
+            lastMenuHash = hash;
+            window.history.replaceState(null, '', hash);
         },
         navigate(path) {
             const nextHash = path.startsWith('#') ? path : `#${path}`;

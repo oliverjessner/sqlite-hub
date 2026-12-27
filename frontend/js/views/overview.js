@@ -1,4 +1,5 @@
 import { renderMetricCard } from "../components/metricCard.js";
+import { dataTablePath } from "../router.js";
 import { formatStorageSize, renderDatabaseSizes } from "../components/databaseStorage.js";
 import { renderPageHeader } from "../components/pageHeader.js";
 import { renderStatusBadge } from "../components/badges.js";
@@ -53,7 +54,7 @@ function renderOverviewMetrics(overview) {
   `;
 }
 
-function renderTopTables(overview) {
+function renderTopTables(overview, connectionId) {
   const sizeMap = new Map(
     (overview.topTablesByEstimatedSize ?? []).map((entry) => [entry.name, entry.sizeBytes])
   );
@@ -84,7 +85,7 @@ function renderTopTables(overview) {
                     } border-b border-outline-variant/5"
                   >
                     <td class="p-4 text-primary-container">
-                      <a href="#/data/${encodeURIComponent(table.name)}"
+                      <a href="#${dataTablePath('browse', table.name, connectionId)}"
                          aria-label="Open ${escapeHtml(table.name)} in Browse">${escapeHtml(table.name)}</a>
                     </td>
                     <td class="p-4">${escapeHtml(formatNumber(table.rowCount ?? 0))}</td>
@@ -376,7 +377,7 @@ export function renderOverviewView(state) {
                       ${renderOverviewMetrics(overview)}
                       <div class="grid grid-cols-1 gap-6 xl:grid-cols-3">
                         <div class="space-y-6 xl:col-span-2">
-                          ${renderTopTables(overview)}
+                          ${renderTopTables(overview, state.connections.active?.id)}
                           ${renderSchemaMapPreview(overview)}
                         </div>
                         <div class="space-y-6">

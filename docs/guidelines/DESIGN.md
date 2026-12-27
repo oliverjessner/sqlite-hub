@@ -148,6 +148,7 @@ All app modals use the shared shell in `frontend/js/components/modal.js` through
 
 ## Browse and Sheets
 
+- Keep the view, exact table name and local connection ID in the URL. Exclude file paths, filters and row values. Ask before switching databases for a table link. If the table is missing, show the table list and explain which table could not be opened.
 - Keep the table name, row count, active filter and sort order visible above the grid in both views. Use the applied filter returned by SQLite Hub, including the distinction between **contains** and **equals**.
 - **Clear filter** keeps the sort order and starts at the first page. Leave unsaved cell edits intact.
 - In Sheets, use a link icon for foreign keys. Show each referenced table and column in the tooltip and accessible label. Use a lock for column-wide restrictions and show both icons when both apply. Restrictions on individual values, such as BLOBs, belong on the cell.

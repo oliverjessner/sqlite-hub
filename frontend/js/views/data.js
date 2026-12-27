@@ -7,6 +7,7 @@ import { renderWorkspaceOpenDropdown } from '../components/workspaceOpenDropdown
 import { escapeHtml, formatCellValue, formatNumber, isBlobPreview, truncateMiddle } from '../utils/format.js';
 import { detectEmailValue } from '../utils/emailPreview.js';
 import { compactPathForDisplay, detectFilePathValue } from '../utils/filePathPreview.js';
+import { dataConnectionMismatch } from '../router.js';
 
 function getSelectedRow(state) {
     if (state.dataBrowser.selectedRow) {
@@ -875,7 +876,39 @@ export function renderDataRowEditorPanel(state) {
     });
 }
 
+function renderConnectionChoice(state) {
+    const { connectionId, tableName, mode } = state.route.params;
+    const { recent, loading, error } = state.connections;
+    const target = recent.find(item => item.id === connectionId);
+    const view = mode === 'sheets' ? 'Sheets' : 'Browse';
+    const message = target
+        ? `Switch to “${target.label || target.path}” to open “${tableName}” in ${view}.`
+        : `The database linked to “${tableName}” is unavailable. Open it from Connections and retry the link.`;
+
+    return {
+        main: `
+          <section class="view-surface h-full overflow-auto p-8">
+            <div class="shell-section mx-auto max-w-xl space-y-4 p-6">
+              <h1 class="font-body text-xl font-black text-primary-container">
+                ${target ? 'Switch database?' : 'Database unavailable'}
+              </h1>
+              <p class="break-words text-sm">${escapeHtml(message)}</p>
+              ${target?.path && target.label ? `<p class="break-all font-mono text-xs">${escapeHtml(target.path)}</p>` : ''}
+              ${error ? `<p role="alert" class="text-sm text-error">${escapeHtml(error.message)}</p>` : ''}
+              <div class="flex flex-wrap gap-3">
+                ${target ? `<button class="signature-button" type="button" data-action="switch-data-connection"
+                    ${loading ? 'disabled' : ''}>Switch Database</button>` : ''}
+                <a class="standard-button" href="#/connections">Connections</a>
+              </div>
+            </div>
+          </section>
+        `,
+        panel: '',
+    };
+}
+
 export function renderDataView(state) {
+    if (dataConnectionMismatch(state.route, state.connections?.active)) return renderConnectionChoice(state);
     const tablesVisible = state.dataBrowser.tablesVisible !== false;
 
     return {

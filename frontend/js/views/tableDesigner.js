@@ -5,6 +5,7 @@ import { renderTableDesignerSqlPreview } from "../components/tableDesignerSqlPre
 import { renderDropdownButton } from "../components/dropdownButton.js";
 import { renderWorkspaceOpenDropdown } from "../components/workspaceOpenDropdown.js";
 import { escapeHtml } from "../utils/format.js";
+import { dataTablePath } from "../router.js";
 
 function renderRouteError(error) {
   if (!error) {
@@ -91,7 +92,7 @@ function renderWorkspaceToolbar(state) {
               icon: "table_rows",
               key: "data",
               label: "Tables",
-              target: name => `/data/${encodeURIComponent(name)}`,
+              target: name => dataTablePath('browse', name, state.connections?.active?.id),
             },
             {
               icon: "account_tree",

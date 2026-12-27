@@ -4,6 +4,7 @@ import { renderDropdownButton } from '../components/dropdownButton.js';
 import { renderGenerateTypesDropdown } from '../components/generateTypesDropdown.js';
 import { renderWorkspaceOpenDropdown } from '../components/workspaceOpenDropdown.js';
 import { escapeHtml, formatNumber } from '../utils/format.js';
+import { dataTablePath } from '../router.js';
 
 function renderEntryGroup(title, entries, activeName, options = {}) {
     const { compact = false, showMeta = true, emptyMessage = null } = options;
@@ -216,7 +217,7 @@ function renderObjectInspector(detail) {
   `;
 }
 
-function renderGraphSurface(structure, selectedName, detail, detailLoading, tablesVisible = true) {
+function renderGraphSurface(structure, selectedName, detail, detailLoading, tablesVisible, connectionId) {
     const graph = structure?.graph ?? { tables: [], relationshipCount: 0 };
     const selectedGraphTable =
         graph.tables?.find(table => table.name === selectedName && table.type === 'table') ?? null;
@@ -251,7 +252,7 @@ function renderGraphSurface(structure, selectedName, detail, detailLoading, tabl
                       icon: 'table_rows',
                       key: 'data',
                       label: 'Tables',
-                      target: tableName => `/data/${encodeURIComponent(tableName)}`,
+                      target: tableName => dataTablePath('browse', tableName, connectionId),
                   },
                   {
                       icon: 'table_chart',
@@ -443,6 +444,7 @@ export function renderStructureView(state) {
                             detail,
                             state.structure.detailLoading,
                             tablesVisible,
+                            state.connections?.active?.id,
                         )}
                       </div>
                     `

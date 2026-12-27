@@ -102,6 +102,8 @@ For each table, SQLite Hub calculates a score, lists findings by severity, shows
 
 [![SQLite Hub data browser](./frontend/assets/mockups/browse_1.webp)](./frontend/assets/mockups/browse_1.webp)
 
+Selecting a table in **Browse** or **Sheets** updates the address so you can reload or bookmark that table. The link includes the view, table name and local connection ID. File paths and filters stay out of the link. If another database is active, choose **Switch Database** to open the linked table. Older `#/data/…` bookmarks still work with the active database.
+
 Browse is the focused database view for scanning rows, filtering and sorting columns, opening the row editor, moving through pages, and exporting full tables as CSV, TSV, Markdown, JSON, or Parquet. Virtual and shadow tables are tagged in the table list, and shadow tables open read-only.
 
 Sheets provides a spreadsheet-like view at `#/sheets`. It loads more rows automatically while you scroll, keeps column headers and row numbers visible, and lets you edit writable cells directly. Primary-key and foreign-key columns show a lock in the header. Each column has a settings menu for sorting, inserting a column to either side, renaming, and deleting; column widths can be changed by dragging and are saved per database and table. At the end of a fully loaded table, **Add row** inserts a row using the table's SQLite defaults.

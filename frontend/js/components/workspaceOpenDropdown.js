@@ -36,7 +36,7 @@ export function renderWorkspaceOpenDropdown({
       disabled: disabled || !safeTableName,
       icon: destination.icon,
       label: destination.label,
-      target: destination.target(safeTableName),
+      target: destination.target(destination.key === "data" ? tableName : safeTableName),
       tableName: safeTableName,
     });
   });

@@ -6,7 +6,7 @@ test("Top Tables provides a single Browse link per row and preserves special cha
   const { parseHash } = await import("../frontend/js/router.js");
   const names = ['Sales / #1? <EU> & "UK"', "50% #/ Frühjahr", "Asia%2FAfrica"];
   const { main } = renderOverviewView({
-    connections: { active: { label: "Demo", path: "/local/demo.db" } },
+    connections: { active: { id: "conn_demo", label: "Demo", path: "/local/demo.db" } },
     overview: { data: { topTablesByRowCount: names.map(name => ({ name, rowCount: 1, indexCount: 0 })) } },
   });
   const table = main.match(/<table data-top-tables[\s\S]*?<\/table>/)[0];
@@ -18,6 +18,7 @@ test("Top Tables provides a single Browse link per row and preserves special cha
     const route = parseHash(href);
     assert.equal(route.name, "data");
     assert.equal(route.params.mode, "browse");
+    assert.equal(route.params.connectionId, "conn_demo");
     assert.equal(route.params.tableName, names[index]);
     assert.equal(route.params.rowPrimaryKey, null);
   }

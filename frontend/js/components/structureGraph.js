@@ -1,4 +1,5 @@
 import { clearStructureSelection, showToast } from '../store.js';
+import { dataTablePath } from '../router.js';
 import { replaceChildrenFromRenderedMarkup } from '../utils/dom.js';
 import { escapeHtml, formatNumber } from '../utils/format.js';
 
@@ -1564,7 +1565,7 @@ export function setupToolbar(cy) {
                 break;
             case 'open-data':
                 if (currentGraph?.selectedTableName) {
-                    window.location.hash = `#/data/${encodeURIComponent(currentGraph.selectedTableName)}`;
+                    window.location.hash = dataTablePath('browse', currentGraph.selectedTableName, currentGraph.connectionId);
                 }
                 break;
             case 'toggle-inspector':
@@ -1638,6 +1639,7 @@ export async function mountStructureGraph(snapshot) {
     const cy = createCytoscapeInstance(canvas, buildGraphElements(schema));
 
     currentGraph = {
+        connectionId: snapshot.connections?.active?.id,
         root,
         canvas,
         canvasShell: canvasShell instanceof HTMLElement ? canvasShell : null,
