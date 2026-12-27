@@ -3,7 +3,7 @@ import { dataTablePath } from "../router.js";
 import { formatStorageSize, renderDatabaseSizes } from "../components/databaseStorage.js";
 import { renderPageHeader } from "../components/pageHeader.js";
 import { renderStatusBadge } from "../components/badges.js";
-import { escapeHtml, formatBytes, formatDateTime, formatNumber } from "../utils/format.js";
+import { escapeHtml, formatDateTime, formatNumber } from "../utils/format.js";
 
 function renderMissingDatabase() {
   return `
@@ -19,6 +19,10 @@ function renderMissingDatabase() {
   `;
 }
 
+function formatCount(value) {
+  return Number.isFinite(value) ? formatNumber(value) : "Unknown";
+}
+
 function renderOverviewMetrics(overview) {
   const logical = `Logical size ${formatStorageSize(overview.estimatedSizeBytes)}`;
   const wal = overview.sqlite?.journalMode?.toLowerCase() === "wal";
@@ -32,13 +36,13 @@ function renderOverviewMetrics(overview) {
     },
     {
       label: "Tables",
-      value: formatNumber(overview.counts?.tables ?? 0),
-      subtext: `${formatNumber(overview.counts?.views ?? 0)} views`,
+      value: formatCount(overview.counts?.tables),
+      subtext: `Views ${formatCount(overview.counts?.views)}`,
     },
     {
       label: "Indexes",
-      value: formatNumber(overview.counts?.indexes ?? 0),
-      subtext: `${formatNumber(overview.counts?.triggers ?? 0)} triggers`,
+      value: formatCount(overview.counts?.indexes),
+      subtext: `Triggers ${formatCount(overview.counts?.triggers)}`,
     },
     {
       label: "Journal Mode",
@@ -76,7 +80,7 @@ function renderTopTables(overview, connectionId) {
             </tr>
           </thead>
           <tbody>
-            ${(overview.topTablesByRowCount ?? [])
+            ${overview.topTablesByRowCount
               .map(
                 (table, index) => `
                   <tr
@@ -88,10 +92,10 @@ function renderTopTables(overview, connectionId) {
                       <a href="#${dataTablePath('browse', table.name, connectionId)}"
                          aria-label="Open ${escapeHtml(table.name)} in Browse">${escapeHtml(table.name)}</a>
                     </td>
-                    <td class="p-4">${escapeHtml(formatNumber(table.rowCount ?? 0))}</td>
-                    <td class="p-4">${escapeHtml(formatNumber(table.indexCount ?? 0))}</td>
+                    <td class="p-4">${formatCount(table.rowCount)}</td>
+                    <td class="p-4">${formatCount(table.indexCount)}</td>
                     <td class="p-4">${escapeHtml(
-                      sizeMap.has(table.name) ? formatBytes(sizeMap.get(table.name)) : "n/a"
+                      sizeMap.has(table.name) ? formatStorageSize(sizeMap.get(table.name)) : "n/a"
                     )}</td>
                   </tr>
                 `
@@ -100,6 +104,9 @@ function renderTopTables(overview, connectionId) {
           </tbody>
         </table>
       </div>
+      ${(overview.warnings ?? []).map(warning => `
+        <p class="break-words px-4 py-2 text-xs text-on-surface-variant">${escapeHtml(warning)}</p>
+      `).join("")}
     </section>
   `;
 }
@@ -110,10 +117,12 @@ function renderOperationalSurface(overview) {
     `PATH: ${overview.file?.path ?? "n/a"}`,
     `LAST_MODIFIED: ${overview.file?.lastModifiedAt ? formatDateTime(overview.file.lastModifiedAt) : "Unknown"}`,
     `SQLITE_VERSION: ${overview.sqlite?.version ?? "n/a"}`,
-    `PAGE_COUNT: ${pageCount == null ? "Unknown" : formatNumber(pageCount)}`,
-    `PAGE_SIZE: ${pageSize == null ? "Unknown" : formatNumber(pageSize) + " bytes"}`,
-    `FREELIST_COUNT: ${freelistCount == null ? "Unknown" : formatNumber(freelistCount)}`,
+    `PAGE_COUNT: ${formatCount(pageCount)}`,
+    `PAGE_SIZE: ${Number.isFinite(pageSize) ? formatNumber(pageSize) + " bytes" : "Unknown"}`,
+    `FREELIST_COUNT: ${formatCount(freelistCount)}`,
     `ENCODING: ${overview.sqlite?.encoding ?? "n/a"}`,
+    `USER_VERSION: ${overview.sqlite?.userVersion ?? "Unknown"}`,
+    `SCHEMA_VERSION: ${overview.sqlite?.schemaVersion ?? "Unknown"}`,
   ];
 
   return `
@@ -159,11 +168,11 @@ function pluralize(count, singular, plural = `${singular}s`) {
   return Number(count) === 1 ? singular : plural;
 }
 
-function getSchemaMapNarrative(preview) {
-  const relationshipCount = Number(preview.relationshipCount ?? 0);
-  const fkClusters = Number(preview.fkClusters ?? 0);
-  const isolatedTables = Number(preview.isolatedTables ?? 0);
-  const connectedTables = Math.max(0, Number(preview.tableCount ?? 0) - isolatedTables);
+function getSchemaMapNarrative({ relationshipCount, fkClusters, isolatedTables, tableCount }) {
+  if (![relationshipCount, fkClusters, isolatedTables, tableCount].every(Number.isFinite)) {
+    return { title: "Schema overview", body: "Some relationship counts are unavailable." };
+  }
+  const connectedTables = Math.max(0, tableCount - isolatedTables);
 
   if (relationshipCount === 0 || fkClusters === 0) {
     return {
@@ -196,19 +205,12 @@ function getSchemaMapNarrative(preview) {
   };
 }
 
-function renderSchemaMapPreview(overview) {
-  const preview = overview.schemaMap ?? {
-    tableCount: overview.counts?.tables ?? 0,
-    indexCount: overview.counts?.indexes ?? 0,
-    relationshipCount: 0,
-    fkClusters: 0,
-    isolatedTables: 0,
-  };
+function renderSchemaMapPreview(preview) {
   const narrative = getSchemaMapNarrative(preview);
   const stats = [
-    { label: "FK Links", value: formatNumber(preview.relationshipCount) },
-    { label: "FK Clusters", value: formatNumber(preview.fkClusters) },
-    { label: "Isolated Tables", value: formatNumber(preview.isolatedTables) },
+    { label: "FK Links", value: formatCount(preview.relationshipCount) },
+    { label: "FK Clusters", value: formatCount(preview.fkClusters) },
+    { label: "Isolated Tables", value: formatCount(preview.isolatedTables) },
   ];
 
   return `
@@ -291,32 +293,67 @@ function renderSchemaMapPreview(overview) {
   `;
 }
 
-function renderIntegrityCard(overview, readOnly) {
-  return `
-    <section class="shell-section relative overflow-hidden bg-[radial-gradient(circle_at_top_right,rgba(252,227,0,0.14),transparent_30%),linear-gradient(135deg,#1c1b1b,#0e0e0e)]">
-      <div class="flex items-center justify-between border-b border-outline-variant/10 bg-surface-container-highest/60 px-4 py-2">
-        <span class="text-[10px] font-bold uppercase tracking-[0.25em]">Integrity Status</span>
-        <span class="material-symbols-outlined text-xs text-on-surface-variant">security</span>
+function renderOverviewDetails(overview, { detailsLoading, detailsError }, connectionId) {
+  if (detailsLoading) {
+    return `
+      <div class="shell-section flex items-center gap-2 p-4 text-sm text-on-surface-variant"
+           role="status" data-overview-details-loading>
+        <span class="material-symbols-outlined text-base" aria-hidden="true">progress_activity</span>
+        Loading table statistics and schema map…
       </div>
-      <div class="pointer-events-none absolute inset-x-0 bottom-0 top-10 bg-[linear-gradient(to_top,rgba(32,31,31,0.95),rgba(32,31,31,0.2))]"></div>
-      <div class="relative flex min-h-[220px] flex-col justify-end p-6">
-        <div class="mb-6 flex h-16 w-16 items-center justify-center border border-primary-container/20 bg-primary-container/10">
-          <span class="material-symbols-outlined text-4xl text-primary-container">security</span>
+    `;
+  }
+  if (detailsError) {
+    return `
+      <div class="shell-section space-y-3 p-4">
+        <p class="break-words text-sm text-error" role="alert">
+          Could not load table statistics and schema map. ${escapeHtml(detailsError.message)}
+        </p>
+        <button class="standard-button" data-action="retry-overview-details" type="button">Retry statistics</button>
+      </div>
+    `;
+  }
+  return `
+    ${Array.isArray(overview.topTablesByRowCount) ? renderTopTables(overview, connectionId) : ""}
+    ${overview.schemaMap ? renderSchemaMapPreview(overview.schemaMap) : ""}
+  `;
+}
+
+function renderIntegrityCard({ integrity }, { checking, checkError }, readOnly) {
+  const result = checking || checkError ? null : integrity;
+  let badge = renderStatusBadge("Not checked");
+  if (checking) badge = renderStatusBadge("Checking…", "primary");
+  else if (checkError) badge = renderStatusBadge("Check failed", "attention");
+  else if (result?.ok === true) badge = renderStatusBadge("Passed", "success");
+  else if (result?.ok === false) badge = renderStatusBadge("Issues found", "attention");
+
+  return `
+    <section class="shell-section" data-overview-integrity tabindex="-1" aria-labelledby="overview-integrity-title">
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-outline-variant/10 bg-surface-container-highest px-4 py-2">
+        <h2 id="overview-integrity-title" class="text-[10px] font-bold uppercase tracking-[0.25em]">SQLite integrity_check</h2>
+        ${readOnly == null ? "" : renderStatusBadge(readOnly ? "READ_ONLY" : "READ_WRITE", readOnly ? "muted" : "primary")}
+      </div>
+      <div class="space-y-3 p-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-2 text-xs" role="status" aria-atomic="true">
+            ${badge}
+            ${result?.checkedAt ? `
+              <span>Last checked <time datetime="${escapeHtml(result.checkedAt)}">${escapeHtml(formatDateTime(result.checkedAt))}</time></span>
+            ` : ""}
+          </div>
+          <button class="standard-button" data-action="run-integrity-check" type="button"
+                  aria-describedby="overview-integrity-scope" ${checking ? 'disabled aria-busy="true"' : ''}>Run integrity check</button>
         </div>
-        <div class="mt-2 flex flex-wrap items-center gap-2">
-          ${renderStatusBadge(overview.sqlite?.integrityCheck ?? "unknown", "success")}
-          ${renderStatusBadge(
-            readOnly ? "READ_ONLY" : "READ_WRITE",
-            readOnly ? "alert" : "primary"
-          )}
-        </div>
-        <div class="mt-3 font-mono text-xs text-on-surface">
-          QUICK_CHECK: ${escapeHtml(String(overview.sqlite?.quickCheck ?? "n/a"))}
-        </div>
-        <div class="mt-2 text-[10px] uppercase tracking-[0.2em] text-on-surface-variant/60">
-          USER_VERSION ${escapeHtml(String(overview.sqlite?.userVersion ?? 0))} //
-          SCHEMA_VERSION ${escapeHtml(String(overview.sqlite?.schemaVersion ?? 0))}
-        </div>
+        <p id="overview-integrity-scope" class="text-xs leading-5 text-on-surface-variant">
+          Checks the database file and its indexes for corruption. Large files can take a while.
+        </p>
+        ${!checking && checkError ? `<p class="break-words text-sm text-error" role="alert">${escapeHtml(checkError.message)}</p>` : ""}
+        ${result?.ok === false && result.messages?.length ? `
+          <ul class="custom-scrollbar max-h-44 list-disc space-y-1 overflow-auto pl-5 font-mono text-xs text-error"
+              tabindex="0" aria-label="SQLite integrity check findings">
+            ${result.messages.map(message => `<li class="whitespace-pre-wrap break-words">${escapeHtml(message)}</li>`).join("")}
+          </ul>
+        ` : ""}
       </div>
     </section>
   `;
@@ -376,13 +413,12 @@ export function renderOverviewView(state) {
                   ? `
                       ${renderOverviewMetrics(overview)}
                       <div class="grid grid-cols-1 gap-6 xl:grid-cols-3">
-                        <div class="space-y-6 xl:col-span-2">
-                          ${renderTopTables(overview, state.connections.active?.id)}
-                          ${renderSchemaMapPreview(overview)}
+                        <div class="min-w-0 space-y-6 xl:col-span-2">
+                          ${renderIntegrityCard(overview, state.overview, readOnly)}
+                          ${renderOverviewDetails(overview, state.overview, state.connections.active?.id)}
                         </div>
-                        <div class="space-y-6">
+                        <div class="min-w-0">
                           ${renderOperationalSurface(overview)}
-                          ${renderIntegrityCard(overview, readOnly)}
                         </div>
                       </div>
                     `

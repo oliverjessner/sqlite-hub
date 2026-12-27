@@ -31,7 +31,7 @@ async function fixture(t, active = first, getStatus = () => status(active, empty
     requests: [],
     getOverview: () => ok({ connection: session.active, ...wal }),
   };
-  t.mock.method(globalThis, "fetch", async url => {
+  t.mock.method(globalThis, "fetch", async (url, options) => {
     if (url === "/api/connections/active") return ok(session.active);
     if (url === "/api/connections/recent") return ok(session.active ? [session.active] : []);
     if (url === "/api/connections/tags") return ok([]);
@@ -40,6 +40,8 @@ async function fixture(t, active = first, getStatus = () => status(active, empty
     session.requests.push(url);
     if (url === "/api/db/status") return session.getStatus();
     if (url === "/api/db/overview") return session.getOverview();
+    if (url.startsWith("/api/db/overview/details?")) return session.getDetails();
+    if (url.startsWith("/api/db/overview/integrity")) return session.integrity(options);
     throw new Error(`Unexpected request: ${url}`);
   });
   const store = await import(`../frontend/js/store.js?database-status=${encodeURIComponent(t.name)}`);
@@ -171,4 +173,64 @@ test("Overview rejects another file under the same connection ID", async t => {
   assert.equal(overview.data, null);
   assert.ok(overview.error);
   assert.deepEqual(databaseStatus, empty);
+});
+
+test("manual checks and table statistics finish independently, coalesce clicks and retain newer storage", async t => {
+  const { session, store, open } = await fixture(t);
+  const overviewId = "current";
+  session.getOverview = () => ok({ connection: first, ...wal, overviewId, integrity: null });
+  const details = Promise.withResolvers();
+  const check = Promise.withResolvers();
+  session.getDetails = () => details.promise;
+  session.integrity = options => {
+    assert.equal(options.method, "POST");
+    assert.deepEqual(JSON.parse(options.body), { overviewId });
+    return check.promise;
+  };
+  await open("overview");
+  assert.equal(store.getState().overview.detailsLoading, true);
+  assert.equal(store.getState().overview.loading, false);
+  assert.deepEqual(store.getState().databaseStatus, wal);
+  const running = store.runIntegrityCheck();
+  await store.runIntegrityCheck();
+  assert.equal(store.getState().overview.checking, true);
+  assert.equal(session.requests.filter(path => path.endsWith("/integrity")).length, 1);
+  const integrity = { ok: false, messages: ["Missing index entry"], checkedAt: "2026-03-12T10:00:00Z" };
+  check.resolve(ok({ overviewId, integrity }));
+  await running;
+  await store.refreshDatabaseStatus();
+  details.resolve(ok({ overviewId, topTablesByRowCount: [{ name: "notes", rowCount: 7 }] }));
+  await nextTurn();
+  const { overview, databaseStatus } = store.getState();
+  assert.equal(overview.detailsLoading, false);
+  assert.equal(overview.data.topTablesByRowCount[0].rowCount, 7);
+  assert.deepEqual(overview.data.integrity, integrity);
+  assert.deepEqual(databaseStatus, empty);
+});
+
+test("a refreshed Overview rejoins an active check and ignores old statistics even for the same file", async t => {
+  const { store, session, open } = await fixture(t);
+  const overviewId = "current";
+  const previous = Promise.withResolvers();
+  session.getOverview = () => ok({ connection: first, ...wal, overviewId });
+  session.getDetails = () => previous.promise;
+  await open("overview");
+  session.getOverview = () => ok({ connection: first, ...wal, overviewId, checking: true });
+  session.getDetails = () => ok({ overviewId: "another-file", topTablesByRowCount: [] });
+  session.integrity = options => {
+    assert.equal(options.method, "GET");
+    return ok({ overviewId, integrity: { ok: true } });
+  };
+  await store.refreshCurrentRoute();
+  await nextTurn();
+  const { overview } = store.getState();
+  assert.ok(overview.detailsError);
+  assert.equal(overview.data.integrity.ok, true);
+  assert.equal(overview.data.topTablesByRowCount, undefined);
+  session.getDetails = () => ok({ overviewId, topTablesByRowCount: [{ name: "current" }] });
+  await store.loadOverviewDetails();
+  previous.resolve(ok({ overviewId, topTablesByRowCount: [{ name: "old" }] }));
+  await nextTurn();
+  assert.equal(store.getState().overview.detailsError, null);
+  assert.equal(store.getState().overview.data.topTablesByRowCount[0].name, "current");
 });

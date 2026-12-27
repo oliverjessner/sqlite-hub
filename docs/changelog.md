@@ -1,5 +1,6 @@
 # v4.0.0
 
+- **Overview** shows file information and object counts first, then loads table statistics and the schema map in the background. Use **Run integrity check** to check the file on demand. SQLite Hub remembers the last result and time for each database. Document Magic Snippets fetch metadata without scanning tables.
 - Escape closes one menu at a time and returns focus to its button, including column menus in **Sheets**. If a dialog or drawer contains unsaved multiline text, press Escape again to discard the changes.
 - In **Browse**, Tab into the table and move between rows with ↑ and ↓. Press Enter to open the Row Editor and Escape to return to the row. Screen readers can now announce the applied sort direction.
 - Dialogs now announce their title to screen readers, focus the first field or a safe action and keep Tab and Shift+Tab inside. Workspace shortcuts pause until the dialog closes, then focus returns to the control that opened it.

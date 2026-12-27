@@ -284,6 +284,22 @@ export function getOverview() {
   return request("/api/db/overview");
 }
 
+export function getDatabaseMetadata() {
+  return request("/api/db/overview/metadata");
+}
+
+export function getOverviewDetails(overviewId) {
+  return request(`/api/db/overview/details?overviewId=${encodeURIComponent(overviewId)}`);
+}
+
+export function getOverviewIntegrity(overviewId) {
+  return request(`/api/db/overview/integrity?overviewId=${encodeURIComponent(overviewId)}`);
+}
+
+export function runIntegrityCheck(overviewId) {
+  return request("/api/db/overview/integrity", { method: "POST", body: { overviewId } });
+}
+
 export function openOverviewInFinder() {
   return request("/api/db/overview/open-in-finder", {
     method: "POST",

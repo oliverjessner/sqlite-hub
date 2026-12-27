@@ -66,6 +66,8 @@ import {
     openModal,
     openDatabaseDiscoveryModal,
     openOverviewInFinder,
+    loadOverviewDetails,
+    runIntegrityCheck,
     openQueryHistoryInEditor,
     openDeleteDataRowModal,
     openDeleteEditorRowModal,
@@ -298,7 +300,7 @@ import { renderStructureView } from './views/structure.js';
 import { renderTableAdvisorView } from './views/tableAdvisor.js';
 import { renderTableDesignerView } from './views/tableDesigner.js';
 import { getInputStats, renderDeduplicatePicker, renderTextToStructView } from './views/textToStruct.js';
-import { replaceChildrenFromRenderedMarkup, replaceElementFromRenderedMarkup } from './utils/dom.js';
+import { findControl, replaceChildrenFromRenderedMarkup, replaceElementFromRenderedMarkup } from './utils/dom.js';
 import { resolveDocumentTitle } from './utils/documentTitle.js';
 import {
     buildCopyColumnText,
@@ -2021,7 +2023,20 @@ function renderApp(state) {
     }
 
     if (mainChanged && !mainPatched) {
+        const overviewFocus = previousRouteName === 'overview' && state.route.name === 'overview' &&
+            shellRefs.view.contains(document.activeElement) ? document.activeElement : null;
         replaceChildrenFromRenderedMarkup(shellRefs.view, main);
+        if (overviewFocus) {
+            let target = findControl(shellRefs.view, overviewFocus);
+            // The check button is disabled while running. Keep keyboard focus in
+            // its section unless the user has already moved to another control.
+            if (target?.matches('[data-action="run-integrity-check"]:disabled')) {
+                target = target.closest('[data-overview-integrity]');
+            } else if (target?.matches('[data-overview-integrity]') && !state.overview.checking) {
+                target = target.querySelector('[data-action="run-integrity-check"]');
+            }
+            target?.focus({ preventScroll: true });
+        }
         if (previousGridTop) {
             const grid = shellRefs.view.querySelector('[data-table-horizontal-scroll]');
             if (grid && grid.dataset.tableScrollKey === previousGrid.dataset.tableScrollKey) grid.scrollTop = previousGridTop;
@@ -3518,6 +3533,12 @@ async function handleAction(actionNode) {
         }
         case 'open-overview-in-finder':
             await openOverviewInFinder();
+            return;
+        case 'retry-overview-details':
+            await loadOverviewDetails();
+            return;
+        case 'run-integrity-check':
+            await runIntegrityCheck();
             return;
         case 'execute-query': {
             await executeEditorQueryAndNavigate();

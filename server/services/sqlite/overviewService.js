@@ -2,9 +2,10 @@ const fs = require("fs");
 const path = require("path");
 const { execFile } = require("child_process");
 const { promisify } = require("util");
-const { AppError, DatabaseRequiredError } = require("../../utils/errors");
-const { getFileMetadata } = require("../../utils/fileValidation");
-const { listSchema } = require("./introspection");
+const { Worker } = require("node:worker_threads");
+const { AppError, ConflictError, DatabaseRequiredError, ValidationError } = require("../../utils/errors");
+const { getDatabaseFileId, getFileMetadata } = require("../../utils/fileValidation");
+const { getOverviewDetails } = require("./overviewDetails");
 
 const execFileAsync = promisify(execFile);
 
@@ -29,73 +30,15 @@ function readWalSize(filePath, journalMode) {
 class OverviewService {
   constructor({ connectionManager }) {
     this.connectionManager = connectionManager;
+    this.jobs = new Map();
   }
 
-  getSchemaMapPreview(schema) {
-    const tables = schema?.tables ?? [];
-    const indexes = schema?.indexes ?? [];
-    const tableNames = new Set(tables.map((table) => table.name));
-    const adjacency = new Map(tables.map((table) => [table.name, new Set()]));
-    let relationshipCount = 0;
+  get busy() {
+    return this.jobs.size > 0;
+  }
 
-    tables.forEach((table) => {
-      (table.foreignKeys ?? []).forEach((foreignKey) => {
-        if (!tableNames.has(foreignKey.referencedTable)) {
-          return;
-        }
-
-        relationshipCount += foreignKey.mappings?.length ?? 0;
-        adjacency.get(table.name)?.add(foreignKey.referencedTable);
-        adjacency.get(foreignKey.referencedTable)?.add(table.name);
-      });
-    });
-
-    let fkClusters = 0;
-    let isolatedTables = 0;
-    const visited = new Set();
-
-    tables.forEach((table) => {
-      if (visited.has(table.name)) {
-        return;
-      }
-
-      const stack = [table.name];
-      let componentHasRelationships = false;
-
-      visited.add(table.name);
-
-      while (stack.length) {
-        const current = stack.pop();
-        const neighbors = adjacency.get(current) ?? new Set();
-
-        if (neighbors.size > 0) {
-          componentHasRelationships = true;
-        }
-
-        neighbors.forEach((neighbor) => {
-          if (visited.has(neighbor)) {
-            return;
-          }
-
-          visited.add(neighbor);
-          stack.push(neighbor);
-        });
-      }
-
-      if (componentHasRelationships) {
-        fkClusters += 1;
-      } else {
-        isolatedTables += 1;
-      }
-    });
-
-    return {
-      tableCount: tables.length,
-      indexCount: indexes.length,
-      relationshipCount,
-      fkClusters,
-      isolatedTables,
-    };
+  async close() {
+    await Promise.all([...this.jobs.values()].map(job => job.worker.terminate()));
   }
 
   safePragmaValue(db, pragmaName) {
@@ -137,76 +80,111 @@ class OverviewService {
     };
   }
 
-  getDbStatSizes(db) {
-    try {
-      return db
-        .prepare(
-          [
-            "SELECT name, SUM(pgsize) AS sizeBytes",
-            "FROM dbstat",
-            "WHERE name NOT LIKE 'sqlite_%'",
-            "GROUP BY name",
-            "ORDER BY sizeBytes DESC",
-          ].join(" ")
-        )
-        .all();
-    } catch (error) {
-      return null;
-    }
-  }
-
-  getOverview() {
+  getMetadata() {
     const active = this.connectionManager.getActiveConnection();
     const db = this.connectionManager.getActiveDatabase();
-    const schema = listSchema(db);
     const storage = this.getStorageInfo(db, active);
-    const freelistCount = this.safePragmaValue(db, "freelist_count");
     const foreignKeys = this.safePragmaValue(db, "foreign_keys");
-    const warnings = [];
-
-    const dbStatSizes = this.getDbStatSizes(db);
-
-    if (!dbStatSizes) {
-      warnings.push("Estimated table sizes unavailable because dbstat is not enabled.");
+    const counts = { tables: 0, views: 0, indexes: 0, triggers: 0 };
+    const keys = { table: "tables", view: "views", index: "indexes", trigger: "triggers" };
+    for (const { type, total } of db.prepare(`
+      SELECT type, COUNT(*) AS total FROM main.sqlite_schema
+      WHERE name NOT LIKE 'sqlite_%' GROUP BY type
+    `).all()) {
+      if (Object.hasOwn(keys, type)) counts[keys[type]] = total;
     }
-
     return {
       ...storage,
+      counts,
       sqlite: {
         ...storage.sqlite,
         version: db.prepare("SELECT sqlite_version() AS version").get().version,
-        freelistCount,
+        freelistCount: this.safePragmaValue(db, "freelist_count"),
         foreignKeys: foreignKeys === null ? null : Boolean(foreignKeys),
         autoVacuum: this.safePragmaValue(db, "auto_vacuum"),
         encoding: this.safePragmaValue(db, "encoding"),
         userVersion: this.safePragmaValue(db, "user_version"),
         schemaVersion: this.safePragmaValue(db, "schema_version"),
+      },
+    };
+  }
+
+  // Preserve the complete response of the explicit get_database_overview MCP command.
+  getOverview() {
+    const metadata = this.getMetadata();
+    const db = this.connectionManager.getActiveDatabase();
+    return {
+      ...metadata,
+      ...getOverviewDetails(db),
+      sqlite: {
+        ...metadata.sqlite,
         integrityCheck: this.safePragmaValue(db, "integrity_check"),
         quickCheck: this.safePragmaValue(db, "quick_check"),
       },
-      counts: {
-        tables: schema.tables.length,
-        views: schema.views.length,
-        indexes: schema.indexes.length,
-        triggers: schema.triggers.length,
-      },
-      schemaMap: this.getSchemaMapPreview(schema),
-      topTablesByRowCount: [...schema.tables]
-        .sort((left, right) => (right.rowCount ?? 0) - (left.rowCount ?? 0))
-        .slice(0, 10)
-        .map((table) => ({
-          name: table.name,
-          rowCount: table.rowCount,
-          indexCount: table.indexCount,
-        })),
-      topTablesByEstimatedSize: dbStatSizes
-        ? dbStatSizes.slice(0, 10).map((row) => ({
-            name: row.name,
-            sizeBytes: row.sizeBytes,
-          }))
-        : [],
-      warnings,
     };
+  }
+
+  getSummary() {
+    const metadata = this.getMetadata();
+    const { id, fileId } = this.connectionManager.activeSession;
+    this.requireSession(id);
+    return {
+      ...metadata,
+      overviewId: id,
+      checking: this.jobs.get("integrity")?.overviewId === id,
+      integrity: this.connectionManager.appStateStore.getLastIntegrityCheck(metadata.connection.id, fileId),
+    };
+  }
+
+  requireSession(overviewId) {
+    if (!overviewId || typeof overviewId !== "string") throw new ValidationError("An overview ID is required.");
+    const session = this.connectionManager.activeSession;
+    const active = this.connectionManager.getActiveConnection();
+    if (!active || session?.id !== overviewId || getDatabaseFileId(active.path) !== session.fileId) {
+      throw new ConflictError("The database changed. Reopen the overview before continuing.", {
+        code: "OVERVIEW_CHANGED",
+      });
+    }
+    return { connectionId: active.id, filePath: active.path, fileId: session.fileId };
+  }
+
+  async read(overviewId, operation) {
+    const target = this.requireSession(overviewId);
+    // One reader of each kind per server. Multiple tabs can share an in-flight
+    // result, but a check must never run on a newly selected database.
+    const running = this.jobs.get(operation);
+    if (running) {
+      if (running.overviewId === overviewId) return running.promise;
+      await running.promise.catch(() => {});
+      return this.read(overviewId, operation);
+    }
+
+    const worker = new Worker(path.join(__dirname, "overviewWorkerThread.js"), {
+      workerData: { operation, filePath: target.filePath, fileId: target.fileId },
+    });
+    const promise = new Promise((resolve, reject) => {
+      worker.once("message", ({ result, error }) => {
+        if (error) reject(new AppError(error.message, error.diagnostics.statusCode, error));
+        else resolve(result);
+      });
+      worker.once("error", reject);
+      worker.once("exit", () => reject(new AppError("The overview worker stopped before responding.")));
+    }).then(result => {
+      this.requireSession(overviewId);
+      if (operation === "details") return { overviewId, ...result };
+      this.connectionManager.appStateStore.saveIntegrityCheck(target.connectionId, target.fileId, result);
+      return { overviewId, integrity: result };
+    }).finally(() => this.jobs.delete(operation));
+    this.jobs.set(operation, { overviewId, worker, promise });
+    return promise;
+  }
+
+  // A reload can rejoin a manual check, but GET must never initiate one.
+  async getIntegrity(overviewId) {
+    const { connectionId, fileId } = this.requireSession(overviewId);
+    const running = this.jobs.get("integrity");
+    if (running?.overviewId === overviewId) return running.promise;
+    return { overviewId, integrity: this.connectionManager.appStateStore.getLastIntegrityCheck(connectionId, fileId) };
   }
 
   getStatus() {

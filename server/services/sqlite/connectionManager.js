@@ -14,6 +14,7 @@ const {
 const {
   ensureFileDoesNotExist,
   ensureParentDirectory,
+  getDatabaseFileId,
   getFileMetadata,
   isWritable,
   resolveUserPath,
@@ -105,6 +106,7 @@ class ConnectionManager extends EventEmitter {
   }
 
   closeCurrent() {
+    this.activeSession = null;
     if (this.current?.db) {
       this.current.db.close();
       this.savedBusyTimeout = null;
@@ -125,7 +127,9 @@ class ConnectionManager extends EventEmitter {
 
     // Keep the old handle (including the editor session) until persistence succeeds.
     let connection;
+    let fileId;
     try {
+      fileId = getDatabaseFileId(resolvedPath);
       const options = { id, label, readOnly };
       if (logoPath !== undefined) options.logoPath = logoPath;
       connection = this.buildConnectionRecord(resolvedPath, options);
@@ -138,6 +142,8 @@ class ConnectionManager extends EventEmitter {
 
     this.closeCurrent();
     this.current = { ...connection, db };
+    // Keep this out of serialized connection records, even across a reopen of the same path.
+    this.activeSession = { id: crypto.randomUUID(), fileId };
     return this.getActiveConnection();
   }
 

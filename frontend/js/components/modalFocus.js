@@ -1,4 +1,4 @@
-import { replaceChildrenFromRenderedMarkup } from '../utils/dom.js';
+import { findControl, replaceChildrenFromRenderedMarkup } from '../utils/dom.js';
 
 const controls = 'button, input, select, textarea, a[href], summary, [tabindex], [contenteditable="true"]';
 
@@ -19,20 +19,6 @@ export function wrapModalTab(event, dialog) {
     event.preventDefault();
     const next = event.shiftKey ? last : first;
     (next ?? dialog).focus();
-}
-
-function findControl(root, previous) {
-    if (!previous) return null;
-    if (root.contains(previous)) return previous;
-    // A render can replace the opener or any control inside an updating dialog.
-    // Require a unique match, including row, column and action identifiers.
-    const keys = previous.getAttributeNames().filter(key =>
-        key.startsWith('data-') || ['id', 'name', 'form', 'aria-label', 'href'].includes(key));
-    if (!keys.length) return null;
-    const selector = previous.localName + keys.map(key =>
-        `[${CSS.escape(key)}="${CSS.escape(previous.getAttribute(key))}"]`).join('');
-    const matches = root.querySelectorAll(selector);
-    return matches.length === 1 ? matches[0] : null;
 }
 
 function firstTabStop(root, selector) {
