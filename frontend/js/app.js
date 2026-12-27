@@ -5,6 +5,8 @@ import { setupMobileNavigation } from './components/mobileNavigation.js';
 import { downloadTextFile } from './utils/download.js';
 import { renderModal } from './components/modal.js';
 import { createModalFocus, wrapModalTab } from './components/modalFocus.js';
+import { closeMenusOutside, dismissMenuOnEscape } from './components/menuDismissal.js';
+import { protectDraftOnEscape } from './components/draftEscape.js';
 import { renderQueryHistoryDetail } from './components/queryHistoryDetail.js';
 import { renderQueryHistoryListItem } from './components/queryHistoryPanel.js';
 import { handleSidebarGroupKeydown, renderSidebar, toggleSidebarGroup } from './components/sidebar.js';
@@ -2476,46 +2478,10 @@ function getRowEditorFieldMetadata(form) {
     );
 }
 
-function closeCopyColumnMenus(exceptMenu = null) {
-    document.querySelectorAll('[data-copy-column-menu][open]').forEach(menu => {
-        if (menu !== exceptMenu && menu instanceof HTMLDetailsElement) {
-            menu.open = false;
-        }
-    });
-}
-
-function closeDataSheetColumnMenus(exceptMenu = null) {
-    document.querySelectorAll('[data-data-sheet-column-menu][open]').forEach(menu => {
-        if (menu !== exceptMenu && menu instanceof HTMLDetailsElement) {
-            menu.open = false;
-        }
-    });
-}
-
-function closeDropdownButtons(exceptDropdown = null) {
-    document.querySelectorAll('[data-dropdown-button][open]').forEach(dropdown => {
-        if (dropdown !== exceptDropdown && dropdown instanceof HTMLDetailsElement) {
-            dropdown.open = false;
-        }
-    });
-}
-
-function closeSidebarDatabasePickers(exceptPicker = null) {
-    document.querySelectorAll('.sidebar-db-picker[open]').forEach(picker => {
-        if (picker !== exceptPicker && picker instanceof HTMLDetailsElement) {
-            picker.open = false;
-        }
-    });
-}
-
 function openCopyColumnMenu(headerNode) {
-    const menu = headerNode?.querySelector('[data-copy-column-menu]');
-
-    if (!(menu instanceof HTMLDetailsElement)) {
-        return;
-    }
-
-    closeCopyColumnMenus(menu);
+    const menu = headerNode.querySelector('[data-copy-column-menu]');
+    if (!(menu instanceof HTMLDetailsElement)) return;
+    closeMenusOutside(menu);
     menu.open = true;
     menu.querySelector('summary')?.focus({ preventScroll: true });
 }
@@ -3194,7 +3160,6 @@ async function handleAction(actionNode) {
             });
             return;
         case 'open-copy-column-modal':
-            closeCopyColumnMenus();
             openCopyColumnModal({
                 scope: actionNode.dataset.resultScope,
                 columnName: actionNode.dataset.columnName ?? '',
@@ -3458,7 +3423,6 @@ async function handleAction(actionNode) {
             return;
         }
         case 'select-connection': {
-            closeSidebarDatabasePickers();
             const next = await selectConnection(actionNode.dataset.connectionId);
             if (next) {
                 resetStructureGraphForDatabaseChange();
@@ -4142,59 +4106,9 @@ document.addEventListener('click', event => {
     }
 
     modalFocus.rememberTrigger(target);
+    const menuItem = target.closest('.dropdown-button__item, .query-result-column-menu__item, .sidebar-db-picker-card');
+    closeMenusOutside(menuItem ? null : target);
     if (target.closest('[data-bind="data-sheet-value"]')) return;
-
-    const copyColumnMenu = target.closest('[data-copy-column-menu]');
-
-    if (!copyColumnMenu) {
-        closeCopyColumnMenus();
-    } else if (target.closest('.query-result-column-menu__toggle')) {
-        window.requestAnimationFrame(() => {
-            if (copyColumnMenu instanceof HTMLDetailsElement && copyColumnMenu.open) {
-                closeCopyColumnMenus(copyColumnMenu);
-            }
-        });
-    }
-
-    const dataSheetColumnMenu = target.closest('[data-data-sheet-column-menu]');
-
-    if (!dataSheetColumnMenu) {
-        closeDataSheetColumnMenus();
-    } else if (target.closest('.query-result-column-menu__toggle')) {
-        window.requestAnimationFrame(() => {
-            if (dataSheetColumnMenu instanceof HTMLDetailsElement && dataSheetColumnMenu.open) {
-                closeDataSheetColumnMenus(dataSheetColumnMenu);
-            }
-        });
-    } else if (target.closest('.query-result-column-menu__item')) {
-        closeDataSheetColumnMenus();
-    }
-
-    const dropdownButton = target.closest('[data-dropdown-button]');
-
-    if (!dropdownButton) {
-        closeDropdownButtons();
-    } else if (target.closest('.dropdown-button__toggle')) {
-        window.requestAnimationFrame(() => {
-            if (dropdownButton instanceof HTMLDetailsElement && dropdownButton.open) {
-                closeDropdownButtons(dropdownButton);
-            }
-        });
-    } else if (target.closest('.dropdown-button__item')) {
-        closeDropdownButtons();
-    }
-
-    const sidebarDatabasePicker = target.closest('.sidebar-db-picker');
-
-    if (!sidebarDatabasePicker) {
-        closeSidebarDatabasePickers();
-    } else if (target.closest('.sidebar-footer-card')) {
-        window.requestAnimationFrame(() => {
-            if (sidebarDatabasePicker instanceof HTMLDetailsElement && sidebarDatabasePicker.open) {
-                closeSidebarDatabasePickers(sidebarDatabasePicker);
-            }
-        });
-    }
 
     const actionNode = target.closest('[data-action]');
 
@@ -4251,7 +4165,7 @@ document.addEventListener('pointerdown', event => {
 
     event.preventDefault();
     event.stopPropagation();
-    closeDataSheetColumnMenus();
+    closeMenusOutside();
     dataSheetColumnResize = {
         pointerId: event.pointerId,
         columnName,
@@ -4302,6 +4216,15 @@ document.addEventListener('selectionchange', () => {
     rememberDocumentEditorInsertionRangeFromTarget(document.activeElement);
 });
 
+// Closing a drawer can re-render the workspace, replacing the original control.
+function focusDrawerTrigger(action, key, value) {
+    if (value == null) return;
+    const selector = `[data-action="${action}"][data-${key}="${CSS.escape(String(value))}"]`;
+    const trigger = shellRefs.view.querySelector(selector);
+    if (trigger?.matches('tr')) trigger.tabIndex = -1;
+    trigger?.focus({ preventScroll: true });
+}
+
 function handleModalKeydown(event, dialog) {
     if (event.defaultPrevented || event.isComposing) return;
     const target = event.target;
@@ -4309,8 +4232,7 @@ function handleModalKeydown(event, dialog) {
         wrapModalTab(event, dialog);
     } else if (event.key === 'Escape') {
         event.preventDefault();
-        if (target instanceof HTMLInputElement && clearInputForEscape(target)) return;
-        closeModal();
+        if (!protectDraftOnEscape(dialog)) closeModal();
     } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
         event.preventDefault();
     } else if (event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey &&
@@ -4326,6 +4248,24 @@ function handleModalKeydown(event, dialog) {
 document.addEventListener('keydown', event => {
     const target = event.target;
     const dialog = shellRefs.modal.querySelector('[data-modal-kind]');
+    if (event.key === 'Escape') {
+        if (event.defaultPrevented || event.isComposing) return;
+        if (event.repeat) {
+            event.preventDefault();
+            return;
+        }
+        // A Sheets cell owns Escape to cancel its edit without clearing the value.
+        const editingSheetCell = target?.dataset?.bind === 'data-sheet-value';
+        if (!editingSheetCell && target instanceof HTMLInputElement && clearInputForEscape(target)) {
+            event.preventDefault();
+            return;
+        }
+        const scope = dialog ?? (mobileNavigation.isOpen() ? shellRefs.sidebar : shellRefs.shell);
+        if (dismissMenuOnEscape(scope, target)) {
+            event.preventDefault();
+            return;
+        }
+    }
     if (dialog) {
         handleModalKeydown(event, dialog);
         return;
@@ -4445,28 +4385,7 @@ document.addEventListener('keydown', event => {
 
     if (target instanceof HTMLInputElement && target.dataset.bind === 'connections-search') {
         event.preventDefault();
-
-        if (!clearInputForEscape(target)) {
-            target.blur();
-        }
-
-        return;
-    }
-
-    if (target instanceof HTMLInputElement && clearInputForEscape(target)) {
-        event.preventDefault();
-        return;
-    }
-
-    if (document.querySelector('[data-copy-column-menu][open]')) {
-        event.preventDefault();
-        closeCopyColumnMenus();
-        return;
-    }
-
-    if (document.querySelector('[data-dropdown-button][open]')) {
-        event.preventDefault();
-        closeDropdownButtons();
+        target.blur();
         return;
     }
 
@@ -4475,27 +4394,29 @@ document.addEventListener('keydown', event => {
         return;
     }
 
-    if (document.querySelector('.sidebar-db-picker[open]')) {
+    if (protectDraftOnEscape(shellRefs.panel.firstElementChild)) {
         event.preventDefault();
-        closeSidebarDatabasePickers();
         return;
     }
 
     if (state.route.name === 'tableDesigner' && state.tableDesigner.constraintsDrawer?.visible) {
         event.preventDefault();
         closeTableDesignerConstraintsDrawer();
+        focusDrawerTrigger('open-table-designer-constraints', 'column-id', state.tableDesigner.constraintsDrawer.columnId);
         return;
     }
 
     if (state.route.name === 'charts' && state.charts.detailPanelVisible) {
         event.preventDefault();
         setChartsDetailPanelVisibility(false);
+        focusDrawerTrigger('open-charts-query-detail', 'history-id', state.charts.selectedHistoryId);
         return;
     }
 
     if (state.route.name === 'backups' && state.backups.diff?.visible) {
         event.preventDefault();
         closeBackupDiffDrawer();
+        focusDrawerTrigger('open-compare-backup-drawer', 'backup-id', state.backups.diff.backupId);
         return;
     }
 
@@ -4508,9 +4429,17 @@ document.addEventListener('keydown', event => {
         return;
     }
 
-    if (state.editor.historySelectedId !== null || state.editor.historyDetail) {
+    if (state.route.name === 'editorResults' && typeof state.editor.selectedRowIndex === 'number') {
+        event.preventDefault();
+        clearEditorRowSelection();
+        focusDrawerTrigger('select-editor-row', 'row-index', state.editor.selectedRowIndex);
+        return;
+    }
+
+    if (isEditorRouteName(state.route.name) && (state.editor.historySelectedId !== null || state.editor.historyDetail)) {
         event.preventDefault();
         clearQueryHistorySelection();
+        focusDrawerTrigger('select-query-history-item', 'history-id', state.editor.historySelectedId);
         return;
     }
 
@@ -4522,12 +4451,6 @@ document.addEventListener('keydown', event => {
             event.preventDefault();
             toggleBrowseFilter();
         }
-        return;
-    }
-
-    if (state.route.name === 'editorResults' && typeof state.editor.selectedRowIndex === 'number') {
-        event.preventDefault();
-        clearEditorRowSelection();
         return;
     }
 

@@ -64,10 +64,10 @@ Follow these rules exactly when creating or modifying UI controls.
 - In **Generate Synthetic Data**, keep **Preview** available for a read-only database. Disable **Insert Rows** and link the button to a visible explanation with `aria-describedby`.
 - All drawers must close with `Escape`.
 - All modal windows must close with `Escape`.
-- Open dropdowns and menu popovers must close with `Escape`.
+- Close only the topmost active layer per `Escape` press. Return focus to the trigger when a menu, drawer or dialog closes. Ignore key repeats and composition events.
 - Focused text-like input elements must clear their value with `Escape` before any parent drawer, modal, dropdown, or selection state handles the key.
 - Search inputs must clear with `Escape` and dispatch the same input/update behavior as manual clearing.
-- Do not clear multiline textareas with `Escape` unless the textarea is explicitly built as a search field.
+- Preserve edits in multiline textareas. If closing a dialog or drawer would discard edited text, warn on the first `Escape` and require a second press to discard it. Editing again cancels the warning.
 - If an input is already empty, `Escape` may continue to the next applicable close/clear behavior.
 
 ## Drawer Inventory
