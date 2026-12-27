@@ -1,4 +1,4 @@
-import { escapeHtml } from "../utils/format.js";
+import { escapeHtml, formatNumber } from "../utils/format.js";
 
 function renderWarningList(items = [], className, title, tone = "alert") {
   if (!items.length) {
@@ -247,7 +247,12 @@ function renderColumnGrid(draft, catalogTables) {
   `;
 }
 
+function isDuplicate(draft) {
+  return draft?.mode === "create" && draft.importFormat === "duplicate";
+}
+
 function getDraftImportRows(draft) {
+  if (isDuplicate(draft)) return draft.importRows ?? [];
   return Array.isArray(draft.importRows) && draft.importRows.length
     ? draft.importRows
     : draft.importedCsvRows ?? [];
@@ -269,6 +274,32 @@ function renderImportSource(draft) {
   `;
 }
 
+function renderDuplicateSummary(draft) {
+  if (!isDuplicate(draft)) return "";
+
+  const rows = getDraftImportRows(draft);
+  const sourceCount = draft.importSourceRowCount ?? rows.length;
+  const sourceName = escapeHtml(draft.importSourceFileName);
+  const width = draft.importSourceColumnCount ?? rows[0]?.length ?? 0;
+  const mappedColumns = draft.columns.filter(({ deleted, importedValueIndex }) =>
+    !deleted && Number.isInteger(importedValueIndex) && importedValueIndex >= 0 && importedValueIndex < width
+  );
+  const targetCount = draft.fillImportedRows && mappedColumns.length ? rows.length : 0;
+  const hasBlobAffinity = targetCount > 0 && mappedColumns.some(column => column.type === "BLOB");
+
+  return `
+    <div class="flex flex-wrap items-center gap-2 px-4 py-2">
+      <span class="table-designer-import-source__label">SOURCE // DUPLICATE</span>
+      <span class="table-designer-import-source__file" title="${sourceName}">${sourceName}</span>
+      <span class="font-mono text-xs text-primary-container" data-duplicate-counts role="status">
+        ${formatNumber(sourceCount)} source row${sourceCount === 1 ? "" : "s"} →
+        ${formatNumber(targetCount)} target row${targetCount === 1 ? "" : "s"}
+      </span>
+      ${hasBlobAffinity ? '<span class="text-xs text-on-surface-variant">BLOB affinity preserves the original SQLite value types.</span>' : ""}
+    </div>
+  `;
+}
+
 function renderFillToggle(draft) {
   if (draft.mode !== "create") {
     return "";
@@ -276,6 +307,12 @@ function renderFillToggle(draft) {
 
   const importRows = getDraftImportRows(draft);
   const hasImportedRows = importRows.length > 0;
+  let description = hasImportedRows
+    ? `${importRows.length} imported row${importRows.length === 1 ? "" : "s"}`
+    : "Available after data import";
+  if (isDuplicate(draft)) {
+    description = hasImportedRows ? "with source rows" : "No source rows";
+  }
 
   return `
     <label class="standard-checkbox table-designer-fill-toggle table-designer-checkbox-override ${hasImportedRows ? "" : "is-disabled"}">
@@ -287,15 +324,7 @@ function renderFillToggle(draft) {
         ${hasImportedRows ? "" : "disabled"}
       />
       <span>Fill</span>
-      <span class="table-designer-fill-toggle__meta">
-        ${
-          hasImportedRows
-            ? `${escapeHtml(String(importRows.length))} imported row${
-                importRows.length === 1 ? "" : "s"
-              }`
-            : "Available after data import"
-        }
-      </span>
+      <span class="table-designer-fill-toggle__meta">${escapeHtml(description)}</span>
     </label>
   `;
 }
@@ -311,6 +340,7 @@ export function renderTableDesignerFeedback(draft, saveError) {
   const alertWarnings = warningItems.filter((item) => item.tone !== "muted");
 
   return [
+    renderDuplicateSummary(draft),
     saveError
       ? `
               <div class="table-designer-main__error">
@@ -323,6 +353,15 @@ export function renderTableDesignerFeedback(draft, saveError) {
     renderWarningList(alertWarnings, "table-designer-banner is-warning", "Warnings", "alert"),
     renderWarningList(schemaNotes, "table-designer-banner is-note", "Schema Notes", "muted"),
   ].join("");
+}
+
+function getSaveLabel(draft, saving) {
+  if (draft.mode !== "create") return saving ? "Saving..." : "Save Changes";
+  if (!getDraftImportRows(draft).length || (isDuplicate(draft) && !draft.fillImportedRows)) {
+    return saving ? "Creating..." : "Create Table";
+  }
+  if (isDuplicate(draft)) return saving ? "Creating & filling..." : "Create & Fill";
+  return saving ? "Creating & importing..." : "Create & Import";
 }
 
 export function renderTableDesignerEditor(state) {
@@ -352,19 +391,7 @@ export function renderTableDesignerEditor(state) {
   }
 
   const catalogTables = state.tableDesigner.tables ?? [];
-  const hasImportedRows = getDraftImportRows(draft).length > 0;
-  const saveLabel =
-    draft.mode === "create"
-      ? hasImportedRows
-        ? state.tableDesigner.saving
-          ? "Creating & importing..."
-          : "Create & Import"
-        : state.tableDesigner.saving
-          ? "Creating..."
-          : "Create Table"
-      : state.tableDesigner.saving
-        ? "Saving..."
-        : "Save Changes";
+  const saveLabel = getSaveLabel(draft, state.tableDesigner.saving);
 
   return `
     <section class="table-designer-main shell-section">
@@ -389,7 +416,7 @@ export function renderTableDesignerEditor(state) {
                 ? `<div class="status-badge status-badge--primary">CREATE</div>`
                 : ""
             }
-            ${renderImportSource(draft)}
+            ${isDuplicate(draft) ? "" : renderImportSource(draft)}
           </div>
           <div class="table-designer-main__section-actions">
             <button

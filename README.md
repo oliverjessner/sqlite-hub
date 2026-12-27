@@ -242,7 +242,11 @@ Create bar, line, pie/donut, and scatter charts from chartable `SELECT` query-hi
 
 Create and edit SQLite tables from the UI. The Table Designer includes a searchable table list, validation and migration warnings, and controls for column names, SQLite types, `NOT NULL`, `UNIQUE`, primary keys, SQL defaults, foreign-key tables/columns, and check constraints. Existing composite unique constraints are surfaced as schema metadata.
 
-CSV, TSV, and JSON files can seed a new table draft and optionally fill the created table with imported rows. Every change produces a copyable live SQL preview that can be hidden or shown before the schema operation is applied.
+**Duplicate as table** opens a draft from the chosen SQL editor result or the filtered, sorted Browse export. It preserves SQLite values and their order, including `NULL`, empty strings, whitespace and numeric-looking text. Mixed columns use BLOB affinity so SQLite can store different types in the same column. The draft copies values and column names. It does not recreate source indexes, keys or constraints.
+
+Compare the source and target row counts before saving. Turn off **Fill** to create an empty table. If a displayed BLOB is incomplete, choose **Run and export all** for a fresh read of the full value. The original data stays untouched. Saving a draft is subject to the 10 MiB JSON request limit.
+
+CSV, TSV, and JSON file imports use separate type inference and can also fill a new table. Every change produces a copyable live SQL preview that can be hidden or shown before the schema operation is applied.
 
 ### Media Tagging
 

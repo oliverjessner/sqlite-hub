@@ -1,3 +1,12 @@
+# v4.0.0
+
+- Fixed **Duplicate as table** in the SQL editor and Browse. Table Designer now shows source and target row counts and preserves SQLite values, including `NULL`, empty text and numeric-looking strings, without a CSV round trip.
+- Added **Query modified** and separate **Export displayed rows** and **Run and export all** options. The default uses the current grid order and preview whenever results are available.
+- Added **Transaction open** with Commit and Rollback controls, a decision before switching databases and export warnings for uncommitted changes.
+- Distinguished SQL `NULL` from empty text and the literal string `NULL` in Browse, Sheets and query results. Nullable fields now have an explicit action to set `NULL`.
+- Fixed keyboard navigation in Sheets so leaving an untouched `NULL` cell preserves its value.
+- Updated the MCP SDK, Marked and Playwright and added npm 12 support to the packaged installation test.
+
 # v3.0.0
 
 - Preserved earlier editor work on failed commits, rejected unfinished CLI and API transactions, checked SQL dump savepoints and foreign keys, and blocked writes through chart and query exports.

@@ -4,6 +4,7 @@ import { formatBytes, formatCellValue, formatNumber, inferStatusTone, truncateMi
 import {
     addTableDesignerColumn,
     addTableDesignerCheckConstraint,
+    createTableDesignerDraftFromDuplicate,
     createTableDesignerDraftFromImport,
     createNewTableDesignerDraft,
     hydrateTableDesignerDraft,
@@ -26,6 +27,7 @@ import {
 import { buildChartMarkdownImage, buildChartPublicUrl } from './lib/chartPublicUrl.js';
 import { MEDIA_TAGGING_DEFAULT_MAPPING_TABLE, MEDIA_TAGGING_DEFAULT_TAG_TABLE } from './lib/mediaTaggingDefaults.js';
 import { buildTextExportFilename } from './utils/exportFilenames.js';
+import { trackResultNumbers, trackEditedNumbers } from './utils/tableDuplicate.js';
 import { downloadTextFile } from './utils/download.js';
 import { displayedParquetPayload, displayedTextExport, hasDisplayedRows, isQueryModified } from './utils/queryExport.js';
 import { toggleMarkdownTodoLine } from './utils/markdownDocuments.js';
@@ -1029,6 +1031,7 @@ function buildUpdatedEditorResultRow(existingRow, updatedSourceRow, editableColu
         nextRow[column.resultName] = updatedSourceRow?.[column.sourceColumn] ?? null;
     });
 
+    trackEditedNumbers(existingRow, nextRow, editableColumns);
     return nextRow;
 }
 
@@ -7184,6 +7187,7 @@ export async function executeCurrentQuery(options = {}) {
         }
         if (!isCurrent()) return false;
         state.editor.result = response.data;
+        trackResultNumbers(state.editor.result);
         resetEditorResultSort();
         state.editor.error = null;
         // A background completion must not clear drafts in the workspace the user opened.
@@ -8138,6 +8142,22 @@ export function addCurrentTableDesignerColumn() {
     return nextColumn?.id ?? null;
 }
 
+function queueTableDesignerDraft(imported) {
+    state.tableDesigner.pendingImportedDraft = imported.draft;
+    state.tableDesigner.selectedTableName = null;
+    state.tableDesigner.saveError = null;
+    state.tableDesigner.error = null;
+    emitChange();
+    return imported;
+}
+
+function queueTableDuplicate(result, fileName, sourceName) {
+    const context = getTableDesignerContext();
+    if (!context.catalogTables.length) context.catalogTables = state.dataBrowser.tables;
+    const imported = createTableDesignerDraftFromDuplicate({ result, fileName, sourceName }, context);
+    return queueTableDesignerDraft(imported);
+}
+
 export function queueTableDesignerImport(fileName, text, options = {}) {
     const format = String(options.format ?? '').trim().toLowerCase();
 
@@ -8150,12 +8170,7 @@ export function queueTableDesignerImport(fileName, text, options = {}) {
             },
         );
 
-        state.tableDesigner.pendingImportedDraft = imported.draft;
-        state.tableDesigner.selectedTableName = null;
-        state.tableDesigner.saveError = null;
-        state.tableDesigner.error = null;
-        emitChange();
-        return imported;
+        return queueTableDesignerDraft(imported);
     } catch (error) {
         if (options.throwOnError) {
             throw error;
@@ -9572,10 +9587,9 @@ export async function duplicateCurrentQueryAsTable(filename = '') {
     const { source, exportFilename, sql, result, modal } = request;
 
     try {
-        const content = source === 'displayed'
-            ? displayedTextExport(result, 'csv', state.settings.data.csvDelimiter).text
-            : (await api.getQueryExport(sql, 'csv')).data.content;
-        const imported = queueTableDesignerCsvImport(exportFilename, content, { throwOnError: true });
+        const displayed = source === 'displayed';
+        const rows = displayed ? result : (await api.getQueryDuplicate(sql)).data;
+        const imported = queueTableDuplicate(rows, exportFilename, displayed ? 'Displayed rows' : 'SQL query');
 
         if (modal && modal === state.modal) closeModalInternal();
         pushToast(
@@ -9690,20 +9704,8 @@ export async function duplicateCurrentDataTableAsTable(filename = '') {
     beginCurrentDataTableExport();
 
     try {
-        const response = await api.getTableExport(tableName, getCurrentDataTableExportOptions('csv'));
-        const exportData = response?.data ?? {};
-        const imported = queueTableDesignerCsvImport(
-            exportFilename || getCurrentDataTableExportFilename('csv', exportData.filename),
-            exportData.content || '',
-            {
-                throwOnError: true,
-                context: {
-                    catalogTables: state.tableDesigner.tables?.length
-                        ? state.tableDesigner.tables
-                        : state.dataBrowser.tables,
-                },
-            },
-        );
+        const response = await api.getTableDuplicate(tableName, getCurrentDataTableExportOptions());
+        const imported = queueTableDuplicate(response.data, exportFilename, tableName);
 
         closeModalInternal();
         pushToast(

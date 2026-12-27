@@ -1,7 +1,7 @@
 const { PassThrough } = require("node:stream");
 const parquet = require("parquetjs-lite");
 const { assertValidIdentifier, quoteIdentifier } = require("../../utils/identifier");
-const { serializeRows } = require("../../utils/sqliteTypes");
+const { normalizeDeclaredType, serializeRows, serializeTypedRows } = require("../../utils/sqliteTypes");
 const { ValidationError } = require("../../utils/errors");
 const { renderTextExport } = require("../../utils/csv");
 const { getTableDetail } = require("./introspection");
@@ -356,6 +356,7 @@ class ExportService {
       maxRows: null,
       persistHistory: false,
       requireReader: true,
+      ...(options.duplicate ? { resultMode: "duplicate" } : {}),
     });
 
     return {
@@ -363,12 +364,14 @@ class ExportService {
       format,
       formatConfig,
       columns: result.columns,
+      columnAffinities: result.columnAffinities,
       rows: result.rows,
     };
   }
 
   exportQuery(sql, options = {}) {
     const exportData = this.buildQueryExportData(sql, options);
+    if (options.duplicate) return duplicateSource(exportData);
     const content = renderExportContent({
       columns: exportData.columns,
       rows: exportData.rows,
@@ -425,13 +428,15 @@ class ExportService {
         .filter(Boolean)
         .join(" ")
     );
-    const rows = serializeRows(statement.all(...(filter?.params ?? [])), {
-      blobMode: "full",
-    });
-    const columns = statement.columns().map((column) => column.name);
+    if (options.duplicate) statement.safeIntegers();
+    const serialize = options.duplicate ? serializeTypedRows : serializeRows;
+    const rows = serialize(statement.all(...(filter?.params ?? [])), { blobMode: "full" });
+    const definitions = statement.columns();
+    const columns = definitions.map((column) => column.name);
 
     return {
       filenameBase: tableDetail.name,
+      columnAffinities: definitions.map(column => normalizeDeclaredType(column.type).affinity),
       format,
       formatConfig,
       columns,
@@ -441,6 +446,7 @@ class ExportService {
 
   exportTable(tableName, options = {}) {
     const exportData = this.buildTableExportData(tableName, options);
+    if (options.duplicate) return duplicateSource(exportData);
     const content = renderExportContent({
       columns: exportData.columns,
       rows: exportData.rows,
@@ -476,6 +482,10 @@ class ExportService {
       rowCount: exportData.rows.length,
     });
   }
+}
+
+function duplicateSource({ columns, rows, columnAffinities }) {
+  return { columns, rows, columnAffinities, rowCount: rows.length };
 }
 
 module.exports = {

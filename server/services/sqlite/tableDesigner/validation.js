@@ -13,7 +13,7 @@ function normalizeSqlFragment(value) {
 function normalizeImportFormat(value) {
   const normalized = String(value ?? "").trim().toLowerCase();
 
-  return ["csv", "tsv", "json"].includes(normalized) ? normalized : "";
+  return ["csv", "tsv", "json", "duplicate"].includes(normalized) ? normalized : "";
 }
 
 function normalizeImportedCellValue(value) {
@@ -38,6 +38,52 @@ function normalizeImportedRows(rows) {
         Array.isArray(row) ? row.map((cell) => normalizeImportedCellValue(cell)) : []
       )
     : [];
+}
+
+// better-sqlite3 binds JS numbers as REAL, BigInts as INTEGER and Buffers as BLOB.
+// Keep the source storage class even for columns without a coercing affinity.
+function decodeDuplicateCell(value, row, column) {
+  if (value === null || typeof value === "string") return value;
+  if (Number.isFinite(value)) return Number.isSafeInteger(value) ? BigInt(value) : value;
+
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    const fields = Object.keys(value).length;
+    if (value.__type === "real" && fields === 2 && Number.isFinite(value.value)) {
+      return value.value;
+    }
+    if (value.__type === "integer" && fields === 2 && typeof value.value === "string" &&
+        /^-?\d{1,19}$/.test(value.value)) {
+      const integer = BigInt(value.value);
+      if (integer >= -9223372036854775808n && integer <= 9223372036854775807n) return integer;
+    }
+    if (value.__type === "blob" && fields === 4 && value.encoding === "base64" &&
+        Number.isSafeInteger(value.sizeBytes) && value.sizeBytes >= 0 &&
+        typeof value.data === "string" && value.data.length === 4 * Math.ceil(value.sizeBytes / 3)) {
+      // Buffer.from accepts malformed and truncated base64, so require a canonical round trip.
+      const bytes = Buffer.from(value.data, "base64");
+      if (bytes.length === value.sizeBytes && bytes.toString("base64") === value.data) return bytes;
+    }
+  }
+  throw new ValidationError(`Invalid or incomplete duplicate value at row ${row}, column ${column}.`);
+}
+
+function normalizeDuplicateRows(payload) {
+  const { importRows, importSourceRowCount, importSourceColumnCount, fillImportedRows } = payload;
+  if (typeof fillImportedRows !== "boolean" ||
+      !Number.isSafeInteger(importSourceRowCount) || importSourceRowCount < 0 ||
+      !Number.isSafeInteger(importSourceColumnCount) || importSourceColumnCount < 1) {
+    throw new ValidationError("A duplicate requires a Fill setting and valid source row and column counts.");
+  }
+  if (!Array.isArray(importRows) ||
+      (importRows.length !== importSourceRowCount && (fillImportedRows || importRows.length !== 0))) {
+    throw new ValidationError("Duplicate rows do not match the source row count.");
+  }
+  return Array.from(importRows, (row, index) => {
+    if (!Array.isArray(row) || row.length !== importSourceColumnCount) {
+      throw new ValidationError(`Duplicate row ${index + 1} does not match the source column count.`);
+    }
+    return Array.from(row, (value, column) => decodeDuplicateCell(value, index + 1, column + 1));
+  });
 }
 
 function assertSafeSqlFragment(value, label, { allowEmpty = true } = {}) {
@@ -66,17 +112,18 @@ function assertSafeSqlFragment(value, label, { allowEmpty = true } = {}) {
   return normalized;
 }
 
-function normalizeColumnPayload(column = {}, index = 0) {
-  const importedValueIndex =
-    column.importedValueIndex === null || column.importedValueIndex === undefined
-      ? null
-      : Number(column.importedValueIndex);
+function normalizeColumnPayload(column = {}, index = 0, duplicate = false) {
+  if (duplicate && typeof column?.name !== "string") {
+    throw new ValidationError(`Duplicate column ${index + 1} needs a name.`);
+  }
+  const sourceIndex = column.importedValueIndex ?? null;
+  const importedValueIndex = duplicate || sourceIndex === null ? sourceIndex : Number(sourceIndex);
 
   return {
     id: String(column.id ?? `column:${index}`),
     isNew: normalizeBoolean(column.isNew),
     deleted: normalizeBoolean(column.deleted),
-    name: String(column.name ?? "").trim(),
+    name: duplicate ? column.name : String(column.name ?? "").trim(),
     type: normalizeDesignerType(column.type),
     notNull: normalizeBoolean(column.notNull),
     unique: normalizeBoolean(column.unique),
@@ -92,7 +139,7 @@ function normalizeColumnPayload(column = {}, index = 0) {
     originalDefaultValue: assertSafeSqlFragment(column.originalDefaultValue, "Original default value"),
     originalReferencesTable: String(column.originalReferencesTable ?? "").trim(),
     originalReferencesColumn: String(column.originalReferencesColumn ?? "").trim(),
-    importedValueIndex: Number.isInteger(importedValueIndex) ? importedValueIndex : null,
+    importedValueIndex: duplicate || Number.isInteger(importedValueIndex) ? importedValueIndex : null,
   };
 }
 
@@ -155,7 +202,6 @@ function normalizeCheckConstraintPayload(constraint = {}, index = 0) {
 
 function normalizeDraftPayload(payload = {}) {
   const mode = String(payload.mode ?? "create").trim() === "edit" ? "edit" : "create";
-  const importRows = normalizeImportedRows(payload.importRows ?? payload.importedCsvRows);
   const importSourceFileName = String(
     payload.importSourceFileName ?? payload.importedCsvFileName ?? ""
   ).trim();
@@ -163,13 +209,17 @@ function normalizeDraftPayload(payload = {}) {
   const importFormat = normalizeImportFormat(
     payload.importFormat ?? (importSourceFileName ? "csv" : "")
   );
+  const duplicate = importFormat === "duplicate";
+  const importRows = duplicate
+    ? normalizeDuplicateRows(payload)
+    : normalizeImportedRows(payload.importRows ?? payload.importedCsvRows);
 
   return {
     mode,
     originalTableName: String(payload.originalTableName ?? "").trim(),
     tableName: String(payload.tableName ?? "").trim(),
     columns: Array.isArray(payload.columns)
-      ? payload.columns.map((column, index) => normalizeColumnPayload(column, index))
+      ? payload.columns.map((column, index) => normalizeColumnPayload(column, index, duplicate))
       : [],
     uniqueConstraints: Array.isArray(payload.uniqueConstraints)
       ? payload.uniqueConstraints.map((constraint, index) =>
@@ -186,12 +236,16 @@ function normalizeDraftPayload(payload = {}) {
     warnings: Array.isArray(payload.warnings) ? payload.warnings : [],
     fillImportedRows: normalizeBoolean(payload.fillImportedRows),
     importFormat,
+    ...(duplicate ? {
+      importSourceRowCount: payload.importSourceRowCount,
+      importSourceColumnCount: payload.importSourceColumnCount,
+    } : {}),
     importSourceFileName,
     importDelimiter,
     importRows,
     importedCsvFileName: importSourceFileName,
     importedCsvDelimiter: importDelimiter,
-    importedCsvRows: importRows,
+    importedCsvRows: duplicate ? [] : importRows,
     dirty: normalizeBoolean(payload.dirty),
   };
 }
@@ -242,6 +296,26 @@ function validatePrimaryKeys(draft, originalDraft) {
     throw new ValidationError(
       "Table Designer v2 does not support editing composite primary keys."
     );
+  }
+}
+
+function validateDuplicateMappings(draft, activeColumns) {
+  if (draft.mode !== "create") {
+    throw new ValidationError("A duplicate must create a new table.");
+  }
+  if (!draft.fillImportedRows) return;
+
+  const mapped = new Set();
+  for (const column of activeColumns) {
+    const index = column.importedValueIndex;
+    if (index === null && column.isNew) continue;
+    if (!Number.isSafeInteger(index) || index < 0 || index >= draft.importSourceColumnCount || mapped.has(index)) {
+      throw new ValidationError(`Invalid duplicate source mapping for column ${column.name}.`);
+    }
+    mapped.add(index);
+  }
+  if (!mapped.size) {
+    throw new ValidationError("Fill requires at least one mapped source column.");
   }
 }
 
@@ -338,7 +412,9 @@ function validateTableDesignerDraft(draft, { catalogTables = [], originalDraft =
     throw new ValidationError("Imported row fill is only available when creating a table.");
   }
 
-  if (draft.fillImportedRows && !draft.importRows.length) {
+  if (draft.importFormat === "duplicate") {
+    validateDuplicateMappings(draft, activeColumns);
+  } else if (draft.fillImportedRows && !draft.importRows.length) {
     throw new ValidationError("Fill requires imported rows.");
   }
 

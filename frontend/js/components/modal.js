@@ -2273,7 +2273,7 @@ function getExportOptions() {
             format: 'table',
             icon: 'table_chart',
             meta: 'as table',
-            preview: ['columns inferred', 'rows prefilled'],
+            preview: ['Typed SQLite values', 'NULLs preserved'],
         },
     ];
 }
@@ -2383,7 +2383,7 @@ function renderQueryExportModal(modal, options, state) {
         ? [
               `${formatNumber(query.count)} ${query.count === 1 ? 'row' : 'rows'} ${order}. SQL will not run again.`,
               query.truncated && `The preview is limited to ${formatNumber(query.rowLimit ?? query.count)} rows.`,
-              query.hasBlobPreviews && 'BLOB values are exported as previews only.',
+              query.hasBlobPreviews && 'In downloaded files, BLOB values are exported as previews only.',
           ].filter(Boolean).join(' ')
         : 'No query result is available yet.';
     const runDetails = !connections.active

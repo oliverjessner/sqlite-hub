@@ -69,7 +69,7 @@ async function waitForSuccessfulPost(page, pathname) {
 }
 
 async function openQueryResults(t, sql) {
-  const { page, editor, results, execute } = await openEditor(t);
+  const { page, editor, results, execute, sample } = await openEditor(t);
   await Promise.all([waitForSuccessfulPost(page, "/api/sql/execute"), execute(sql)]);
   await page.locator('[data-action="execute-query"]:enabled').waitFor();
   await results.click();
@@ -79,7 +79,7 @@ async function openQueryResults(t, sql) {
   page.on("request", request => {
     if (request.method() === "POST") posts.push(new URL(request.url()).pathname);
   });
-  return { page, editor, posts };
+  return { page, editor, posts, sample };
 }
 
 async function checkExportSource(page, selected) {
@@ -210,6 +210,52 @@ test("query export defaults to running the draft when there is no result set", a
   await checkExportSource(page, "run");
   assert.equal(await downloadDraftCsv(page, draft), "wert\n3");
 });
+
+for (const source of ["displayed", "run"]) {
+  test(`Duplicate as table (${source}) preserves NULL and empty text in the preview and SQLite`, async t => {
+    const sql = "SELECT 'A' AS title UNION ALL SELECT NULL UNION ALL SELECT '' UNION ALL SELECT 'B'";
+    const other = "SELECT 'other source' AS title";
+    const { page, editor, posts, sample } = await openQueryResults(t, source === "displayed" ? sql : other);
+    await editor.fill(source === "displayed" ? other : sql);
+    await page.locator("[data-query-modified]").waitFor();
+    await page.locator('[data-action="open-query-export-modal"]').click();
+    if (source === "run") {
+      await page.locator('[data-action="set-query-export-source"][data-source="run"]').click();
+    }
+    await checkExportSource(page, source);
+    const expectedPosts = source === "run" ? ["/api/export/query.duplicate"] : [];
+    await Promise.all([
+      ...expectedPosts.map(pathname => waitForSuccessfulPost(page, pathname)),
+      page.locator('[data-action="export-query-format"][data-export-format="table"]').click(),
+    ]);
+    await page.waitForURL("**/#/table-designer/new");
+    const counts = page.locator("[data-duplicate-counts]");
+    await counts.waitFor();
+    const summary = await counts.innerText();
+    assert.match(summary, /\b4\s+source rows\b/i);
+    assert.match(summary, /\b4\s+target rows\b/i);
+    assert.deepEqual(posts, expectedPosts);
+
+    await page.locator('[data-bind="table-designer-field"][data-field="tableName"]').fill("copied_rows");
+    const preview = await page.locator(".table-designer-preview__body").filter({ hasText: "copied_rows" }).innerText();
+    const values = Array.from(preview.matchAll(/VALUES\s*\(\s*(.*?)\s*\);/gi), match => match[1]);
+    assert.deepEqual(values, ["'A'", "NULL", "''", "'B'"]);
+    await Promise.all([
+      waitForSuccessfulPost(page, "/api/table-designer/save"),
+      page.locator("[data-table-designer-save-button]").click(),
+    ]);
+    await page.waitForURL("**/#/table-designer/copied_rows");
+    assert.deepEqual(posts, [...expectedPosts, "/api/table-designer/save"]);
+
+    const db = new Database(sample.path, { readonly: true });
+    try {
+      const rows = db.prepare("SELECT title, typeof(title) FROM copied_rows ORDER BY rowid").raw().all();
+      assert.deepEqual(rows, [["A", "text"], [null, "null"], ["", "text"], ["B", "text"]]);
+    } finally {
+      db.close();
+    }
+  });
+}
 
 test("the open transaction survives reload and the editor keeps its draft across Commit and Rollback", async t => {
   const session = await openEditor(t);

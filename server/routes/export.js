@@ -28,20 +28,38 @@ function createExportRouter({ exportService }) {
     sendExport(res, result);
   }
 
-  async function exportTableFromBody(body, format) {
-    return exportService.exportTableDownload(body?.tableName, {
+  function tableOptions(body) {
+    return {
       sortColumn: body?.sortColumn,
       sortDirection: body?.sortDirection,
       filterColumn: body?.filterColumn,
       filterOperator: body?.filterOperator,
       filterValue: body?.filterValue,
-      format,
-    });
+    };
   }
 
   async function sendTableExport(res, body, format) {
-    sendExport(res, await exportTableFromBody(body, format));
+    sendExport(res, await exportService.exportTableDownload(body?.tableName, { ...tableOptions(body), format }));
   }
+
+  router.post(
+    "/query.duplicate",
+    route(async (req, res) => {
+      const data = await exportService.exportQuery(req.body?.sql, { duplicate: true });
+      res.json(successResponse({ data }));
+    })
+  );
+
+  router.post(
+    "/table.duplicate",
+    route(async (req, res) => {
+      const data = await exportService.exportTable(req.body?.tableName, {
+        ...tableOptions(req.body),
+        duplicate: true,
+      });
+      res.json(successResponse({ data }));
+    })
+  );
 
   router.post(
     "/query",
@@ -113,11 +131,7 @@ function createExportRouter({ exportService }) {
     route(async (req, res) => {
       assertJsonExportFormat(req.body?.format);
       const result = await exportService.exportTable(req.body?.tableName, {
-        sortColumn: req.body?.sortColumn,
-        sortDirection: req.body?.sortDirection,
-        filterColumn: req.body?.filterColumn,
-        filterOperator: req.body?.filterOperator,
-        filterValue: req.body?.filterValue,
+        ...tableOptions(req.body),
         format: req.body?.format || "csv",
       });
 

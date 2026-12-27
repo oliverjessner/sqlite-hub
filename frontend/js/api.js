@@ -495,6 +495,14 @@ export function getTableDesignerTable(tableName) {
 }
 
 export function saveTableDesignerDraft(payload) {
+  const { draft } = payload;
+  if (draft?.importFormat === "duplicate") {
+    // The preview is derived from these rows and may contain large literals.
+    // A schema-only save needs no row data.
+    payload = { ...payload, draft: {
+      ...draft, sqlPreview: undefined, importRows: draft.fillImportedRows ? draft.importRows : [],
+    } };
+  }
   return request("/api/table-designer/save", {
     method: "POST",
     body: payload,
@@ -723,6 +731,10 @@ function normalizeTextExportFormat(format) {
   return TEXT_EXPORT_EXTENSIONS[normalized] ? normalized : "csv";
 }
 
+export function getQueryDuplicate(sql) {
+  return request("/api/export/query.duplicate", { method: "POST", body: { sql } });
+}
+
 export function getQueryExport(sql, format = "csv") {
   return request("/api/export/query", {
     method: "POST",
@@ -758,7 +770,7 @@ export function downloadDisplayedParquet({ columns, rows }, filename) {
   });
 }
 
-function buildTableExportBody(tableName, options = {}) {
+function tableSelection(tableName, options) {
   return {
     tableName,
     sortColumn: options.sortColumn,
@@ -766,8 +778,15 @@ function buildTableExportBody(tableName, options = {}) {
     filterColumn: options.filterColumn,
     filterOperator: options.filterOperator,
     filterValue: options.filterValue,
-    format: normalizeTextExportFormat(options.format),
   };
+}
+
+function buildTableExportBody(tableName, options) {
+  return { ...tableSelection(tableName, options), format: normalizeTextExportFormat(options.format) };
+}
+
+export function getTableDuplicate(tableName, options = {}) {
+  return request("/api/export/table.duplicate", { method: "POST", body: tableSelection(tableName, options) });
 }
 
 export function getTableExport(tableName, options = {}) {
