@@ -3803,8 +3803,9 @@ export async function previewGenerateDataRows() {
 
 export async function submitGenerateDataRows() {
     const modal = state.modal;
+    const connection = state.connections.active;
 
-    if (modal?.kind !== 'generate-data') {
+    if (modal?.kind !== 'generate-data' || modal.submitting || !connection || connection.readOnly) {
         return null;
     }
 

@@ -1,5 +1,6 @@
 # v4.0.0
 
+- **Generate Synthetic Data** keeps **Preview** available on read-only databases. **Insert Rows** is disabled with an explanation next to the button.
 - The status bar shows journal mode and file size as soon as you open a database, including directly in the SQL Editor. It refreshes after writes. For WAL databases, the status bar and Overview show the main file, WAL file and logical size separately. Use **Refresh sizes** in Overview to check external changes.
 - Sheets marks foreign keys with a link icon. Hover over it to see the referenced table and column. Locks show why a column cannot be edited.
 - Browse and Sheets show the table name, matching and total row counts, active filter and sort order. Clear the filter in either view. The Export dialog shows which rows Export and Duplicate include across all pages.

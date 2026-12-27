@@ -1277,10 +1277,15 @@ function renderSyntheticPreview(modal) {
     `;
 }
 
-export function renderGenerateDataForm(modal) {
+export function renderGenerateDataForm(modal, connection) {
     const columns = modal.columns ?? [];
     const mappings = modal.mappings ?? [];
-    const disabledAttribute = modal.submitting || modal.previewLoading ? 'disabled aria-disabled="true"' : '';
+    const previewDisabled = modal.submitting || modal.previewLoading;
+    const insertHint = !connection
+        ? 'Open a database to insert rows.'
+        : connection.readOnly
+          ? 'This database is read-only. You can preview rows but cannot insert them.'
+          : '';
 
     return `
     <form class="generate-data-modal-form" data-form="generate-data">
@@ -1357,14 +1362,20 @@ export function renderGenerateDataForm(modal) {
         ${renderSyntheticPreview(modal)}
       </div>
       ${renderError(modal.error)}
-      <div class="flex items-center justify-between gap-3 pt-2">
+      <div class="flex flex-wrap items-center justify-between gap-3 pt-2">
         <button class="standard-button" data-action="close-modal" type="button">Cancel</button>
+        ${insertHint ? `<p id="generate-data-insert-hint" class="text-sm text-on-surface-variant">${insertHint}</p>` : ''}
         <div class="flex flex-wrap items-center justify-end gap-2">
-          <button class="standard-button" data-action="preview-generate-data" type="button" ${disabledAttribute}>
+          <button class="standard-button" data-action="preview-generate-data" type="button" ${previewDisabled ? 'disabled aria-disabled="true"' : ''}>
             <span class="material-symbols-outlined text-sm">visibility</span>
             ${modal.previewLoading ? 'Previewing...' : 'Preview'}
           </button>
-          <button class="signature-button" type="submit" ${modal.submitting ? 'disabled aria-disabled="true"' : ''}>
+          <button
+            class="signature-button"
+            type="submit"
+            ${modal.submitting || insertHint ? 'disabled aria-disabled="true"' : ''}
+            ${insertHint ? 'aria-describedby="generate-data-insert-hint"' : ''}
+          >
             <span class="material-symbols-outlined text-sm">auto_awesome</span>
             ${modal.submitting ? 'Inserting...' : 'Insert Rows'}
           </button>
@@ -2972,7 +2983,7 @@ export function renderModal(state) {
         'generate-data': {
             eyebrow: 'Tables // Synthetic rows',
             title: 'Generate Synthetic Data',
-            body: renderGenerateDataForm(modal),
+            body: renderGenerateDataForm(modal, state.connections?.active),
         },
         'edit-connection': {
             eyebrow: 'Registry // Update saved SQLite target',
