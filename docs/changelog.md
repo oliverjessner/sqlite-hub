@@ -1,5 +1,6 @@
 # v4.0.0
 
+- In Browse and SQL results, **Review Changes** opens the Row Editor preview. **Back to Edit** and Escape keep your edits, including empty text and **Set NULL** choices. Only **Apply Changes** writes to the database.
 - **Open Database** keeps the path, label and read-only choice after a failed attempt. File errors appear next to the path field, which regains focus for correction.
 - Before you delete a chart, delete a query or use **Clear Recent**, SQLite Hub shows how many charts will be deleted, warns about published PNGs and lists the documents whose chart links will break.
 - Documents now link to the latest published chart image across SQLite Hub port changes. The preview also recognizes older local links and offers **Relink chart** when an image is unavailable.

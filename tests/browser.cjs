@@ -688,6 +688,78 @@ test("the Row Editor previews SQL NULL, literal NULL and empty text in SQL resul
   await row.locator('[data-value-state="empty"]').waitFor();
 });
 
+for (const [view, target] of [["Browse", "data"], ["SQL results", "editor"]]) {
+  test(`the Row Editor keeps both edits through Escape and Back to Edit in ${view}`, async t => {
+    const { page, execute, results, connectionManager } = await openEditor(t);
+    const db = connectionManager.getActiveDatabase();
+    db.exec(`
+      ALTER TABLE notes ADD COLUMN body TEXT;
+      INSERT INTO notes (title, body) VALUES ('Before', 'Original'), ('Other', 'Untouched');
+    `);
+    const stored = db.prepare("SELECT title, body FROM notes ORDER BY id").raw();
+    if (target === "editor") {
+      await Promise.all([
+        waitForSuccessfulPost(page, "/api/sql/execute"),
+        execute("SELECT id, title AS label, body AS description FROM notes ORDER BY id"),
+      ]);
+      await page.locator('[data-action="execute-query"]:enabled').waitFor();
+      await results.click();
+    } else {
+      await page.locator('nav a[data-group="data"]').click();
+    }
+
+    const rows = page.locator(`[data-action="select-${target}-row"]`);
+    await rows.getByText("Before", { exact: true }).click();
+    const title = page.locator('[data-row-editor-column-name="title"] [data-row-editor-value-source]');
+    const body = page.locator('[data-row-editor-column-name="body"] [data-row-editor-value-source]');
+    const setNull = page.locator('[data-row-editor-column-name="body"] [data-row-editor-null-toggle]');
+    const preview = page.locator('[data-form="apply-row-update-preview"]');
+    const apply = preview.getByRole("button", { name: /^Apply Changes$/i });
+    const patches = [];
+    page.on("request", request => {
+      if (request.method() === "PATCH") patches.push(request.postDataJSON().values);
+    });
+    async function review(text, state) {
+      await Promise.all([
+        waitForSuccessfulPost(page, "/api/data/notes/rows/preview-update"),
+        page.getByRole("button", { name: /^Review Changes$/i }).click(),
+      ]);
+      await apply.waitFor();
+      await preview.locator("tbody").getByText(text, { exact: true }).waitFor();
+      await preview.locator(`tbody td:last-child [data-value-state="${state}"]`).waitFor();
+      assert.deepEqual(patches, []);
+      assert.deepEqual(stored.all(), [["Before", "Original"], ["Other", "Untouched"]]);
+    }
+
+    await title.fill("Draft");
+    await body.fill("Pending body");
+    await setNull.check();
+    await review("Draft", "null");
+    await page.keyboard.press("Escape");
+    await preview.waitFor({ state: "detached" });
+    assert.equal(await title.inputValue(), "Draft");
+    assert.ok(await setNull.isChecked());
+    await setNull.uncheck();
+    assert.equal(await body.inputValue(), "Pending body");
+
+    await body.fill("");
+    await review("Draft", "empty");
+    await preview.getByRole("button", { name: /^Back to Edit$/i }).click();
+    await preview.waitFor({ state: "detached" });
+    assert.equal(await title.inputValue(), "Draft");
+    assert.equal(await body.inputValue(), "");
+    assert.equal(await setNull.isChecked(), false);
+
+    await title.fill("Final");
+    await review("Final", "empty");
+    await apply.click();
+    await preview.waitFor({ state: "detached" });
+    await rows.getByText("Final", { exact: true }).waitFor();
+    assert.deepEqual(patches, [{ title: "Final", body: "" }]);
+    assert.deepEqual(stored.all(), [["Final", ""], ["Other", "Untouched"]]);
+  });
+}
+
 test("Sheets sets SQL NULL explicitly by button and keyboard, preserving literal text otherwise", async t => {
   const { page, execute } = await openEditor(t);
   await Promise.all([

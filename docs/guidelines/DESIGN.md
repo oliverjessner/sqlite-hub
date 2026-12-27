@@ -116,6 +116,12 @@ All app modals use the shared shell in `frontend/js/components/modal.js` through
 | `create-media-tagging-tag-table`     | Media Tagging setup in `frontend/js/views/mediaTagging.js`                                                             | Generic `openModal()` with `data-modal="create-media-tagging-tag-table"`; submitted by `submitCreateMediaTaggingTagTable()` in `frontend/js/store.js`                                      | `renderCreateMediaTaggingTagTableForm()`     |
 | `create-media-tagging-mapping-table` | Media Tagging setup in `frontend/js/views/mediaTagging.js`                                                             | Generic `openModal()` with `data-modal="create-media-tagging-mapping-table"`; submitted by `submitCreateMediaTaggingMappingTable()` in `frontend/js/store.js`                              | `renderCreateMediaTaggingMappingTableForm()` |
 
+## Row Editor
+
+- In Browse and SQL results, use **Review Changes** for the preview and **Apply Changes** for the write.
+- Keep the edit form mounted while the preview loads and while applying. **Back to Edit**, the close button and Escape return to the same draft, including any text hidden by **Set NULL**.
+- Keep Apply unavailable until the preview is ready. During the write, prevent duplicate submissions and closing the confirmation.
+
 ## Open Database
 
 - Keep the submitted path, label and read-only choice in the current dialog through errors. A new dialog starts with fresh values.

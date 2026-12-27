@@ -253,7 +253,6 @@ function renderEditorRowPanel(state) {
         })),
         tableMeta,
         saveError: state.editor.saveError,
-        saving: state.editor.saving,
         deleting: state.editor.deleting,
         deleteAction: 'delete-editor-row',
         deleteRowIndex: rowIndex,

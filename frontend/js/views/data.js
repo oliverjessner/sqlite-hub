@@ -844,7 +844,6 @@ export function renderDataRowEditorPanel(state) {
             foreignKeys: table.foreignKeys ?? [],
         },
         saveError: state.dataBrowser.saveError,
-        saving: state.dataBrowser.saving,
         deleting: state.dataBrowser.deleting,
         deleteAction: 'delete-data-row',
         deleteRowIndex: isIndexedRow ? rowIndex : null,

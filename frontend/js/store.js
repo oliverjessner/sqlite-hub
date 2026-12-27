@@ -508,7 +508,6 @@ const state = {
         tableLoading: false,
         sheetsLoadingMore: false,
         sheetsHasMore: false,
-        saving: false,
         deleting: false,
         page: 1,
         pageSize: readStoredDataPageSize(),
@@ -565,7 +564,6 @@ const state = {
         error: null,
         exportLoading: false,
         selectedRowIndex: null,
-        saving: false,
         deleting: false,
         saveError: null,
     },
@@ -3397,6 +3395,7 @@ export async function initializeApp() {
 
 export async function setRoute(route) {
     if (state.modal?.kind === 'transaction-switch' && !state.modal.submitting) closeModalInternal();
+    if (state.modal?.kind === 'row-update-preview') state.modal = null;
     const browser = state.dataBrowser;
     const isDataRoute = route.name === 'data';
     const nextMode = route.params?.rowPrimaryKey != null ? 'browse' : (route.params?.mode === 'sheets' ? 'sheets' : 'browse');
@@ -5836,98 +5835,92 @@ export function openDeleteDocumentModal() {
 }
 
 export function closeModal() {
+    if (state.modal?.kind === 'row-update-preview' && state.modal.submitting) return;
     closeModalInternal();
 }
 
-export async function openDataRowUpdatePreview(rowIndex, values, identity = null) {
-    const tableName = state.dataBrowser.selectedTable;
-    const selected = resolveDataBrowserRowSelection(rowIndex, identity);
-
-    if (!tableName || !selected.identity) {
-        pushToast('The selected row could not be loaded.', 'alert');
-        return null;
-    }
-
-    if (state.dataBrowser.table?.isShadow) {
-        pushToast('Shadow tables are read-only in Tables.', 'alert');
-        return null;
-    }
-
-    state.dataBrowser.saving = true;
-    state.dataBrowser.saveError = null;
-    emitChange();
-
-    try {
-        const response = await api.previewDataTableRowUpdate(tableName, {
-            identity: selected.identity,
-            values,
-        });
-
-        state.modal = {
-            kind: 'row-update-preview',
-            target: 'data',
-            tableName,
-            rowIndex: selected.rowIndex,
-            identity: selected.identity,
-            values,
-            preview: response.data,
-            error: null,
-            submitting: false,
+function selectedRowForUpdate(target) {
+    if (!state.connections.active || state.connections.active.readOnly) return null;
+    if (target === 'editor') {
+        const { result, selectedRowIndex, deleting } = state.editor;
+        if (state.route.name !== 'editorResults' || !canEditQueryResult() || deleting || selectedRowIndex === null) return null;
+        return {
+            tableName: result.editing.tableName,
+            rowIndex: selectedRowIndex,
+            identity: result.rows[selectedRowIndex]?.__identity,
         };
-        emitChange();
-        return response.data;
-    } catch (error) {
-        state.dataBrowser.saveError = normalizeError(error);
-        emitChange();
-        return null;
-    } finally {
-        state.dataBrowser.saving = false;
-        emitChange();
     }
+
+    const browser = state.dataBrowser;
+    if (state.route.name !== 'data' || browser.mode !== 'browse' || browser.deleting || browser.loading || browser.tableLoading ||
+        !browser.table || browser.table.isShadow || browser.table.notSafelyUpdatable) return null;
+    return {
+        tableName: browser.selectedTable,
+        rowIndex: browser.selectedRowIndex,
+        identity: getSelectedDataBrowserRow()?.__identity,
+    };
 }
 
-export async function openEditorRowUpdatePreview(rowIndex, values) {
-    const numericIndex = Number(rowIndex);
-    const result = state.editor.result;
-    const row = result?.rows?.[numericIndex];
-    const tableName = result?.editing?.tableName ?? null;
+function isCurrentRowReview(modal) {
+    const selection = selectedRowForUpdate(modal.target);
+    // Compare the original identity object as well as the index. Reloading a result
+    // invalidates its review even when the new row has the same primary key.
+    return selection !== null && state.modal === modal && modal.version === routeLoadVersion &&
+        modal.connectionId === state.connections.active.id && selection.tableName === modal.tableName &&
+        selection.rowIndex === modal.rowIndex && selection.identity === modal.identity;
+}
 
-    if (!tableName || !row || !canEditQueryResult()) {
-        pushToast('The selected query result row could not be loaded.', 'alert');
+async function openRowUpdatePreview(target, rowIndex, values, identity = null) {
+    if (state.modal) return null;
+    const selection = selectedRowForUpdate(target);
+    const index = String(rowIndex ?? '').trim() ? Number(rowIndex) : null;
+    if (!selection?.tableName || !selection.identity || selection.rowIndex !== index ||
+        ((index === null || identity) && !areRowIdentitiesEqual(selection.identity, identity))) {
+        pushToast('Select an editable row before reviewing changes.', 'alert');
         return null;
     }
 
-    state.editor.saving = true;
-    state.editor.saveError = null;
+    // Only the modal changes while reviewing. Rebuilding the drawer would reset its inputs.
+    const modal = {
+        kind: 'row-update-preview',
+        target,
+        ...selection,
+        connectionId: state.connections.active.id,
+        version: routeLoadVersion,
+        values: clone(values),
+        preview: null,
+        loading: true,
+        error: null,
+        submitting: false,
+    };
+    state.modal = modal;
     emitChange();
 
     try {
-        const response = await api.previewDataTableRowUpdate(tableName, {
-            identity: row.__identity,
-            values,
+        const response = await api.previewDataTableRowUpdate(modal.tableName, {
+            identity: modal.identity,
+            values: modal.values,
         });
-
-        state.modal = {
-            kind: 'row-update-preview',
-            target: 'editor',
-            tableName,
-            rowIndex: numericIndex,
-            identity: row.__identity,
-            values,
-            preview: response.data,
-            error: null,
-            submitting: false,
-        };
-        emitChange();
-        return response.data;
+        modal.preview = response.data;
     } catch (error) {
-        state.editor.saveError = normalizeError(error);
-        emitChange();
-        return null;
-    } finally {
-        state.editor.saving = false;
-        emitChange();
+        modal.error = normalizeError(error);
     }
+
+    if (!isCurrentRowReview(modal)) {
+        if (state.modal === modal) closeModalInternal();
+        return null;
+    }
+    modal.loading = false;
+    emitChange();
+    return modal.preview;
+}
+
+export function openDataRowUpdatePreview(rowIndex, values, identity = null) {
+    return openRowUpdatePreview('data', rowIndex, values, identity);
+}
+
+export function openEditorRowUpdatePreview(rowIndex, values) {
+    return openRowUpdatePreview('editor', rowIndex, values);
 }
 
 export function toggleChartsSqlPanel() {
@@ -7051,7 +7044,6 @@ function clearEditorExecutionState({ keepHistoryDetail = false } = {}) {
     state.editor.error = null;
     if (!keepHistoryDetail) clearQueryHistoryDetailState();
     state.editor.selectedRowIndex = null;
-    state.editor.saving = false;
     state.editor.deleting = false;
     state.editor.saveError = null;
 }
@@ -7229,7 +7221,6 @@ export async function executeCurrentQuery(options = {}) {
     state.editor.result = null;
     state.editor.error = null;
     state.editor.selectedRowIndex = null;
-    state.editor.saving = false;
     state.editor.saveError = null;
     emitChange();
 
@@ -9151,49 +9142,6 @@ export async function setDataPageSize(pageSize) {
     }
 }
 
-export async function submitDataRowUpdate(rowIndex, values, identity = null, options = {}) {
-    const tableName = state.dataBrowser.selectedTable;
-    const selected = resolveDataBrowserRowSelection(rowIndex, identity);
-    const reportErrorToModal = Boolean(options.reportErrorToModal);
-
-    if (!tableName || !selected.identity) {
-        pushToast('The selected row could not be loaded.', 'alert');
-        return null;
-    }
-
-    if (state.dataBrowser.table?.isShadow) {
-        pushToast('Shadow tables are read-only in Tables.', 'alert');
-        return null;
-    }
-
-    state.dataBrowser.saving = true;
-    state.dataBrowser.saveError = null;
-    emitChange();
-
-    try {
-        const response = await api.updateDataTableRow(tableName, {
-            identity: selected.identity,
-            values,
-        });
-
-        pushToast(response.message || 'Table row updated.', 'success');
-        await loadDataTable(++routeLoadVersion);
-        clearDataBrowserRowSelectionState();
-        return response.data;
-    } catch (error) {
-        if (reportErrorToModal) {
-            withModalError(error);
-        } else {
-            state.dataBrowser.saveError = normalizeError(error);
-            emitChange();
-        }
-        return null;
-    } finally {
-        state.dataBrowser.saving = false;
-        emitChange();
-    }
-}
-
 export async function submitDataRowDelete(rowIndex, options = {}) {
     const tableName = state.dataBrowser.selectedTable;
     const selected = resolveDataBrowserRowSelection(rowIndex, options.identity ?? null);
@@ -9239,54 +9187,6 @@ export async function submitDataRowDelete(rowIndex, options = {}) {
         return null;
     } finally {
         state.dataBrowser.deleting = false;
-        emitChange();
-    }
-}
-
-export async function submitEditorRowUpdate(rowIndex, values, options = {}) {
-    const numericIndex = Number(rowIndex);
-    const result = state.editor.result;
-    const row = result?.rows?.[numericIndex];
-    const tableName = result?.editing?.tableName ?? null;
-    const reportErrorToModal = Boolean(options.reportErrorToModal);
-
-    if (!tableName || !row || !canEditQueryResult()) {
-        pushToast('The selected query result row could not be loaded.', 'alert');
-        return null;
-    }
-
-    state.editor.saving = true;
-    state.editor.saveError = null;
-    emitChange();
-
-    try {
-        const response = await api.updateDataTableRow(tableName, {
-            identity: row.__identity,
-            values,
-        });
-        const editableColumns = result.editing?.columns ?? [];
-        const nextRows = [...(result.rows ?? [])];
-
-        nextRows[numericIndex] = buildUpdatedEditorResultRow(row, response.data?.row ?? null, editableColumns);
-        state.editor.result = {
-            ...result,
-            rows: sortEditorResultRows(nextRows, state.editor.resultSortColumn, state.editor.resultSortDirection),
-        };
-        state.editor.selectedRowIndex = null;
-        invalidateDatabaseCaches();
-        pushToast(response.message || 'Query result row updated.', 'success');
-        emitChange();
-        return response.data;
-    } catch (error) {
-        if (reportErrorToModal) {
-            withModalError(error);
-        } else {
-            state.editor.saveError = normalizeError(error);
-            emitChange();
-        }
-        return null;
-    } finally {
-        state.editor.saving = false;
         emitChange();
     }
 }
@@ -9361,27 +9261,48 @@ export async function submitDeleteRowConfirmation() {
     return result;
 }
 
+function applyReviewedEditorRow(rowIndex, updatedRow) {
+    const { result, resultSortColumn, resultSortDirection } = state.editor;
+    const rows = [...result.rows];
+    rows[rowIndex] = buildUpdatedEditorResultRow(rows[rowIndex], updatedRow, result.editing.columns ?? []);
+    state.editor.result = {
+        ...result,
+        rows: sortEditorResultRows(rows, resultSortColumn, resultSortDirection),
+    };
+    state.editor.selectedRowIndex = null;
+    invalidateDatabaseCaches();
+}
+
 export async function submitRowUpdatePreviewConfirmation() {
     const modal = state.modal;
-
-    if (modal?.kind !== 'row-update-preview') {
+    if (modal?.kind !== 'row-update-preview' || !modal.preview || modal.loading || modal.submitting) return null;
+    if (!isCurrentRowReview(modal)) {
+        closeModalInternal();
+        pushToast('The selected row changed. Review it again before applying changes.', 'alert');
         return null;
     }
 
     startModalSubmission();
-
-    const result =
-        modal.target === 'editor'
-            ? await submitEditorRowUpdate(modal.rowIndex, modal.values, { reportErrorToModal: true })
-            : await submitDataRowUpdate(modal.rowIndex, modal.values, modal.identity, {
-                  reportErrorToModal: true,
-              });
-
-    if (result) {
-        closeModalInternal();
+    try {
+        const response = await api.updateDataTableRow(modal.tableName, {
+            identity: modal.identity,
+            values: modal.values,
+        });
+        if (isCurrentRowReview(modal)) {
+            if (modal.target === 'editor') {
+                applyReviewedEditorRow(modal.rowIndex, response.data.row);
+            } else {
+                clearDataBrowserRowSelectionState();
+                await loadDataTable(++routeLoadVersion);
+            }
+        }
+        if (state.modal === modal) closeModalInternal();
+        pushToast(response.message || 'Row updated.', 'success');
+        return response.data;
+    } catch (error) {
+        if (state.modal === modal) withModalError(error);
+        return null;
     }
-
-    return result;
 }
 
 export async function saveCurrentQueryChartDraft() {
