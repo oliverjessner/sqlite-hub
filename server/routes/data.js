@@ -1,8 +1,8 @@
 const express = require("express");
-const { route, successResponse } = require("../utils/errors");
+const { errorResponse, route, successResponse } = require("../utils/errors");
 const { recordUserAction } = require("../utils/userActionLog");
 
-function createDataRouter({ dataBrowserService, appStateStore = null, connectionManager = null }) {
+function createDataRouter({ dataBrowserService, tableAdvisorJobs, appStateStore = null, connectionManager = null }) {
   const router = express.Router();
 
   router.get(
@@ -24,15 +24,35 @@ function createDataRouter({ dataBrowserService, appStateStore = null, connection
   router.get(
     "/:tableName/advisor",
     route((req, res) => {
-      const data = dataBrowserService.analyzeTable(req.params.tableName);
+      const data = tableAdvisorJobs.schema(req.params.tableName);
+      res.json(successResponse({ data, readOnly: true }));
+    })
+  );
 
-      res.json(
-        successResponse({
-          message: "Table analysis complete.",
-          data,
-          readOnly: true,
-        })
-      );
+  router.post(
+    "/:tableName/advisor",
+    route(async (req, res) => {
+      // One stream owns one job. Closing it cancels that job without polling or
+      // giving another tab a way to interrupt the user's analysis by ID.
+      const controller = new AbortController();
+      res.once("close", () => controller.abort());
+      function send(message) {
+        if (res.destroyed) return;
+        if (!res.headersSent) res.set({ "Content-Type": "application/x-ndjson", "Cache-Control": "no-store" });
+        res.write(JSON.stringify(message) + "\n");
+      }
+      try {
+        const data = await tableAdvisorJobs.run(req.params.tableName, req.body ?? {}, {
+          signal: controller.signal,
+          onProgress: progress => send({ progress }),
+        });
+        send(successResponse({ data, readOnly: true }));
+      } catch (error) {
+        if (res.destroyed) return;
+        if (!res.headersSent) throw error;
+        send(errorResponse(error));
+      }
+      res.end();
     })
   );
 

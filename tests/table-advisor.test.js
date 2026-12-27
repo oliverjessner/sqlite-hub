@@ -5,6 +5,7 @@ const Database = require("better-sqlite3");
 const {
   TableAdvisorService,
   analyzeTable,
+  analyzeTableSchema,
   calculateScore,
   quoteIdentifier,
 } = require("../server/services/sqlite/tableAdvisor");
@@ -22,6 +23,121 @@ function withDatabase(callback) {
 function getIssue(result, id) {
   return (result.issues ?? []).find((issue) => issue.id === id);
 }
+
+test("schema analysis keeps structural advice without reading or counting the table", t => {
+  const statements = [];
+  const db = new Database(":memory:", { verbose: sql => statements.push(sql) });
+  t.after(() => db.close());
+  db.exec(`
+    CREATE TABLE owners (id INTEGER PRIMARY KEY);
+    CREATE TABLE tasks (
+      owner_id INTEGER REFERENCES owners, user_id INTEGER, created_at TEXT,
+      updated_at TEXT, data TEXT, email TEXT
+    );
+    CREATE INDEX by_owner ON tasks(owner_id);
+    INSERT INTO tasks (email) VALUES (''), ('');
+    PRAGMA query_only = ON;
+  `);
+  statements.length = 0;
+  const result = analyzeTableSchema(db, "tasks");
+  assert.ok(statements.length);
+  assert.doesNotMatch(statements.join("\n"), /\bCOUNT\s*\(|\bFROM\s+(?:main\.)?["']?tasks\b/i);
+  assert.equal(result.scope, "schema");
+  assert.equal(result.canAnalyze, true);
+  assert.equal(result.rowCount, null);
+  assert.equal(result.score, null);
+  assert.equal(result.analyzedAt, null);
+  assert.deepEqual(result.columnProfiles, []);
+  assert.equal(result.table.columnCount, 6);
+  assert.equal(result.table.indexCount, 1);
+  assert.equal(result.table.foreignKeyCount, 1);
+  assert.deepEqual(result.issues.map(issue => issue.id).sort(), [
+    "documentation:data:generic-name",
+    "performance:user_id:missing-index",
+    "schema:created_at:missing-created-default",
+    "schema:missing-primary-key",
+    "schema:updated_at:updated-at-maintenance",
+    "schema:user_id:missing-foreign-key",
+  ]);
+  assert.match(getIssue(result, "performance:user_id:missing-index").sql, /CREATE INDEX/);
+});
+
+test("sample profiles the same first 1000 rows with native collation and no data fixes", t => {
+  const statements = [];
+  const db = new Database(":memory:", { verbose: sql => statements.push(sql) });
+  t.after(() => db.close());
+  db.exec(`
+    CREATE TABLE "odd"" contacts" (
+      id INTEGER PRIMARY KEY, email TEXT COLLATE NOCASE, username TEXT,
+      "note""s" TEXT, user_id INTEGER, status TEXT, copy TEXT AS (username)
+    );
+    CREATE INDEX reverse_email ON "odd"" contacts"(email DESC);
+    WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n + 1 FROM seq WHERE n < 1001)
+    INSERT INTO "odd"" contacts" (id, email, username, "note""s", user_id, status)
+    SELECT n, CASE n WHEN 1 THEN 'One' WHEN 2 THEN 'one' WHEN 1001 THEN 'ONE' ELSE n END,
+      CASE n WHEN 1001 THEN 1 ELSE n END,
+      CASE n WHEN 1 THEN ' ' WHEN 1001 THEN 'outside' END, 1, n % 2 FROM seq;
+    PRAGMA query_only = ON;
+  `);
+  statements.length = 0;
+  const progress = [];
+  const result = analyzeTable(db, 'odd" contacts', { sample: true, onProgress: event => progress.push(event) });
+  const reads = statements.filter(sql => /FROM main\."odd"" contacts"/i.test(sql));
+  assert.ok(reads.length);
+  for (const sql of reads) assert.match(sql, /LIMIT 1000\b/);
+  assert.doesNotMatch(statements.join("\n"), /COUNT\(\*\) AS count FROM "odd"" contacts"/i);
+  assert.equal(result.scope, "sample");
+  assert.equal(result.canAnalyze, true);
+  assert.equal(result.rowCount, 1000);
+  assert.equal(result.score, null);
+  assert.equal(new Date(result.analyzedAt).toISOString(), result.analyzedAt);
+  const names = ["id", "email", "username", 'note"s', "user_id", "status"];
+  assert.deepEqual(progress, [names[0], ...names].map((columnName, completed) => ({
+    completed, total: names.length, columnName,
+  })));
+  assert.deepEqual(result.columnProfiles.map(profile => profile.name), names);
+  const [id, email, username, notes] = result.columnProfiles;
+  assert.equal(id.maxValue, 1000);
+  assert.equal(email.distinctCount, 999);
+  assert.equal(email.duplicateValues[0].count, 2);
+  assert.equal(username.distinctCount, 1000);
+  assert.equal(notes.nullCount, 999);
+  assert.equal(notes.emptyStringCount, 1);
+  for (const id of [
+    "data-quality:email:duplicate-values", 'data-quality:note"s:mostly-null',
+    'data-quality:note"s:empty-strings', "constraints:status:check-constraint",
+  ]) {
+    const issue = getIssue(result, id);
+    assert.match(issue.evidence, /sample of 1000 rows/i);
+    assert.equal(issue.sql, undefined);
+    assert.equal(issue.fixAvailable, false);
+  }
+  assert.ok(!result.issues.some(issue => /missing-unique-index|nullable-required/.test(issue.id)));
+  assert.equal(getIssue(result, "performance:user_id:missing-index").fixAvailable, true);
+
+  const full = analyzeTable(db, 'odd" contacts');
+  assert.equal(full.scope, "full");
+  assert.equal(full.rowCount, 1001);
+  assert.equal(full.score, calculateScore(full.issues));
+  assert.ok(getIssue(full, "data-quality:username:duplicate-values"));
+  assert.ok(getIssue(full, "constraints:username:nullable-required"));
+});
+
+test("short samples count only available rows and full analysis reports completed columns", () => {
+  withDatabase(db => {
+    db.exec(`
+      CREATE TABLE people (id INTEGER PRIMARY KEY, email TEXT) WITHOUT ROWID;
+      INSERT INTO people VALUES (1, 'one'), (2, 'two');
+    `);
+    const sample = analyzeTable(db, "people", { sample: true });
+    assert.equal(sample.rowCount, 2);
+    assert.equal(getIssue(sample, "constraints:email:missing-unique-index"), undefined);
+    const progress = [];
+    const full = analyzeTable(db, "people", { onProgress: event => progress.push(event) });
+    assert.deepEqual(progress.map(event => event.completed), [0, 1, 2]);
+    assert.doesNotMatch(getIssue(full, "constraints:email:missing-unique-index").explanation, /sample/i);
+  });
+});
 
 test("table advisor reports a missing primary key", () => {
   withDatabase((db) => {
@@ -288,6 +404,10 @@ test("table advisor protects internal SQLite tables", () => {
     db.exec("CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT)");
     const result = analyzeTable(db, "sqlite_sequence");
 
+    assert.equal(result.canAnalyze, false);
+    assert.equal(result.scope, "schema");
+    assert.deepEqual(analyzeTableSchema(db, "sqlite_sequence"), result);
+    assert.deepEqual(analyzeTable(db, "sqlite_sequence", { sample: true, onProgress: assert.fail }), result);
     assert.equal(result.issues.length, 1);
     assert.equal(result.issues[0].fixAvailable, false);
     assert.equal(result.issues[0].sql, undefined);

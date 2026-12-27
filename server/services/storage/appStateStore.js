@@ -3667,6 +3667,23 @@ class AppStateStore {
         this.setJsonMetaValue(`integrityCheck:${connectionId}`, { fileId, result });
     }
 
+    getTableAnalysisTimes(connectionId, fileId, schemaVersion) {
+        const saved = this.getJsonMetaValue(`tableAdvisor:${connectionId}`);
+        return saved?.fileId === fileId && saved.schemaVersion === schemaVersion ? saved.tables : {};
+    }
+
+    getLastTableAnalysis(connectionId, fileId, schemaVersion, tableName) {
+        const tables = this.getTableAnalysisTimes(connectionId, fileId, schemaVersion);
+        return Object.hasOwn(tables, tableName) ? tables[tableName] : null;
+    }
+
+    saveTableAnalysis(connectionId, fileId, schemaVersion, tableName, { analyzedAt, scope }) {
+        const tables = this.getTableAnalysisTimes(connectionId, fileId, schemaVersion);
+        this.setJsonMetaValue(`tableAdvisor:${connectionId}`, {
+            fileId, schemaVersion, tables: { ...tables, [tableName]: { analyzedAt, scope } },
+        });
+    }
+
     // Discovery also sets lastOpenedAt. Only successful activations establish a resume order.
     getOpenedConnectionIds() {
         const ids = this.getJsonMetaValue('openedConnectionIds', []);
@@ -3674,7 +3691,10 @@ class AppStateStore {
     }
 
     #forgetOpenedConnections(ids) {
-        for (const id of ids) this.setMetaValue(`integrityCheck:${id}`, null);
+        for (const id of ids) {
+            this.setMetaValue(`integrityCheck:${id}`, null);
+            this.setMetaValue(`tableAdvisor:${id}`, null);
+        }
         const opened = this.getOpenedConnectionIds();
         const remaining = opened.filter(id => !ids.includes(id));
         if (remaining.length !== opened.length) this.setJsonMetaValue('openedConnectionIds', remaining);

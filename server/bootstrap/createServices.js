@@ -11,12 +11,14 @@ const { ImportService } = require("../services/sqlite/importService");
 const { MediaTaggingService } = require("../services/sqlite/mediaTaggingService");
 const { OverviewService } = require("../services/sqlite/overviewService");
 const { QueryWorker } = require("../services/sqlite/queryWorker");
+const { TableAdvisorJobs } = require("../services/sqlite/tableAdvisorJobs");
 const { StructureService } = require("../services/sqlite/structureService");
 const { TableDesignerService } = require("../services/sqlite/tableDesignerService");
 
 function createServices({ appStateStore, connectionManager }) {
   const queryWorker = new QueryWorker({ connectionManager, appStateStore });
   const overviewService = new OverviewService({ connectionManager });
+  const tableAdvisorJobs = new TableAdvisorJobs({ connectionManager, appStateStore });
 
   return {
     appStateStore,
@@ -24,7 +26,7 @@ function createServices({ appStateStore, connectionManager }) {
     queryWorker,
     sqlExecutor: queryWorker,
     apiTokenService: new ApiTokenService({ appStateStore }),
-    backupService: new BackupService({ connectionManager, appStateStore, queryWorker, overviewService }),
+    backupService: new BackupService({ connectionManager, appStateStore, queryWorker, readers: [overviewService, tableAdvisorJobs] }),
     chartImageService: new ChartImageService(path.join(appStateStore.stateDirectory, "public")),
     databaseCommandService: new DatabaseCommandService({ appStateStore }),
     databaseDiscoveryService: new DatabaseDiscoveryService({ connectionManager }),
@@ -34,6 +36,7 @@ function createServices({ appStateStore, connectionManager }) {
     mediaTaggingService: new MediaTaggingService({ connectionManager, appStateStore }),
     nativeFileDialogService: new NativeFileDialogService(),
     overviewService,
+    tableAdvisorJobs,
     structureService: new StructureService({ connectionManager, appStateStore }),
     tableDesignerService: new TableDesignerService({ connectionManager }),
     textToStructService: new TextToStructService(),

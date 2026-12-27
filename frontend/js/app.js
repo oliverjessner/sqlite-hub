@@ -30,6 +30,9 @@ import { renderToasts } from './components/toast.js';
 import { renderTopNav } from './components/topNav.js';
 import { createRouter, dataConnectionMismatch, dataTablePath } from './router.js';
 import {
+    analyzeTableData,
+    cancelTableAnalysis,
+    setAdvisorSample,
     createActiveConnectionBackup,
     downloadBackup,
     createSettingsApiToken,
@@ -297,7 +300,7 @@ import { renderMediaTaggingView } from './views/mediaTagging.js';
 import { renderOverviewView } from './views/overview.js';
 import { renderSettingsView } from './views/settings.js';
 import { renderStructureView } from './views/structure.js';
-import { renderTableAdvisorView } from './views/tableAdvisor.js';
+import { renderAdvisorProgress, renderTableAdvisorView } from './views/tableAdvisor.js';
 import { renderTableDesignerView } from './views/tableDesigner.js';
 import { getInputStats, renderDeduplicatePicker, renderTextToStructView } from './views/textToStruct.js';
 import { findControl, replaceChildrenFromRenderedMarkup, replaceElementFromRenderedMarkup } from './utils/dom.js';
@@ -1969,6 +1972,13 @@ function renderApp(state) {
     let mainPatched = false;
     let preservedChartsDom = false;
 
+    // Keep Cancel mounted and preserve open SQL previews during progress updates.
+    if (mainChanged && state.route.name === 'tableAdvisor' && state.tableAdvisor.running &&
+        previousRoutePath === state.route.path) {
+        const progress = shellRefs.view.querySelector('[data-advisor-progress]');
+        if (progress) mainPatched = replaceElementFromRenderedMarkup(progress, renderAdvisorProgress(state.tableAdvisor));
+    }
+
     if (canPatchDataMain) {
         mainPatched = patchDataMainUi(state, { tableHorizontalScrollState });
     }
@@ -2023,9 +2033,18 @@ function renderApp(state) {
     }
 
     if (mainChanged && !mainPatched) {
+        const advisorFocus = state.route.name === 'tableAdvisor' && previousRoutePath === state.route.path &&
+            document.activeElement?.closest('[data-advisor-controls]') ? document.activeElement : null;
         const overviewFocus = previousRouteName === 'overview' && state.route.name === 'overview' &&
             shellRefs.view.contains(document.activeElement) ? document.activeElement : null;
         replaceChildrenFromRenderedMarkup(shellRefs.view, main);
+        if (advisorFocus) {
+            const action = state.tableAdvisor.running ? 'cancel-table-analysis' : 'analyze-table-data';
+            const control = advisorFocus.matches('button')
+                ? shellRefs.view.querySelector(`[data-action="${action}"]`)
+                : findControl(shellRefs.view, advisorFocus);
+            control?.focus({ preventScroll: true });
+        }
         if (overviewFocus) {
             let target = findControl(shellRefs.view, overviewFocus);
             // The check button is disabled while running. Keep keyboard focus in
@@ -3837,6 +3856,12 @@ async function handleAction(actionNode) {
             }
             return;
         }
+        case 'analyze-table-data':
+            await analyzeTableData();
+            return;
+        case 'cancel-table-analysis':
+            cancelTableAnalysis();
+            return;
         case 'copy-table-advisor-sql': {
             const issueId = actionNode.dataset.issueId;
             const advisor = getState().tableAdvisor;
@@ -4767,6 +4792,11 @@ document.addEventListener('change', event => {
     const bindNode = event.target.closest('[data-bind]');
 
     if (!bindNode) {
+        return;
+    }
+
+    if (bindNode.dataset.bind === 'advisor-sample') {
+        setAdvisorSample(bindNode.checked);
         return;
     }
 
