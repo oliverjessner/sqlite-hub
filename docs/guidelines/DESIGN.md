@@ -153,6 +153,8 @@ All app modals use the shared shell in `frontend/js/components/modal.js` through
 
 ## Browse and Sheets
 
+- Keep one Browse row per page in the Tab order. Up and Down move focus within the page, keeping the focused row visible below the sticky header. Enter opens the Row Editor and closing it returns focus to the row. Preserve cell navigation in Sheets.
+- Set `aria-sort` only on the header for the current sort column. Use the order of the displayed rows until the new query finishes.
 - Below 80rem, open **Tables** on demand over the grid. Keep the saved desktop panel settings separate for Browse and Sheets. In compact Browse, group table actions under **More** and let users hide the filter inputs while keeping the applied filter and **Clear filter** visible.
 - Keep the view, exact table name and local connection ID in the URL. Exclude file paths, filters and row values. Ask before switching databases for a table link. If the table is missing, show the table list and explain which table could not be opened.
 - Keep the table name, row count, active filter and sort order visible above the grid in both views. Use the applied filter returned by SQLite Hub, including the distinction between **contains** and **equals**.

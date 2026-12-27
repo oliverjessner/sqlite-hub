@@ -1,4 +1,5 @@
 import { focusDataCellEditor, handleDataCellKeydown, patchDataGridCells } from './components/editableDataCell.js';
+import { browsePageKey, handleBrowseRowKeydown, restoreBrowseFocus, syncBrowseRowFocus } from './components/browseRowNavigation.js';
 import { renderAppShell } from './components/appShell.js';
 import { setupMobileNavigation } from './components/mobileNavigation.js';
 import { downloadTextFile } from './utils/download.js';
@@ -351,6 +352,7 @@ const mobileNavigation = setupMobileNavigation(shellRefs);
 const modalFocus = createModalFocus(shellRefs);
 let lastRenderedRoutePath = null;
 let lastRenderedRouteName = null;
+let lastRenderedBrowsePage = null;
 let lastRenderedTopNavMarkup = '';
 let lastRenderedSidebarMarkup = '';
 let lastRenderedStatusBarMarkup = '';
@@ -717,13 +719,17 @@ function syncDataRowSelectionUi(selectedRowIndex = null) {
     syncDocumentTitle(state);
 
     const rowNodes = shellRefs.view.querySelectorAll('[data-action="select-data-row"][data-row-index]');
+    let returnRow;
 
     for (const rowNode of rowNodes) {
         if (!(rowNode instanceof HTMLElement)) {
             continue;
         }
 
-        rowNode.classList.toggle('is-selected', rowNode.dataset.rowIndex === String(selectedRowIndex));
+        if (rowNode.classList.contains('is-selected')) returnRow = rowNode;
+        const selected = rowNode.dataset.rowIndex === String(selectedRowIndex);
+        rowNode.classList.toggle('is-selected', selected);
+        if (selectedRowIndex !== null && (selected || rowNode.tabIndex === 0)) rowNode.tabIndex = selected ? 0 : -1;
     }
 
     const panelMarkup = renderDataRowEditorPanel(state);
@@ -733,7 +739,17 @@ function syncDataRowSelectionUi(selectedRowIndex = null) {
     shellRefs.shell.classList.toggle('panel-open', panelOpen);
     lastRenderedPanelMarkup = panelMarkup;
     lastRenderedPanelOpen = panelOpen;
+    if (panelOpen) {
+        shellRefs.panel.querySelector('[data-action="clear-data-row-selection"]')?.focus({ preventScroll: true });
+    } else {
+        (returnRow ?? rowNodes[0])?.focus({ preventScroll: true });
+    }
     return true;
+}
+
+function closeBrowseRowEditor() {
+    clearDataRowSelection({ notify: false });
+    syncDataRowSelectionUi(null);
 }
 
 function syncDataSidebarActiveTable(state) {
@@ -1920,6 +1936,9 @@ function renderApp(state) {
     }
 
     const focusedInput = modalMarkup || modalChanged ? null : captureFocusedInputState();
+    const browsePage = browsePageKey(state);
+    const browseFocus = mainChanged && browsePage && previousRoutePath === state.route.path
+        ? document.activeElement : null;
     const queryHistoryScrollState = captureQueryHistoryScrollState();
     // Opening or filtering the table chooser replaces the grid along with the sidebar.
     const previousGrid = dataSidebarChanged && previousRouteName === 'data' && state.route.name === 'data'
@@ -2041,8 +2060,12 @@ function renderApp(state) {
     }
 
     const modalFocused = modalChanged && modalFocus.render(modalMarkup);
-    if (!modalMarkup && !modalFocused) restoreWorkspaceFocus(state, focusedInput);
+    if (!modalMarkup && !modalFocused) {
+        restoreWorkspaceFocus(state, focusedInput);
+        restoreBrowseFocus(shellRefs.view, browseFocus, browsePage === lastRenderedBrowsePage);
+    }
 
+    lastRenderedBrowsePage = browsePage;
     lastRenderedRoutePath = state.route.path;
     lastRenderedRouteName = state.route.name;
     lastRenderedTopNavMarkup = topNavMarkup;
@@ -3994,8 +4017,7 @@ async function handleAction(actionNode) {
             }
             return;
         case 'clear-data-row-selection':
-            clearDataRowSelection({ notify: false });
-            syncDataRowSelectionUi(null);
+            closeBrowseRowEditor();
             return;
         case 'clear-editor-row-selection':
             clearEditorRowSelection();
@@ -4199,6 +4221,7 @@ window.addEventListener('focus', refreshTransactionStatus);
 window.addEventListener('focus', refreshDatabaseStatus);
 
 document.addEventListener('focusin', event => {
+    syncBrowseRowFocus(event.target);
     modalFocus.rememberTrigger(event.target);
     rememberDocumentEditorInsertionRangeFromTarget(event.target);
 });
@@ -4312,6 +4335,7 @@ document.addEventListener('keydown', event => {
         if (event.defaultPrevented) return;
     }
     if (mobileNavigation.isOpen() && event.key !== 'Escape') return;
+    if (handleBrowseRowKeydown(event, handleAction)) return;
     if (target?.matches?.('[data-bind="data-sheet-value"]') && ['Enter', 'Escape', 'Tab'].includes(event.key)) {
         void handleDataCellKeydown(event, {
             commit: commitDataCellEdit,
@@ -4475,18 +4499,18 @@ document.addEventListener('keydown', event => {
         return;
     }
 
-    if (state.editor.historySelectedId !== null || state.editor.historyDetail) {
-        event.preventDefault();
-        clearQueryHistorySelection();
-        return;
-    }
-
     if (
         state.route.name === 'data' &&
         (typeof state.dataBrowser.selectedRowIndex === 'number' || Boolean(state.dataBrowser.selectedRow))
     ) {
         event.preventDefault();
-        clearDataRowSelection();
+        closeBrowseRowEditor();
+        return;
+    }
+
+    if (state.editor.historySelectedId !== null || state.editor.historyDetail) {
+        event.preventDefault();
+        clearQueryHistorySelection();
         return;
     }
 
