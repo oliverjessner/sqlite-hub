@@ -2044,12 +2044,13 @@ function renderDocumentInsertChartSelect(modal) {
     return `
       <label class="block space-y-2">
         <span class="text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">
-          Chart
+          ${modal.relink ? 'Replacement chart' : 'Chart'}
         </span>
         <select
           class="control-select w-full border border-outline-variant/20 bg-surface-container-lowest text-sm text-on-surface outline-none transition-colors focus:border-primary-container"
           data-bind="document-insert-chart-select"
           name="chartId"
+          ${modal.submitting ? 'disabled' : 'autofocus'}
         >
           ${charts
               .map(chart => {
@@ -2071,45 +2072,55 @@ function renderDocumentInsertChartSelect(modal) {
     `;
 }
 
+function renderLinkedChartPreview(chart) {
+    if (!chart) return '';
+
+    const publicUrl = String(chart.publicUrl ?? '').trim();
+    return `
+      <div class="space-y-2">
+        <div class="text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">
+          Published PNG Preview
+        </div>
+        <div class="border border-outline-variant/10 bg-surface-container-lowest p-4" data-linked-chart>
+          ${publicUrl ? `
+            <img
+              alt="${escapeHtml(chart.name || 'Chart')}"
+              class="mx-auto max-h-72 max-w-full object-contain"
+              data-linked-chart-image
+              loading="lazy"
+              src="${escapeHtml(publicUrl)}"
+            />
+          ` : ''}
+          <p class="text-sm text-on-surface-variant" data-linked-chart-missing role="status" ${publicUrl ? 'hidden' : ''}>
+            Published PNG unavailable. Open the chart in Charts to publish a new image, or choose another chart.
+          </p>
+        </div>
+      </div>
+    `;
+}
+
+function getDocumentChartActionLabel(modal) {
+    return modal.relink ? 'Relink chart' : 'Insert Chart';
+}
+
 function renderDocumentInsertChartForm(modal) {
     const chart = getSelectedDocumentInsertChart(modal);
-    const publicUrl = String(chart?.publicUrl ?? '');
     const disabledAttribute = modal.loading || modal.submitting || !chart ? 'disabled aria-disabled="true"' : '';
+    const progressLabel = modal.relink ? 'Relinking...' : 'Inserting...';
 
     return `
       <form class="space-y-5" data-form="document-insert-chart">
+        <p class="text-sm leading-6 text-on-surface-variant">
+          The document shows the latest published PNG, even if SQLite Hub starts on a different port.
+          If the source chart is deleted, relink the image to another chart.
+        </p>
         ${renderDocumentInsertChartSelect(modal)}
-        ${
-            chart && publicUrl
-                ? `
-                  <div class="space-y-2">
-                    <div class="text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">
-                      Published PNG Preview
-                    </div>
-                    <div class="border border-outline-variant/10 bg-surface-container-lowest p-4">
-                      <img
-                        alt="${escapeHtml(chart.name || 'Chart')}"
-                        class="mx-auto max-h-72 max-w-full object-contain"
-                        loading="lazy"
-                        src="${escapeHtml(publicUrl)}"
-                      />
-                    </div>
-                    <a
-                      class="block truncate font-mono text-[11px] text-primary-container hover:underline"
-                      href="${escapeHtml(publicUrl)}"
-                      rel="noopener noreferrer"
-                      target="_blank"
-                      title="${escapeHtml(publicUrl)}"
-                    >${escapeHtml(publicUrl)}</a>
-                  </div>
-                `
-                : ''
-        }
+        ${renderLinkedChartPreview(chart)}
         ${renderError(modal.error)}
         <div class="flex items-center justify-between gap-3 pt-2">
           <button class="standard-button" data-action="close-modal" type="button">Cancel</button>
           <button class="signature-button" type="submit" ${disabledAttribute}>
-            ${modal.submitting ? 'Inserting...' : 'Insert Chart'}
+            ${modal.submitting ? progressLabel : getDocumentChartActionLabel(modal)}
           </button>
         </div>
       </form>
@@ -2879,8 +2890,8 @@ export function renderModal(state) {
             body: renderDocumentInsertNoteForm(modal),
         },
         'document-insert-chart': {
-            eyebrow: 'Documents // Published chart',
-            title: 'Insert Chart',
+            eyebrow: 'Documents // Linked chart',
+            title: getDocumentChartActionLabel(modal),
             body: renderDocumentInsertChartForm(modal),
         },
         'document-insert-table-definition': {

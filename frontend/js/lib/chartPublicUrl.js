@@ -26,18 +26,28 @@ export function buildChartPublicUrl(chart, databaseId, origin = null) {
     return `${resolvedOrigin}${pathname}`;
 }
 
-export function buildChartMarkdownImage(chart, databaseId, origin = null) {
-    const publicUrl = buildChartPublicUrl(chart, databaseId, origin);
+// Only recognize SQLite Hub's PNG route, including the loopback origins
+// written by earlier versions. Never substitute a different database ID.
+const LINKED_CHART_URL = /^(?:https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::(\d{1,5}))?)?(\/([A-Za-z0-9_-]{1,128})\/chart\/([1-9]\d{0,15})\.png)$/;
 
-    if (!publicUrl) {
-        return '';
-    }
+export function resolveLinkedChartUrl(url) {
+    const match = LINKED_CHART_URL.exec(url);
+    if (!match || (match[1] && (Number(match[1]) < 1 || Number(match[1]) > 65535))) return null;
+    const [, , path, databaseId, id] = match;
+    if (!Number.isSafeInteger(Number(id))) return null;
+    return { path, databaseId, id: Number(id) };
+}
 
-    const fallbackName = Number.isSafeInteger(Number(chart?.id)) ? `Chart ${Number(chart.id)}` : 'Chart';
-    const altText = String(chart?.name || fallbackName)
+export function buildChartMarkdownImage(chart, databaseId) {
+    const path = buildChartPublicPath(chart, databaseId);
+
+    if (!resolveLinkedChartUrl(path)) return '';
+
+    const altText = String(chart?.name || `Chart ${Number(chart.id)}`)
+        .replace(/[\r\n]+/g, ' ')
         .replace(/\\/g, '\\\\')
         .replace(/\[/g, '\\[')
         .replace(/\]/g, '\\]');
 
-    return `![${altText}](${publicUrl})`;
+    return `![${altText}](${path})`;
 }

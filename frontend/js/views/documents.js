@@ -374,7 +374,7 @@ function renderDocumentEditor(documents) {
     `;
 }
 
-function renderDocumentPreview(documents) {
+function renderDocumentPreview(documents, databaseId) {
     const saveState = documents.dirty ? 'unsaved' : 'saved';
 
     return `
@@ -386,7 +386,7 @@ function renderDocumentPreview(documents) {
             documents.previewVisible
                 ? `
                   <div class="document-markdown-preview custom-scrollbar" data-document-preview>
-                    ${renderMarkdownPreview(documents.draftContent)}
+                    ${renderMarkdownPreview(documents.draftContent, databaseId)}
                   </div>
                 `
                 : ''
@@ -407,7 +407,7 @@ function renderEmptyDocumentsState(documents) {
     `;
 }
 
-function renderDocumentDetail(documents) {
+function renderDocumentDetail(documents, databaseId) {
     if (documents.loading && !documents.items.length) {
         return `
           <main class="documents-view__detail">
@@ -446,7 +446,7 @@ function renderDocumentDetail(documents) {
         ${documents.saveError ? `<div class="documents-error">${escapeHtml(documents.saveError.message)}</div>` : ''}
         <div class="${workspaceClasses}">
           ${renderDocumentEditor(documents)}
-          ${renderDocumentPreview(documents)}
+          ${renderDocumentPreview(documents, databaseId)}
         </div>
       </main>
     `;
@@ -467,7 +467,7 @@ export function renderDocumentsView(state) {
         main: `<div class="documents-view ${documentsVisible ? 'documents-view--with-subnavi' : ''}">
                 ${renderDocumentImportFileInput()}
                 ${documentsVisible ? renderDocumentsSidebar(documents) : ''}
-                ${renderDocumentDetail(documents)}
+                ${renderDocumentDetail(documents, state.connections.active.id)}
               </div>`,
         panel: '',
     };

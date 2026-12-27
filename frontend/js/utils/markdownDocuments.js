@@ -1,4 +1,5 @@
 import { escapeHtml } from './format.js';
+import { resolveLinkedChartUrl } from '../lib/chartPublicUrl.js';
 
 const FENCED_CODE_PATTERN = /^\s*(```|~~~)/;
 const TASK_LINE_PATTERN = /^(\s*)([-*+])\s+\[([ xX])\]\s+(.*?)(\r?)$/;
@@ -110,7 +111,13 @@ function escapeMarkdownHtmlOutsideFences(markdown = '') {
         .join('\n');
 }
 
-function renderMarkdownBlock(markdown = '') {
+function resolveInlineImage(token, databaseId) {
+    if (token.type !== 'image') return;
+    const chart = resolveLinkedChartUrl(token.href);
+    if (chart && chart.databaseId === databaseId) token.href = chart.path;
+}
+
+function renderMarkdownBlock(markdown, databaseId) {
     const source = escapeMarkdownHtmlOutsideFences(markdown);
     const markedRuntime = globalThis.marked;
     const parser = typeof markedRuntime?.parse === 'function' ? markedRuntime.parse.bind(markedRuntime) : null;
@@ -124,11 +131,12 @@ function renderMarkdownBlock(markdown = '') {
             async: false,
             breaks: false,
             gfm: true,
+            walkTokens: token => resolveInlineImage(token, databaseId),
         }),
     ));
 }
 
-function renderMarkdownInline(markdown = '') {
+function renderMarkdownInline(markdown, databaseId) {
     const source = escapeHtml(markdown);
     const markedRuntime = globalThis.marked;
     const parser =
@@ -143,11 +151,12 @@ function renderMarkdownInline(markdown = '') {
             async: false,
             breaks: false,
             gfm: true,
+            walkTokens: token => resolveInlineImage(token, databaseId),
         }),
     ));
 }
 
-function renderTaskList(items = []) {
+function renderTaskList(items, databaseId) {
     if (!items.length) {
         return '';
     }
@@ -168,7 +177,7 @@ function renderTaskList(items = []) {
                         data-line-index="${escapeHtml(String(item.lineIndex))}"
                         type="checkbox"
                       />
-                      <span class="document-markdown-task-text">${renderMarkdownInline(item.text)}</span>
+                      <span class="document-markdown-task-text">${renderMarkdownInline(item.text, databaseId)}</span>
                     </label>
                   </li>
                 `;
@@ -178,7 +187,49 @@ function renderTaskList(items = []) {
     `;
 }
 
-export function renderMarkdownPreview(markdown = '') {
+// Insert Chart writes a standalone image. Only these lines get a repair
+// action, so replacing a chart cannot remove adjacent text or inline code.
+function parseChartLine(line) {
+    const match = /^ {0,3}!\[((?:\\.|[^\\\]\r\n])*)\]\(([^\s)]+)\)[ \t]*\r?$/.exec(line);
+    if (!match) return null;
+    const chart = resolveLinkedChartUrl(match[2]);
+    if (!chart) return null;
+    const name = match[1].replace(/\\([\\[\]])/g, '$1') || `Chart ${chart.id}`;
+    return { ...chart, name };
+}
+
+export function getLinkedChartRange(markdown, lineIndex) {
+    const lines = markdown.split('\n');
+    const index = Number(lineIndex);
+    if (!Number.isInteger(index) || index < 0 || index >= lines.length || isLineInsideFencedCode(lines, index)) {
+        return null;
+    }
+    const line = lines[index];
+    const chart = parseChartLine(line);
+    if (!chart) return null;
+    const source = line.trim();
+    let start = line.indexOf(source);
+    for (let i = 0; i < index; i += 1) start += lines[i].length + 1;
+    return { path: chart.path, source, start, end: start + source.length };
+}
+
+function renderLinkedChart(chart, lineIndex, databaseId) {
+    const local = chart.databaseId === databaseId;
+    const name = escapeHtml(chart.name);
+    return `
+      <div data-linked-chart>
+        ${local ? `<img data-linked-chart-image src="${escapeHtml(chart.path)}" alt="${name}" loading="lazy">` : ''}
+        <div class="document-chart-missing" data-linked-chart-missing role="status" ${local ? 'hidden' : ''}>
+          <strong>Linked chart unavailable</strong>
+          <span>${name} · ${local ? 'Open the chart in Charts to publish its PNG, or choose another chart.' : 'This chart belongs to another database.'}</span>
+          <button class="standard-button" data-action="relink-document-chart" type="button"
+                  data-line-index="${lineIndex}" data-chart-path="${escapeHtml(chart.path)}">Relink chart</button>
+        </div>
+      </div>
+    `;
+}
+
+export function renderMarkdownPreview(markdown = '', databaseId = '') {
     const lines = String(markdown ?? '').split('\n');
     const blocks = [];
     let markdownLines = [];
@@ -190,7 +241,7 @@ export function renderMarkdownPreview(markdown = '') {
             return;
         }
 
-        blocks.push(renderMarkdownBlock(markdownLines.join('\n')));
+        blocks.push(renderMarkdownBlock(markdownLines.join('\n'), databaseId));
         markdownLines = [];
     };
 
@@ -199,7 +250,7 @@ export function renderMarkdownPreview(markdown = '') {
             return;
         }
 
-        blocks.push(renderTaskList(taskItems));
+        blocks.push(renderTaskList(taskItems, databaseId));
         taskItems = [];
     };
 
@@ -220,6 +271,14 @@ export function renderMarkdownPreview(markdown = '') {
         }
 
         if (!inFence) {
+            const chart = parseChartLine(line);
+            if (chart) {
+                flushTasks();
+                flushMarkdown();
+                blocks.push(renderLinkedChart(chart, lineIndex, databaseId));
+                return;
+            }
+
             const taskMatch = line.match(TASK_LINE_PATTERN);
 
             if (taskMatch) {

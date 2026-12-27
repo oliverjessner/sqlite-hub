@@ -49,7 +49,17 @@ async function openEditor(t, { withSecondConnection = false } = {}) {
     await editor.fill(sql);
     await page.locator('[data-action="execute-query"]').click();
   }
-  return { page, editor, results, execute, sample, other, connectionManager, queryWorker };
+  async function changePort() {
+    const previous = server;
+    const next = await listen(runtime.app, 0);
+    server = next.server;
+    await new Promise(resolve => previous.close(resolve));
+    return next.url;
+  }
+  return {
+    page, editor, results, execute, sample, other, connectionManager, queryWorker,
+    root, services: runtime.services, changePort,
+  };
 }
 
 function committedTitles(connection) {
@@ -256,6 +266,87 @@ for (const source of ["displayed", "run"]) {
     }
   });
 }
+
+test("linked charts in Documents survive a port change and can be relinked after deletion", async t => {
+  const { page, sample, root, services, changePort } = await openEditor(t);
+  const { appStateStore, chartImageService } = services;
+  assert.equal(chartImageService.publicRoot, path.resolve(root, "public"));
+  const doc = appStateStore.createDatabaseDocument(sample.id, { filename: "report.md", content: "" });
+  const { query } = appStateStore.createStoredQuery({
+    databaseKey: sample.id, title: "Totals", rawSql: "SELECT 'Notes' AS category, 2 AS total",
+  });
+  const makePng = width => page.evaluate(width => {
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.getContext("2d").fillRect(10, 10, 25, 100);
+    return canvas.toDataURL();
+  }, width);
+  const png = await makePng(300);
+  const [first, replacement] = ["Original", "Replacement"].map(name => {
+    const chart = appStateStore.createQueryHistoryChart({
+      databaseKey: sample.id, queryHistoryId: query.id, name, chartType: "bar",
+      config: { x_column: "category", y_column: "total" },
+    });
+    chartImageService.saveChartImage(sample.id, chart.id, png);
+    return chart;
+  });
+
+  const content = page.locator('textarea[data-bind="document-field"][data-field="content"]');
+  const preview = page.locator("[data-document-preview]");
+  async function checkChart(chart, savedOrigin = "", width = 300) {
+    const pathname = `/${sample.id}/chart/${chart.id}.png`;
+    assert.equal(await content.inputValue(), `![${chart.name}](${savedOrigin}${pathname})`);
+    const image = preview.locator("img[data-linked-chart-image]");
+    await image.waitFor();
+    const src = new URL(await image.evaluate(async img => {
+      await img.decode();
+      return img.currentSrc;
+    }));
+    assert.equal(src.origin, new URL(page.url()).origin);
+    assert.equal(src.pathname, pathname);
+    assert.equal(await image.evaluate(img => img.naturalWidth), width);
+    await preview.locator("[data-linked-chart-missing]").waitFor({ state: "hidden" });
+  }
+  async function chooseChart(chart) {
+    const form = page.locator('[data-form="document-insert-chart"]');
+    await form.locator('[data-bind="document-insert-chart-select"]').selectOption(String(chart.id));
+    await form.locator(`img[data-linked-chart-image][alt="${chart.name}"]`).waitFor();
+    const [saved] = await Promise.all([
+      page.waitForResponse(r => r.request().method() === "PATCH" && r.url().endsWith(`/api/documents/${doc.id}`)),
+      form.locator('button[type="submit"]').click(),
+    ]);
+    assert.equal(saved.status(), 200);
+    await page.locator('[data-document-save-state="saved"]').waitFor();
+    await checkChart(chart);
+  }
+
+  await page.locator('nav a[data-group="workspace"]').click();
+  await page.locator('.documents-titlebar summary[title="Insert content"]').click();
+  await page.locator('[data-action="open-document-insert-chart-modal"]').click();
+  await chooseChart(first);
+
+  const oldOrigin = new URL(page.url()).origin;
+  const origin = await changePort();
+  assert.notEqual(origin, oldOrigin);
+  await page.goto(`${origin}/#/documents/${doc.id}`);
+  await checkChart(first);
+
+  // A legacy document must use the new port and the latest PNG without a rewrite.
+  const legacy = `![Original](${oldOrigin}/${sample.id}/chart/${first.id}.png)`;
+  appStateStore.updateDatabaseDocument(sample.id, doc.id, { content: legacy });
+  chartImageService.saveChartImage(sample.id, first.id, await makePng(420));
+  await page.reload();
+  await checkChart(first, oldOrigin, 420);
+  assert.equal(appStateStore.getDatabaseDocument(sample.id, doc.id).content, legacy);
+
+  const deleted = await page.request.delete(`${origin}/api/charts/${first.id}`);
+  assert.equal(deleted.status(), 200);
+  await page.reload();
+  await preview.locator('[data-linked-chart-missing] [data-action="relink-document-chart"]').click();
+  await chooseChart(replacement);
+  await page.reload();
+  await checkChart(replacement);
+});
 
 test("Text2Struct blocks stale SQLite output before blur and transfers only reconverted SQL", async t => {
   const { page, editor } = await openEditor(t);
