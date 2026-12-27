@@ -57,6 +57,7 @@ Follow these rules exactly when creating or modifying UI controls.
 
 ## UX behavior
 
+- Keep the start page, Connections and dialog titles consistent with **Open Database**, **Create Database** and **Find Installed Databases**. Discovery opens its settings first. Highlight the active database or the last opened saved database with its full path and access mode. Discovery alone does not count as opening a file.
 - In **Generate Synthetic Data**, keep **Preview** available for a read-only database. Disable **Insert Rows** and link the button to a visible explanation with `aria-describedby`.
 - All drawers must close with `Escape`.
 - All modal windows must close with `Escape`.

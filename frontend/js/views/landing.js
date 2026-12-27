@@ -5,6 +5,9 @@ export function renderLandingView(state) {
     main: renderEmptyState({
       activeConnection: state.connections.active,
       recentConnections: state.connections.recent,
+      databaseStatus: state.databaseStatus,
+      loading: state.connections.loading,
+      error: state.connections.error,
     }),
     panel: "",
   };

@@ -350,10 +350,13 @@ class ConnectionManager extends EventEmitter {
 
   listRecentConnections() {
     const activeId = this.current?.id ?? this.appStateStore.getActiveConnectionId();
+    const recent = this.appStateStore.getRecentConnections();
+    const lastOpenedId = this.appStateStore.getOpenedConnectionIds().find(id => recent.some(item => item.id === id));
 
-    return this.appStateStore.getRecentConnections().map((connection) => ({
+    return recent.map((connection) => ({
       ...connection,
       isActive: connection.id === activeId,
+      isLastOpened: connection.id === lastOpenedId,
     }));
   }
 

@@ -6,6 +6,7 @@ const test = require("node:test");
 const Database = require("better-sqlite3");
 
 const { AppStateStore } = require("../server/services/storage/appStateStore");
+const { ConnectionManager } = require("../server/services/sqlite/connectionManager");
 
 function createStore(t) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "sqlite-hub-state-transaction-"));
@@ -75,6 +76,45 @@ test("assigning tags and changing connection details are one write, even inside 
   assert.equal(store.getConnectionTagByName("new"), null);
 });
 
+test("only opened databases qualify for resuming, including after removal and inactive edits", (t) => {
+  const store = createStore(t);
+  const manager = new ConnectionManager({ appStateStore: store });
+  const file = name => path.join(path.dirname(store.filePath), name);
+  const lastOpened = () => manager.listRecentConnections().filter(item => item.isLastOpened).map(item => item.id);
+  const first = manager.createConnection({ filePath: file("one.db"), makeActive: false });
+  const second = manager.createConnection({ filePath: file("two.db"), makeActive: false });
+  assert.ok(manager.listRecentConnections().every(item => item.isLastOpened === false));
+  try {
+    manager.selectActiveConnection(first.id);
+    manager.selectActiveConnection(second.id);
+    manager.selectActiveConnection(first.id);
+    assert.deepEqual(store.getOpenedConnectionIds(), [first.id, second.id]);
+    assert.deepEqual(lastOpened(), [first.id]);
+    manager.removeRecentConnection(first.id);
+    assert.equal(manager.getActiveConnection(), null);
+    assert.deepEqual(lastOpened(), [second.id]);
+
+    manager.rememberConnection({ filePath: first.path, readOnly: true, makeActive: false });
+    assert.deepEqual(lastOpened(), [second.id]);
+    manager.removeRecentConnection(first.id);
+    manager.updateRecentConnection(second.id, { filePath: second.path, label: "Renamed" });
+    assert.deepEqual(lastOpened(), [second.id]);
+    manager.updateRecentConnection(second.id, { filePath: first.path });
+    assert.deepEqual(lastOpened(), []);
+  } finally {
+    manager.closeCurrent();
+  }
+});
+
+test("legacy timestamps alone cannot establish the last opened database", (t) => {
+  const store = createStore(t);
+  const manager = new ConnectionManager({ appStateStore: store });
+  store.upsertRecentConnection(connection);
+  store.setMetaValue("openedConnectionIds", null);
+  store.setActiveConnectionId(null);
+  assert.equal(manager.listRecentConnections()[0].isLastOpened, false);
+});
+
 test("a commit failure while trimming connections preserves the active connection and its logo", (t) => {
   const store = createStore(t);
   store.patchSettings({ maxRecentConnections: 1 });
@@ -90,12 +130,14 @@ test("a commit failure while trimming connections preserves the active connectio
   assert.throws(() => store.upsertRecentConnection(next), /FOREIGN KEY/);
   assert.equal(store.db.inTransaction, false);
   assert.equal(store.getActiveConnectionId(), "one");
+  assert.deepEqual(store.getOpenedConnectionIds(), ["one"]);
   assert.equal(store.getRecentConnection("two"), null);
   assert.deepEqual(fs.readFileSync(file), Buffer.from([1, 2, 3]));
 
   store.db.exec("DELETE FROM retained");
   store.upsertRecentConnection(next);
   assert.equal(store.getActiveConnectionId(), "two");
+  assert.deepEqual(store.getOpenedConnectionIds(), ["two"]);
   assert.equal(fs.existsSync(file), false);
 });
 

@@ -8,6 +8,7 @@ import {
     isMarkdownTodoCopyColumnMode,
 } from '../utils/copyColumnExport.js';
 import { renderConnectionLogo } from './connectionLogo.js';
+import { databaseActions } from './connectionActions.js';
 import { renderDataValueBadge } from './badges.js';
 import { renderTextInput } from './formControls.js';
 import { renderTableScope } from './tableScope.js';
@@ -388,7 +389,7 @@ export function renderOpenConnectionForm(modal) {
           type="submit"
           ${modal.submitting ? 'disabled' : ''}
         >
-          ${modal.submitting ? 'Opening...' : 'Open Database'}
+          ${modal.submitting ? 'Opening...' : databaseActions.open.label}
         </button>
       </div>
     </form>
@@ -622,7 +623,7 @@ export function renderCreateDatabaseForm(modal) {
           class="standard-button"
           type="submit"
         >
-          ${modal.submitting ? 'Creating...' : 'Create Database'}
+          ${modal.submitting ? 'Creating...' : databaseActions.create.label}
         </button>
       </div>
     </form>
@@ -2552,7 +2553,7 @@ function renderQueryExportModal(modal, options, state) {
           ].filter(Boolean).join(' ')
         : 'No query result is available yet.';
     const runDetails = !connections.active
-        ? 'Connect a database to run SQL.'
+        ? 'Open a database to run SQL.'
         : !query.canRun
           ? `Enter a read-only query in the editor to export from ${database}.`
           : `Runs the current SQL on ${database} in read-only mode without the preview limit.${query.sorted ? ' The grid sort does not apply.' : ''}`;
@@ -2932,17 +2933,17 @@ export function renderModal(state) {
     const contentByKind = {
         'open-connection': {
             eyebrow: 'Filesystem // Open existing SQLite database',
-            title: 'Connect Database',
+            title: databaseActions.open.label,
             body: renderOpenConnectionForm(modal),
         },
         'database-discovery': {
             eyebrow: 'Connections // Local SQLite discovery',
-            title: 'Find Installed Databases',
+            title: databaseActions.discover.label,
             body: renderDatabaseDiscoveryForm(modal, state),
         },
         'create-connection': {
             eyebrow: 'Filesystem // Create a new SQLite database',
-            title: 'Create Database',
+            title: databaseActions.create.label,
             body: renderCreateDatabaseForm(modal),
         },
         'import-sql': {

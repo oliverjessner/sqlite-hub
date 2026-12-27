@@ -3349,6 +3349,7 @@ class AppStateStore {
         for (const row of staleRows) {
             this.db.prepare('DELETE FROM recent_connections WHERE id = ?').run(row.id);
         }
+        this.#forgetOpenedConnections(staleRows.map(row => row.id));
 
         if (activeConnectionId && staleRows.some(row => row.id === activeConnectionId)) {
             this.setMetaValue('activeConnectionId', null);
@@ -3657,12 +3658,28 @@ class AppStateStore {
         }
     }
 
+    // Discovery also sets lastOpenedAt. Only successful activations establish a resume order.
+    getOpenedConnectionIds() {
+        const ids = this.getJsonMetaValue('openedConnectionIds', []);
+        return Array.isArray(ids) ? ids.filter(id => typeof id === 'string') : [];
+    }
+
+    #forgetOpenedConnections(ids) {
+        const opened = this.getOpenedConnectionIds();
+        const remaining = opened.filter(id => !ids.includes(id));
+        if (remaining.length !== opened.length) this.setJsonMetaValue('openedConnectionIds', remaining);
+    }
+
     upsertRecentConnection(connection, options = {}) {
         const { connections, logos } = withWriteTransaction(this.db, () => {
-            const previous = this.db.prepare('SELECT logoPath FROM recent_connections WHERE id = ?').get(connection.id);
+            const previous = this.db.prepare('SELECT path, logoPath FROM recent_connections WHERE id = ?').get(connection.id);
             this.#writeRecentConnection(connection, options.tags);
             if (options.makeActive !== false) {
                 this.setMetaValue('activeConnectionId', connection.id);
+                const opened = this.getOpenedConnectionIds().filter(id => id !== connection.id);
+                this.setJsonMetaValue('openedConnectionIds', [connection.id, ...opened]);
+            } else if (previous && previous.path !== connection.path) {
+                this.#forgetOpenedConnections([connection.id]);
             }
 
             const logos = this.#trimRecentConnections();
@@ -3678,6 +3695,7 @@ class AppStateStore {
         const { connections, logoPath } = withWriteTransaction(this.db, () => {
             const previous = this.db.prepare('SELECT logoPath FROM recent_connections WHERE id = ?').get(id);
             this.db.prepare('DELETE FROM recent_connections WHERE id = ?').run(id);
+            this.#forgetOpenedConnections([id]);
 
             if (this.getActiveConnectionId() === id) {
                 this.setMetaValue('activeConnectionId', null);
@@ -3701,6 +3719,7 @@ class AppStateStore {
                 { ...next, lastOpenedAt: next.lastOpenedAt ?? existing.lastOpenedAt },
                 options.tags,
             );
+            if (next.path !== existing.path) this.#forgetOpenedConnections([id]);
 
             return {
                 connections: this.getRecentConnections(),

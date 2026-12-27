@@ -1,33 +1,8 @@
 import { renderConnectionCard } from '../components/connectionCard.js';
+import { databaseActions, renderConnectionsActionButton } from '../components/connectionActions.js';
 import { renderPageHeader } from '../components/pageHeader.js';
 import { escapeHtml } from '../utils/format.js';
 import { filterConnections, getConnectionTagCounts } from '../utils/connectionRegistry.js';
-
-function renderConnectionsActionButton({
-    label,
-    icon,
-    action = 'open-modal',
-    modal,
-    tone = 'secondary',
-    disabled = false,
-}) {
-    const toneClassName = tone === 'primary' ? 'signature-button' : 'standard-button';
-    const iconClassName = '';
-    const modalAttribute = modal ? `data-modal="${modal}"` : '';
-
-    return `
-    <button
-      class="${toneClassName}"
-      data-action="${escapeHtml(action)}"
-      ${modalAttribute}
-      type="button"
-      ${disabled ? 'disabled' : ''}
-    >
-      <span>${label}</span>
-      <span class="material-symbols-outlined${iconClassName ? ` ${iconClassName}` : ''}">${icon}</span>
-    </button>
-  `;
-}
 
 function renderConnectionsToolbar(state, visibleCount) {
     if (!state.connections.recent.length) {
@@ -144,22 +119,9 @@ function renderConnectionsBody(state, visibleConnections) {
           Open an existing SQLite database or create a new one to add your first connection.
         </p>
         <div class="mt-6 flex flex-wrap items-center justify-center gap-3">
-          ${renderConnectionsActionButton({
-              label: 'Create Database',
-              icon: 'note_add',
-              modal: 'create-connection',
-          })}
-          ${renderConnectionsActionButton({
-              label: 'Open Database',
-              icon: 'folder_open',
-              modal: 'open-connection',
-              tone: 'primary',
-          })}
-          ${renderConnectionsActionButton({
-              label: 'Find Installed Databases',
-              icon: 'manage_search',
-              action: 'open-database-discovery',
-          })}
+          ${renderConnectionsActionButton(databaseActions.create)}
+          ${renderConnectionsActionButton(databaseActions.open)}
+          ${renderConnectionsActionButton(databaseActions.discover)}
         </div>
       </div>
     `;
@@ -201,22 +163,9 @@ export function renderConnectionsView(state) {
               })
             : ''
     }
-    ${renderConnectionsActionButton({
-        label: 'Create Database',
-        icon: 'note_add',
-        modal: 'create-connection',
-    })}
-    ${renderConnectionsActionButton({
-        label: 'Find Installed Databases',
-        icon: 'manage_search',
-        action: 'open-database-discovery',
-    })}
-    ${renderConnectionsActionButton({
-        label: 'Open Database',
-        icon: 'folder_open',
-        modal: 'open-connection',
-        tone: 'primary',
-    })}
+    ${renderConnectionsActionButton(databaseActions.create)}
+    ${renderConnectionsActionButton(databaseActions.discover)}
+    ${renderConnectionsActionButton(databaseActions.open)}
   `;
 
     return {

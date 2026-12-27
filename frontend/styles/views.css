@@ -592,7 +592,27 @@
     justify-content: center;
     min-height: 100%;
     overflow: hidden;
+    padding-block: var(--spacing-6);
     position: relative;
+}
+
+.landing-view .empty-state-shell {
+    container-type: inline-size;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.landing-view h1 {
+    font-size: clamp(2.75rem, 18cqi, 8rem);
+    line-height: 1;
+}
+
+.landing-file-actions {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+}
+
+.landing-view .control-button {
+    max-width: 100%;
 }
 
 .landing-accent {
