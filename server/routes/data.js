@@ -72,7 +72,7 @@ function createDataRouter({ dataBrowserService, browseJobs, tableAdvisorJobs, ap
       };
       if (req.query.stream === "1") {
         return streamRead(res, (signal, send) => browseJobs.run(req.params.tableName, options, {
-          signal, onPage: page => send({ page }),
+          signal, connectionId: req.query.connectionId, onPage: page => send({ page }),
         }));
       }
       const data = dataBrowserService.getTableData(req.params.tableName, options);

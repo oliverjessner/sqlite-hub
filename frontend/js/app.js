@@ -4533,6 +4533,12 @@ document.addEventListener('keydown', event => {
     }
 });
 
+document.addEventListener('compositionend', event => {
+    if (event.target?.dataset?.bind === 'data-search-query') {
+        void setDataSearchQuery(event.target.value, { debounce: true });
+    }
+});
+
 document.addEventListener('input', event => {
     if (event.target?.matches?.('[data-bind="data-sheet-value"]')) {
         updateDataCellDraft(event.target.value);

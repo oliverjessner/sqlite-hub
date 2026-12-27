@@ -70,6 +70,9 @@ test('a new search stays editable while Browse loads and the scope refers to the
   assert.doesNotMatch(loading, /<input[^>]*(?:disabled|readonly)[^>]*>/);
   assert.match(loading, /name contains Item</);
   assert.match(loading, /data-action="open-data-export-modal"[^>]*disabled/);
+  assert.doesNotMatch(loading, /data-action="select-data-row"/);
+  assert.match(loading, /data-page="2"[^>]*disabled/);
+  assert.match(loading, /data-page="4"[^>]*disabled/);
 });
 
 test('Export and Duplicate still include all filtered rows when a count is pending or unavailable', async () => {

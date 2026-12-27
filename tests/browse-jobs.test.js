@@ -123,7 +123,8 @@ test("HTTP disconnect kills only the cancelled tab's locked reader and restore w
 });
 
 test("switching databases rejects a locked search before sending data from either database", async t => {
-  const { db, start, root, connectionManager } = await fixture(t);
+  const { db, start, root, connectionManager, endpoint } = await fixture(t);
+  const previous = connectionManager.getActiveConnection().id;
   const other = connectionManager.createConnection({
     filePath: path.join(root, "other.db"),
     makeActive: false,
@@ -136,6 +137,9 @@ test("switching databases rejects a locked search before sending data from eithe
   assert.equal(rejected.status, 409);
   assert.equal((await rejected.json()).error.code, "BROWSE_DATABASE_CHANGED");
   await first.reader.closed;
+  const delayed = await fetch(`${endpoint}&stream=1&filterValue=keep&connectionId=${previous}`);
+  assert.equal(delayed.status, 409);
+  assert.equal((await delayed.json()).error.code, "BROWSE_DATABASE_CHANGED");
   const second = await start("keep");
   const { page } = await readStream(await second.response);
   assert.deepEqual(page.rows.map(row => row.id), [9]);

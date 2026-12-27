@@ -704,7 +704,7 @@ function renderTableSurface(state) {
                 'data-browser-row',
                 rowIndexOnPage % 2 === 0 ? 'data-browser-row--even' : 'data-browser-row--odd',
                 state.dataBrowser.selectedRowIndex === rowIndex ? 'is-selected' : '',
-                sheetsMode ? '' : 'cursor-pointer transition-colors',
+                sheetsMode || state.dataBrowser.tableLoading ? '' : 'cursor-pointer transition-colors',
             ]
                 .filter(Boolean)
                 .join(' ');
@@ -713,6 +713,7 @@ function renderTableSurface(state) {
             const rowIndex = indexedRows[rowIndexOnPage]?.index ?? rowIndexOnPage;
 
             if (sheetsMode) return '';
+            if (state.dataBrowser.tableLoading) return 'aria-disabled="true"';
             return `data-action="select-data-row" data-row-index="${rowIndex}" tabindex="${rowIndex === tabStop ? 0 : -1}"
                     aria-describedby="browse-row-keys" aria-controls="app-panel"`;
         },
@@ -777,7 +778,7 @@ function renderTableSurface(state) {
               '<button class="standard-button" data-action="set-data-page" data-page="',
               page - 1,
               '" type="button" ',
-              page <= 1 ? 'disabled' : '',
+              state.dataBrowser.tableLoading || page <= 1 ? 'disabled' : '',
               '>Prev</button>',
               '<div class="data-page-number min-w-[7rem] text-center text-[10px] font-mono uppercase tracking-[0.16em] text-on-surface-variant/55">',
               escapeHtml(pageText),
@@ -785,7 +786,7 @@ function renderTableSurface(state) {
               '<button class="standard-button" data-action="set-data-page" data-page="',
               page + 1,
               '" type="button" ',
-              hasNext ? '' : 'disabled',
+              !state.dataBrowser.tableLoading && hasNext ? '' : 'disabled',
               '>Next</button>',
               '</div></div></footer>',
           ].join('');
@@ -794,6 +795,7 @@ function renderTableSurface(state) {
         '<div class="flex flex-1 min-h-0 flex-col bg-surface-container-lowest">',
         state.dataBrowser.mode === 'sheets' ? '' : renderTableFilterBar(table, state, activeColumn),
         '<div class="custom-scrollbar flex-1 overflow-auto" data-table-horizontal-scroll ',
+        !sheetsMode && state.dataBrowser.tableLoading ? 'aria-busy="true" ' : '',
         sheetsMode ? 'data-sheets-infinite-scroll tabindex="-1" ' : '',
         'data-table-scroll-key="data:',
         escapeHtml(table.name),

@@ -93,14 +93,22 @@ class BrowseJobs {
     reader.child.unref();
   }
 
-  async run(tableName, options, { onPage, signal }) {
+  async run(tableName, options, { onPage, signal, connectionId }) {
     const manager = this.connectionManager;
     const active = manager.getActiveConnection();
     const session = manager.activeSession;
     if (!active || !session) throw new DatabaseRequiredError();
+    // Another tab may switch databases during the debounce pause.
+    if (connectionId !== undefined && connectionId !== active.id) throw changedDatabase();
     const { fileId } = session;
     const checkTarget = () => {
-      if (manager.activeSession !== session || getDatabaseFileId(active.path) !== fileId) throw changedDatabase();
+      if (manager.activeSession !== session) throw changedDatabase();
+      try {
+        if (getDatabaseFileId(active.path) === fileId) return;
+      } catch {
+        // A missing file also invalidates rows which are already on screen.
+      }
+      throw changedDatabase();
     };
     // A replacement search may arrive before the cancelled process releases its locks.
     if (this.readers.size >= MAX_READERS) {

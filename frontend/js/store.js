@@ -2745,6 +2745,7 @@ async function loadDataTable(version, options = {}) {
         };
         const response = await api.getDataTable(tableName, {
             ...request, signal: controller.signal, stream: !sheetsMode,
+            connectionId: state.connections.active?.id,
         });
 
         if (version !== routeLoadVersion || controller.signal.aborted) return;
@@ -2809,6 +2810,12 @@ async function loadDataTable(version, options = {}) {
             return;
         }
 
+        if (error.code === 'BROWSE_DATABASE_CHANGED') {
+            clearLinkedTable();
+            state.dataBrowser.error = normalizeError(error);
+            emitChange();
+            return;
+        }
         state.dataBrowser.table = null;
         clearDataBrowserRowSelectionState();
         state.dataBrowser.error = normalizeError(error);
@@ -6084,10 +6091,13 @@ export function openEditConnectionModal(id) {
 }
 
 export function openDeleteDataRowModal(rowIndex) {
-    const tableName = state.dataBrowser.selectedTable;
-    const numericIndex = Number(rowIndex);
-    const hasNumericIndex = Number.isInteger(numericIndex) && numericIndex >= 0;
-    const row = hasNumericIndex ? (state.dataBrowser.table?.rows?.[numericIndex] ?? null) : getSelectedDataBrowserRow();
+    const selection = selectedRowForUpdate('data');
+    const index = String(rowIndex ?? '').trim() ? Number(rowIndex) : null;
+    if (!selection?.identity || selection.rowIndex !== index) {
+        pushToast('The selected row could not be loaded.', 'alert');
+        return;
+    }
+    const row = getSelectedDataBrowserRow();
     const rowPreview = buildDeleteRowPreview(
         (state.dataBrowser.table?.columnMeta ?? [])
             .filter(column => column.visible)
@@ -6097,18 +6107,13 @@ export function openDeleteDataRowModal(rowIndex) {
             })),
     );
 
-    if (!tableName || !row?.__identity) {
-        pushToast('The selected row could not be loaded.', 'alert');
-        return;
-    }
-
     state.modal = {
         kind: 'delete-row',
         target: 'data',
-        rowIndex: hasNumericIndex ? numericIndex : null,
-        identity: row.__identity,
-        tableName,
-        rowLabel: hasNumericIndex ? `row ${numericIndex + 1}` : 'targeted row',
+        ...selection,
+        connectionId: state.connections.active.id,
+        version: routeLoadVersion,
+        rowLabel: index === null ? 'targeted row' : `row ${index + 1}`,
         rowPreview: rowPreview.length ? rowPreview : buildFallbackDeleteRowPreview(row),
         error: null,
         submitting: false,
@@ -9311,7 +9316,7 @@ export async function commitDataCellEdit(direction = 0, { setNull = false } = {}
 }
 
 export function selectDataRow(index, options = {}) {
-    if (state.dataBrowser.mode === 'sheets') return;
+    if (state.dataBrowser.mode === 'sheets' || state.dataBrowser.tableLoading) return;
     const numericIndex = Number(index);
 
     if (!Number.isInteger(numericIndex) || numericIndex < 0) {
@@ -9516,6 +9521,7 @@ export function toggleDataFilter() {
 }
 
 export async function setDataPage(page) {
+    if (state.dataBrowser.tableLoading) return;
     const numericPage = Number(page);
 
     if (!Number.isInteger(numericPage) || numericPage < 1) {
@@ -9916,7 +9922,11 @@ export async function submitEditorRowDelete(rowIndex, options = {}) {
 export async function submitDeleteRowConfirmation() {
     const modal = state.modal;
 
-    if (modal?.kind !== 'delete-row') {
+    if (modal?.kind !== 'delete-row' || modal.submitting) {
+        return null;
+    }
+    if (modal.target === 'data' && !isCurrentRowReview(modal)) {
+        withModalError(new Error('The table selection changed. Select the row again before deleting it.'));
         return null;
     }
 

@@ -271,6 +271,10 @@ test('Browse publishes rows before counts and discards late results even during 
 
   await store.setDataSearchQuery('Al', { debounce: true });
   assert.ok(streams[0].signal.aborted);
+  store.selectDataRow(0);
+  await store.setDataPage(2);
+  assert.equal(browser().selectedRowIndex, null);
+  assert.equal(browser().page, 1);
   assert.equal(streams.length, 1);
   const second = store.setDataSearchQuery('Al');
   const third = store.setDataSearchQuery('Beta');
@@ -309,6 +313,20 @@ test('Browse keeps visible rows after a count failure and stops reading when the
   assert.equal(browser().table.name, 'other_items');
   assert.equal(browser().table.totalRowCount, 1);
   assert.equal(browser().error, null);
+});
+
+test('a late Browse filter cannot retarget a delete confirmation to the new row at the same index', async t => {
+  const { store, requests } = await fixture(t);
+  await store.setDataSearchColumn('name');
+  store.selectDataRow(0);
+  store.openDeleteDataRowModal('0');
+  assert.equal(store.getState().modal.identity.values.id, 1);
+  await store.setDataSearchQuery('Beta');
+  store.selectDataRow(0);
+  assert.equal(store.getState().dataBrowser.table.rows[0].id, 2);
+  assert.equal(await store.submitDeleteRowConfirmation(), null);
+  assert.match(store.getState().modal.error.message, /selection changed/);
+  assert.equal(requests.some(request => request.method === 'DELETE'), false);
 });
 
 test('the scope escapes filter values and distinguishes text matching from numeric comparisons', async t => {

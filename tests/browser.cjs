@@ -1115,11 +1115,12 @@ test("Browse debounces typing for 200 ms, applies Enter immediately once and res
     assert.equal(params.get("filterColumn"), "title");
     assert.equal(params.get("filterOperator"), "=");
     assert.equal(params.get("stream"), "1");
+    assert.equal(params.get("connectionId"), sample.id);
   }
 });
 
 test("Browse exports all filtered rows in order and Sheets shows and clears the same filter", async t => {
-  const { page, editor, connectionManager, sample } = await openEditor(t);
+  const { page, editor, connectionManager, sample, services } = await openEditor(t);
   connectionManager.getActiveDatabase().exec(`
     WITH RECURSIVE seq(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM seq WHERE id < 51)
     INSERT INTO notes (id, title) SELECT id, 'keep-' || id FROM seq;
@@ -1147,16 +1148,30 @@ test("Browse exports all filtered rows in order and Sheets shows and clears the 
   await scope.filter({ hasText: /51 of 52 rows/i }).waitFor();
   assert.equal(await idHeader.getAttribute("aria-sort"), "ascending");
   assert.ok(await sort.evaluate(button => button.matches(":focus")));
-  await sort.click();
-  const rows = page.locator('[data-action="select-data-row"]');
-  await rows.first().getByText("keep-51", { exact: true }).waitFor();
-  assert.equal(await idHeader.getAttribute("aria-sort"), "descending");
-  assert.equal(await rows.count(), 50);
+  const release = Promise.withResolvers();
+  const run = services.browseJobs.run.bind(services.browseJobs);
+  t.mock.method(services.browseJobs, "run", async (...args) => {
+    const counts = await run(...args);
+    await release.promise;
+    return counts;
+  });
+  const filename = page.locator('[data-export-modal] input[name="filename"]');
+  try {
+    await sort.click();
+    const rows = page.locator('[data-action="select-data-row"]');
+    await rows.first().getByText("keep-51", { exact: true }).waitFor();
+    assert.equal(await idHeader.getAttribute("aria-sort"), "descending");
+    assert.equal(await rows.count(), 50);
+    await scope.getByText("Counting rows…").waitFor();
+    await waitForTableUrl(page, sample);
+    await page.locator('[data-action="open-data-export-modal"]').click();
+    await filename.fill("filtered-notes.csv");
+  } finally {
+    release.resolve();
+  }
   await checkFilter(scope);
-  await waitForTableUrl(page, sample);
-
-  await page.locator('[data-action="open-data-export-modal"]').click();
   await checkFilter(page.locator("[data-data-export-scope]"));
+  assert.equal(await filename.inputValue(), "filtered-notes.csv");
   assert.match(await page.locator("[data-export-modal]").innerText(), /all matching rows across all pages/i);
   const csv = await downloadCsv(page, "data");
   const expected = Array.from({ length: 51 }, (_, i) => `${51 - i},keep-${51 - i}`);
