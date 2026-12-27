@@ -323,6 +323,12 @@ export function renderEditorView(state, { isResultsRoute = false } = {}) {
         main: `
     <section class="view-surface flex h-full min-h-0 flex-col overflow-hidden">
       ${state.connections.transactionId ? renderTransactionStatus(busy) : ''}
+      ${state.editor.tabStorageError ? `
+        <p class="shrink-0 border-b border-primary-container/25 bg-primary-container/10 px-4 py-2 text-sm text-primary-container"
+           data-tab-storage-error role="status">
+          Your browser couldn’t save your SQL tabs. Copy your SQL before reloading or closing this page.
+        </p>
+      ` : ''}
       <div class="flex min-h-0 flex-1 flex-col overflow-hidden xl:flex-row">
         <div class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           <section class="${editorSectionClass} flex min-h-0 flex-col">
