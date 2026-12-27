@@ -233,6 +233,91 @@ for (const mode of ["DELETE", "WAL"]) {
   });
 }
 
+test("Overview shows storage before statistics and remembers manual integrity checks per database", async t => {
+  const overviewPath = "/api/db/overview";
+  const detailsPath = `${overviewPath}/details`;
+  const integrityPath = `${overviewPath}/integrity`;
+  let checks = 0;
+  const { page, editor, sample, other } = await openEditor(t, {
+    withSecondConnection: true,
+    beforeOpen(page, db) {
+      db.exec("INSERT INTO notes (title) VALUES ('One'), ('Two'), ('Three')");
+      page.on("request", request => {
+        if (request.method() === "POST" && new URL(request.url()).pathname === integrityPath) checks++;
+      });
+    },
+  });
+  const status = page.locator("[data-overview-integrity]");
+  const run = page.locator('[data-action="run-integrity-check"]').filter({ hasText: /Run integrity check/i });
+  const notes = page.locator("[data-top-tables] tbody tr").filter({ hasText: "notes" });
+  const count = notes.getByRole("cell", { name: "3", exact: true });
+  async function waitForOverview() {
+    const response = await page.waitForResponse(r =>
+      r.request().method() === "GET" && new URL(r.url()).pathname === overviewPath);
+    assert.equal(response.status(), 200);
+    return (await response.json()).data;
+  }
+  async function checkPassed(checkedAt) {
+    await status.getByText(/^Passed$/i).waitFor();
+    assert.equal(await status.locator("time").getAttribute("datetime"), checkedAt);
+  }
+
+  await editor.waitFor();
+  const release = Promise.withResolvers();
+  await page.route(url => url.pathname === detailsPath, async route => {
+    await release.promise;
+    await route.continue();
+  }, { times: 1 });
+  let overviewId;
+  try {
+    const [base, details] = await Promise.all([
+      waitForOverview(),
+      page.waitForRequest(r => r.method() === "GET" && new URL(r.url()).pathname === detailsPath),
+      page.locator('.sidebar-footer a[href="#/overview"]').click(),
+    ]);
+    overviewId = base.overviewId;
+    assert.ok(overviewId);
+    assert.equal(new URL(details.url()).searchParams.get("overviewId"), String(overviewId));
+    const bytes = fs.statSync(sample.path).size;
+    await page.locator(`[data-overview-storage] [data-db-main-size][data-size-bytes="${bytes}"]`).waitFor();
+    await status.getByText(/^Not checked$/i).waitFor();
+    await run.waitFor();
+    await page.locator("[data-overview-details-loading]").waitFor();
+    await run.focus();
+    assert.equal(await count.isVisible(), false);
+    assert.equal(checks, 0);
+  } finally {
+    release.resolve();
+  }
+  await count.waitFor();
+  assert.equal(checks, 0);
+  assert.ok(await run.evaluate(button => button === document.activeElement));
+  const [response] = await Promise.all([waitForSuccessfulPost(page, integrityPath), run.click()]);
+  assert.deepEqual(response.request().postDataJSON(), { overviewId });
+  const { data } = await response.json();
+  assert.equal(data.overviewId, overviewId);
+  const { checkedAt } = data.integrity;
+  assert.equal(new Date(checkedAt).toISOString(), checkedAt);
+  assert.deepEqual(data.integrity, { ok: true, checkedAt, messages: ["ok"] });
+  await checkPassed(checkedAt);
+  assert.ok(await run.evaluate(button => button === document.activeElement));
+
+  const [reloaded] = await Promise.all([waitForOverview(), page.reload()]);
+  assert.equal(reloaded.integrity.checkedAt, checkedAt);
+  await checkPassed(checkedAt);
+  await count.waitFor();
+  await page.locator(".sidebar-db-picker summary").click();
+  await Promise.all([
+    waitForSuccessfulPost(page, "/api/connections/select-active"),
+    page.locator(`.sidebar-db-picker [data-connection-id="${other.id}"]`).click(),
+  ]);
+  await page.locator("#status-bar .status-bar-text").filter({ hasText: other.label }).waitFor();
+  await notes.locator(`a[href="${tableHash(other)}"]`).waitFor();
+  await status.getByText(/^Not checked$/i).waitFor();
+  assert.equal(await status.locator("time").count(), 0);
+  assert.equal(checks, 1);
+});
+
 test("database shortcuts keep the connection and Top Tables opens Browse by mouse or keyboard", async t => {
   const { page, editor, connectionManager, sample } = await openEditor(t);
   const name = "sales #2 / EU & UK";
@@ -1118,6 +1203,20 @@ async function openDocuments(t, options) {
   }
   return { ...session, first, second, content, secondDocument, browse, waitForDocument, savedContent };
 }
+
+test("Database Info in Documents requests only metadata and skips statistics and integrity checks", async t => {
+  const { page, content } = await openDocuments(t);
+  const requests = [];
+  page.on("request", request => {
+    const { pathname } = new URL(request.url());
+    if (pathname.startsWith("/api/db/overview")) requests.push(pathname);
+  });
+  await page.locator('.documents-titlebar summary[title="Insert content"]').click();
+  await page.locator('[data-action="insert-document-database-info"]').click();
+  await page.locator("[data-document-preview]").getByRole("heading", { name: "Database Info" }).waitFor();
+  assert.match(await content.inputValue(), /- Tables: 1\b/);
+  assert.deepEqual(requests, ["/api/db/overview/metadata"]);
+});
 
 test("Documents saves immediately when selecting another document or leaving for Browse", async t => {
   const { page, sample, first, second, content, secondDocument, browse, waitForDocument, savedContent } = await openDocuments(t);

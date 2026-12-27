@@ -486,6 +486,10 @@ const state = {
         data: null,
         loading: false,
         error: null,
+        detailsLoading: false,
+        detailsError: null,
+        checking: false,
+        checkError: null,
     },
     logs: {
         items: [],
@@ -2517,6 +2521,11 @@ async function loadDocuments(version, route) {
 async function loadOverview(version) {
     const active = state.connections.active;
     const statusVersion = databaseStatusVersion;
+    state.overview.data = null;
+    state.overview.detailsLoading = false;
+    state.overview.detailsError = null;
+    state.overview.checking = false;
+    state.overview.checkError = null;
     state.overview.loading = true;
     state.overview.error = null;
     emitChange();
@@ -2535,8 +2544,13 @@ async function loadOverview(version) {
             invalidateDatabaseStatus();
             state.databaseStatus = storageSnapshot(response.data);
         }
-        state.overview.data = response.data;
+        const { checking, ...data } = response.data;
+        state.overview.data = data;
         state.overview.error = null;
+        if (data.overviewId) {
+            void loadOverviewDetails();
+            if (checking) void loadOverviewSupplement(api.getOverviewIntegrity);
+        }
     } catch (error) {
         if (version !== routeLoadVersion) {
             return;
@@ -2550,6 +2564,51 @@ async function loadOverview(version) {
             emitChange();
         }
     }
+}
+
+// Details and a manual check can finish in either order. Only merge their own
+// fields into this exact overview, even if a refresh opened the same file.
+async function loadOverviewSupplement(request) {
+    const version = routeLoadVersion;
+    const overview = state.overview;
+    const data = overview.data;
+    const details = request === api.getOverviewDetails;
+    const busy = details ? 'detailsLoading' : 'checking';
+    const errorKey = details ? 'detailsError' : 'checkError';
+    if (!data?.overviewId || overview[busy] || state.route.name !== 'overview') return;
+    const current = () => version === routeLoadVersion && overview.data === data &&
+        sameDatabase(data.connection, state.connections.active);
+    overview[busy] = true;
+    overview[errorKey] = null;
+    if (!overview.loading) emitChange();
+    try {
+        const response = await request(data.overviewId);
+        if (!current()) return;
+        if (response.data?.overviewId !== data.overviewId) {
+            throw new Error('The active database changed. Refresh the overview.');
+        }
+        if (details) {
+            const { topTablesByRowCount, topTablesByEstimatedSize, schemaMap, warnings } = response.data;
+            Object.assign(data, { topTablesByRowCount, topTablesByEstimatedSize, schemaMap, warnings });
+        } else {
+            data.integrity = response.data.integrity;
+        }
+    } catch (error) {
+        if (current()) overview[errorKey] = normalizeError(error);
+    } finally {
+        if (current()) {
+            overview[busy] = false;
+            emitChange();
+        }
+    }
+}
+
+export function loadOverviewDetails() {
+    return loadOverviewSupplement(api.getOverviewDetails);
+}
+
+export function runIntegrityCheck() {
+    return loadOverviewSupplement(api.runIntegrityCheck);
 }
 
 async function resolvePendingDataBrowserRow(version) {
@@ -4540,22 +4599,29 @@ async function buildTableDefinitionMagicSnippetFromOptions(options = {}) {
     }
 }
 
+async function getSnippetMetadata() {
+    const active = state.connections.active;
+    const { data } = await api.getDatabaseMetadata();
+    if (!sameDatabase(active, data?.connection) || !sameDatabase(active, state.connections.active)) {
+        throw new Error('The active database changed. Reopen the document.');
+    }
+    return data;
+}
+
 async function hydrateDocumentMetadataMagicSnippetContext(context = {}) {
+    const metadata = await hydrateDatabaseInfoMagicSnippetContext(context);
     return {
-        ...context,
+        ...metadata,
         latestActivityLogTimestamp: await getLatestActivityLogTimestamp(context.document?.updatedAt ?? null),
-        databaseCreatedAt: await getDatabaseCreatedAt(context.databaseCreatedAt ?? null),
+        databaseCreatedAt: metadata.overview?.file?.createdAt ?? context.databaseCreatedAt ?? null,
     };
 }
 
 async function hydrateDatabaseInfoMagicSnippetContext(context = {}) {
+    // Both time metadata and Database Info can occur in the same document.
+    if (context.overview) return context;
     try {
-        const response = await api.getOverview();
-
-        return {
-            ...context,
-            overview: response.data ?? {},
-        };
+        return { ...context, overview: await getSnippetMetadata() };
     } catch {
         return context;
     }
@@ -4749,9 +4815,8 @@ async function getLatestActivityLogTimestamp(fallback = null) {
 
 async function getDatabaseCreatedAt(fallback = null) {
     try {
-        const response = await api.getOverview();
-
-        return String(response.data?.file?.createdAt ?? response.data?.connection?.createdAt ?? '').trim() || fallback;
+        const metadata = await getSnippetMetadata();
+        return metadata.file?.createdAt ?? metadata.connection?.createdAt ?? fallback;
     } catch {
         return fallback;
     }
@@ -5283,11 +5348,11 @@ export async function insertCurrentDocumentDatabaseInfo(insertionRange = null) {
     }
 
     try {
-        const response = await api.getOverview();
+        const metadata = await getSnippetMetadata();
         const result = insertDocumentMagicSnippet(
             state.documents.draftContent,
             DATABASE_INFO_MAGIC_SNIPPET_ID,
-            { databaseInfoMarkdown: buildDatabaseInfoMarkdown(response.data ?? {}) },
+            { databaseInfoMarkdown: buildDatabaseInfoMarkdown(metadata) },
             insertionRange,
         );
 

@@ -50,7 +50,7 @@ test("database status handles no connection and reports current DELETE file meta
   }
 });
 
-test("WAL status separates logical size from files and leaves schema scans and checks to Overview", t => {
+test("WAL status and Overview metadata leave scans and diagnostic PRAGMAs to explicit commands", t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "sqlite-hub-wal-"));
   const filePath = path.join(root, "sample.db");
   const statements = [];
@@ -79,6 +79,15 @@ test("WAL status separates logical size from files and leaves schema scans and c
   assert.ok(status.file.walSizeBytes > 0);
   assert.equal(status.estimatedSizeBytes, status.sqlite.pageCount * status.sqlite.pageSize);
   assert.ok(status.estimatedSizeBytes > status.file.sizeBytes);
+
+  statements.length = 0;
+  const metadata = service.getMetadata();
+  assert.equal(metadata.counts.tables, 1);
+  assert.doesNotMatch(statements.join("\n"), /integrity_check|quick_check|dbstat|FROM (?:main\.)?"?notes/i);
+  const schema = statements.findIndex(statement => statement.includes("FROM main.sqlite_schema"));
+  assert.ok(schema > 0);
+  assert.match(statements.slice(0, schema).join("\n"), /busy_timeout = 0/);
+  assert.equal(db.pragma("busy_timeout", { simple: true }), 1555);
 
   const overview = service.getOverview();
   assert.deepEqual(overview.file, status.file);

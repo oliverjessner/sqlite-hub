@@ -312,8 +312,14 @@ The database overview combines operational and schema information for the active
 - largest tables by row count and estimated size
 - database path, modification time, SQLite version, page size, freelist count, and encoding
 - schema-map statistics for foreign-key links, connected clusters, and isolated tables
-- integrity and quick-check results, access mode, user version, and schema version
+- the last manual integrity check, access mode, user version, and schema version
 - shortcuts to the SQL Editor, Structure view, and the database location in Finder
+
+File information and object counts appear first. Table statistics and the schema map load in the background. Document Magic Snippets that need database metadata skip these scans.
+
+Select **Run integrity check** to run SQLite's full `integrity_check` on a separate read-only connection. The check sees committed data and may take time on large files. **Not checked** means there is no recorded result for this file. SQLite Hub stores the last completed result and timestamp in its local app state. Run the check again after changes to verify the latest data.
+
+If a backup restore reports that Overview is still reading the database, retry after the statistics or integrity check finishes.
 
 ### Connections
 

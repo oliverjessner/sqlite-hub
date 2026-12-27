@@ -213,6 +213,13 @@ function isWritable(filePath) {
   }
 }
 
+// A path can be reused by a restore or a replacement while SQLite still holds
+// the original file open. Normal writes must not change this identity.
+function getDatabaseFileId(filePath) {
+  const { dev, ino, birthtimeNs } = fs.statSync(filePath, { bigint: true });
+  return `${dev}:${ino}:${birthtimeNs}`;
+}
+
 function getFileMetadata(filePath) {
   const stat = fs.statSync(filePath);
   const createdAt =
@@ -229,6 +236,7 @@ function getFileMetadata(filePath) {
 }
 
 module.exports = {
+  getDatabaseFileId,
   SQLITE_EXTENSIONS,
   assertPathInsideDirectory,
   assertSafePathInput,

@@ -3658,6 +3658,15 @@ class AppStateStore {
         }
     }
 
+    getLastIntegrityCheck(connectionId, fileId) {
+        const saved = this.getJsonMetaValue(`integrityCheck:${connectionId}`);
+        return saved?.fileId === fileId && fileId ? saved.result ?? null : null;
+    }
+
+    saveIntegrityCheck(connectionId, fileId, result) {
+        this.setJsonMetaValue(`integrityCheck:${connectionId}`, { fileId, result });
+    }
+
     // Discovery also sets lastOpenedAt. Only successful activations establish a resume order.
     getOpenedConnectionIds() {
         const ids = this.getJsonMetaValue('openedConnectionIds', []);
@@ -3665,6 +3674,7 @@ class AppStateStore {
     }
 
     #forgetOpenedConnections(ids) {
+        for (const id of ids) this.setMetaValue(`integrityCheck:${id}`, null);
         const opened = this.getOpenedConnectionIds();
         const remaining = opened.filter(id => !ids.includes(id));
         if (remaining.length !== opened.length) this.setJsonMetaValue('openedConnectionIds', remaining);
