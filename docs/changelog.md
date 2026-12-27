@@ -1,5 +1,6 @@
 # v4.0.0
 
+- On phones, use the menu in the top bar to navigate and switch databases. In narrow windows, **Tables** opens over Browse or Sheets. Browse groups actions under **More** and keeps active filters visible when you collapse **Filter**.
 - **Query History** starts closed in narrow SQL Editor windows. Use **Back to Editor** or Escape to return to your draft and selection. Wide windows keep their saved history setting.
 - **Browse** and **Sheets** now reopen the selected table after a reload. Table links ask before switching databases and flag missing tables. Existing `#/data/…` links still work.
 - Open **Overview** and **Backups** directly below the active database in the sidebar. In Overview, click any **Top Tables** row or press Enter on the table name to open it in Browse.

@@ -12,14 +12,9 @@ function buildOpenItem({ disabled, icon, label, target, tableName }) {
   };
 }
 
-export function renderWorkspaceOpenDropdown({
-  align = "right",
-  destinations = [],
-  disabled = false,
-  tableName = "",
-} = {}) {
+export function buildWorkspaceOpenItems({ destinations = [], disabled = false, tableName = "" } = {}) {
   const safeTableName = String(tableName ?? "").trim();
-  const items = destinations.map((destination) => {
+  return destinations.map((destination) => {
     if (destination.key === "sql-editor") {
       return {
         action: "open-table-in-sql-editor",
@@ -40,12 +35,16 @@ export function renderWorkspaceOpenDropdown({
       tableName: safeTableName,
     });
   });
+}
 
+export function renderWorkspaceOpenDropdown({ align = "right", ...options } = {}) {
+  const { disabled = false, tableName = "" } = options;
+  const safeTableName = String(tableName ?? "").trim();
   return renderDropdownButton({
     align,
     disabled: disabled || !safeTableName,
     icon: "open_in_new",
-    items,
+    items: buildWorkspaceOpenItems(options),
     label: "Open",
     title: safeTableName ? `Open ${safeTableName}` : "Open table",
   });

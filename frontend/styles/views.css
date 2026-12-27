@@ -764,6 +764,122 @@
     }
 }
 
+.data-view-grid--compact {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    isolation: isolate;
+    position: relative;
+}
+
+.data-tables-backdrop {
+    background: rgb(0 0 0 / 0.6);
+    inset: 0;
+    position: absolute;
+    z-index: 39;
+}
+
+.data-view-grid--compact .data-view__sidebar {
+    inset: 0 auto 0 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    position: absolute;
+    width: min(100%, var(--subnavi-width));
+    z-index: 40;
+}
+
+.data-view-grid--compact .subnavi-header {
+    padding: var(--spacing-3) var(--spacing-4);
+}
+
+.data-view-grid--compact .subnavi-header > :first-child {
+    align-items: center;
+}
+
+.compact-data-header,
+.data-view-grid--compact .data-filter-bar,
+.data-view-grid--compact .data-pagination {
+    gap: var(--spacing-2);
+    padding: var(--spacing-2) var(--spacing-3);
+}
+
+.compact-data-header,
+.compact-data-actions {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--spacing-2);
+}
+
+.compact-data-header {
+    border-bottom: 1px solid var(--border-medium);
+}
+
+.compact-data-actions .dropdown-button {
+    margin-left: auto;
+}
+
+.compact-data-actions .dropdown-button__panel {
+    max-height: calc(100dvh - var(--top-nav-height) - var(--status-bar-height) - var(--control-height) - var(--spacing-6));
+    overflow-y: auto;
+}
+
+.compact-data-header .table-scope {
+    flex: 1 1 18rem;
+    gap: var(--spacing-1) var(--spacing-2);
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.data-view-grid--compact .data-filter-bar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 7rem minmax(0, 1.3fr);
+}
+
+.data-view-grid--compact .data-filter-bar > .material-symbols-outlined {
+    display: none;
+}
+
+.data-view-grid--compact .data-filter-bar > :is(.control-select, .control-shell) {
+    min-width: 0;
+    width: 100%;
+}
+
+.data-view-grid--compact .data-pagination-controls {
+    gap: var(--spacing-2);
+    margin-left: auto;
+}
+
+.data-view-grid--compact .data-pagination .control-select {
+    background-color: var(--color-surface-lowest);
+    border: 1px solid var(--border-medium);
+    color: var(--color-on-surface);
+    font-family: var(--font-family-mono);
+    font-size: 0.75rem;
+}
+
+.data-view-grid--compact .data-page-number {
+    min-width: 0;
+}
+
+@media (width < 30rem) {
+    .compact-data-actions {
+        width: 100%;
+    }
+
+    .compact-data-actions .standard-button {
+        gap: var(--spacing-1);
+        padding-inline: var(--spacing-2);
+    }
+
+    .data-view-grid--compact .data-filter-bar {
+        grid-template-columns: minmax(0, 1fr) 7rem;
+    }
+
+    .data-view-grid--compact .data-filter-bar > .control-shell {
+        grid-column: 1 / -1;
+    }
+}
+
 .documents-list-item {
     align-items: flex-start;
     background: var(--color-surface-lowest);

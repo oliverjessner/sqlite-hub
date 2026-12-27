@@ -3,7 +3,8 @@ import { renderDataGrid } from '../components/dataGrid.js';
 import { renderTableScope } from '../components/tableScope.js';
 import { renderRowEditorPanel } from '../components/rowEditorPanel.js';
 import { renderDataValueBadge, renderVirtualTableBadge } from '../components/badges.js';
-import { renderWorkspaceOpenDropdown } from '../components/workspaceOpenDropdown.js';
+import { buildWorkspaceOpenItems, renderWorkspaceOpenDropdown } from '../components/workspaceOpenDropdown.js';
+import { renderDropdownButton } from '../components/dropdownButton.js';
 import { escapeHtml, formatCellValue, formatNumber, isBlobPreview, truncateMiddle } from '../utils/format.js';
 import { detectEmailValue } from '../utils/emailPreview.js';
 import { compactPathForDisplay, detectFilePathValue } from '../utils/filePathPreview.js';
@@ -44,12 +45,14 @@ export function buildDataSidebarSignature(state) {
     const tablesVisible = dataBrowser.tablesVisible !== false;
 
     if (!tablesVisible) {
-        return 'data-sidebar:hidden';
+        return dataBrowser.compact ? 'data-sidebar:compact-hidden' : 'data-sidebar:hidden';
     }
 
     const tables = dataBrowser.tables ?? [];
 
     return JSON.stringify({
+        compact: Boolean(dataBrowser.compact),
+        chooserError: dataBrowser.compact ? dataBrowser.error : null,
         loadingEmpty: Boolean(dataBrowser.loading && !tables.length),
         tableSearchQuery: dataBrowser.tableSearchQuery ?? '',
         tables: tables.map(table => [
@@ -69,6 +72,7 @@ function renderDataTableSearch(state) {
         <input
           class="table-designer-sidebar__search-input"
           data-bind="data-table-search"
+          aria-label="Search tables"
           placeholder="Search tables..."
           spellcheck="false"
           type="search"
@@ -147,8 +151,45 @@ function renderTableList(state) {
   `;
 }
 
+const browseDestinations = [
+    {
+        icon: 'account_tree',
+        key: 'structure',
+        label: 'Structure',
+        target: tableName => `/structure/${encodeURIComponent(tableName)}`,
+    },
+    {
+        icon: 'table_chart',
+        key: 'table-designer',
+        label: 'Table Designer',
+        target: tableName => `/table-designer/${encodeURIComponent(tableName)}`,
+    },
+    {
+        icon: 'troubleshoot',
+        key: 'table-advisor',
+        label: 'Table Advisor',
+        target: tableName => `/table-advisor/${encodeURIComponent(tableName)}`,
+    },
+    { key: 'sql-editor' },
+];
+
 function renderBrowseActions(state, table) {
     const generateDisabled = !table || table.isShadow;
+    const exportDisabled = state.dataBrowser.tableLoading || table?.name !== state.dataBrowser.selectedTable;
+    const exportLabel = state.dataBrowser.exportLoading ? 'Exporting...' : 'Export';
+    if (state.dataBrowser.compact) {
+        return renderDropdownButton({
+            label: 'More',
+            title: 'Table actions',
+            items: [
+                { action: 'refresh-view', icon: 'refresh', label: 'Reload Data' },
+                { action: 'open-data-export-modal', icon: 'download', label: exportLabel, disabled: !table || exportDisabled },
+                { action: 'open-generate-data-modal', icon: 'auto_awesome', label: 'Generate', disabled: generateDisabled },
+                ...buildWorkspaceOpenItems({ tableName: table?.name, destinations: browseDestinations }),
+            ],
+        });
+    }
+
     const generateTitle = !table
         ? 'Select a table before generating rows'
         : table.isShadow
@@ -169,38 +210,15 @@ function renderBrowseActions(state, table) {
         </button>
         ${
             table
-                ? renderWorkspaceOpenDropdown({
-                      tableName: table.name,
-                      destinations: [
-                          {
-                              icon: 'account_tree',
-                              key: 'structure',
-                              label: 'Structure',
-                              target: tableName => `/structure/${encodeURIComponent(tableName)}`,
-                          },
-                          {
-                              icon: 'table_chart',
-                              key: 'table-designer',
-                              label: 'Table Designer',
-                              target: tableName => `/table-designer/${encodeURIComponent(tableName)}`,
-                          },
-                          {
-                              icon: 'troubleshoot',
-                              key: 'table-advisor',
-                              label: 'Table Advisor',
-                              target: tableName => `/table-advisor/${encodeURIComponent(tableName)}`,
-                          },
-                          { key: 'sql-editor' },
-                      ],
-                  })
+                ? renderWorkspaceOpenDropdown({ tableName: table.name, destinations: browseDestinations })
                 : ''
         }
         ${
             table
                 ? `<button class="standard-button" data-action="open-data-export-modal" type="button"
-                           ${state.dataBrowser.tableLoading || table.name !== state.dataBrowser.selectedTable ? 'disabled' : ''}>
+                           ${exportDisabled ? 'disabled' : ''}>
                     <span class="material-symbols-outlined text-sm">download</span>
-                    ${state.dataBrowser.exportLoading ? 'Exporting...' : 'Export'}
+                    ${exportLabel}
                   </button>`
                 : ''
         }
@@ -213,6 +231,32 @@ function renderWorkspaceHeader(state) {
     const table = state.dataBrowser.table;
     const tablesVisible = state.dataBrowser.tablesVisible !== false;
     const mode = state.dataBrowser.mode === 'sheets' ? 'sheets' : 'browse';
+    const scope = renderTableScope(table, {
+        busy: Boolean(state.dataBrowser.tableLoading || state.dataBrowser.savingCell ||
+            state.dataBrowser.sheetInsertingRow || state.dataBrowser.sheetSchemaChanging),
+    });
+
+    if (state.dataBrowser.compact) {
+        const filterVisible = Boolean(state.dataBrowser.filterVisible);
+        return `
+          <header class="compact-data-header">
+            <div class="compact-data-actions">
+              <button class="standard-button" data-action="toggle-data-tables" type="button" aria-expanded="${tablesVisible}">
+                <span class="material-symbols-outlined" aria-hidden="true">table_rows</span>Tables
+              </button>
+              ${mode === 'browse' ? `
+                <button class="standard-button panel-toggle-button ${filterVisible || table?.filter ? 'is-active' : ''}"
+                        data-action="toggle-data-filter" aria-expanded="${filterVisible}" type="button"
+                        ${table?.columns?.length ? '' : 'disabled'}>
+                  <span class="material-symbols-outlined" aria-hidden="true">filter_alt</span>Filter
+                </button>
+                ${renderBrowseActions(state, table)}
+              ` : ''}
+            </div>
+            ${scope}
+          </header>
+        `;
+    }
 
     return `
     <header class="workspace-header">
@@ -236,10 +280,7 @@ function renderWorkspaceHeader(state) {
                   : ''
           }
         </div>
-        ${renderTableScope(table, {
-            busy: Boolean(state.dataBrowser.tableLoading || state.dataBrowser.savingCell ||
-                state.dataBrowser.sheetInsertingRow || state.dataBrowser.sheetSchemaChanging),
-        })}
+        ${scope}
         ${mode === 'browse' ? renderBrowseActions(state, table) : ''}
       </div>
     </header>
@@ -427,7 +468,7 @@ function getFilterOperatorLabel(operator, textColumn) {
 function renderTableFilterBar(table, state, activeColumn) {
     const columns = table?.columns ?? [];
 
-    if (!table || !columns.length) {
+    if (!columns.length || (state.dataBrowser.compact && !state.dataBrowser.filterVisible)) {
         return '';
     }
 
@@ -463,16 +504,16 @@ function renderTableFilterBar(table, state, activeColumn) {
     const filterValue = String(state.dataBrowser.searchQuery ?? '');
 
     return [
-        '<div class="flex flex-wrap items-center gap-3 border-b border-outline-variant/10 bg-surface-container-low px-6 py-4">',
-        '<span class="material-symbols-outlined text-base text-on-surface-variant/55">filter_alt</span>',
-        '<select class="control-select min-w-[14rem] border border-outline-variant/20 bg-surface-container-lowest font-mono text-xs tracking-[0.04em] text-on-surface outline-none" data-bind="data-search-column">',
+        '<div class="data-filter-bar flex flex-wrap items-center gap-3 border-b border-outline-variant/10 bg-surface-container-low px-6 py-4">',
+        '<span class="material-symbols-outlined text-base text-on-surface-variant/55" aria-hidden="true">filter_alt</span>',
+        '<select class="control-select min-w-[14rem] border border-outline-variant/20 bg-surface-container-lowest font-mono text-xs tracking-[0.04em] text-on-surface outline-none" data-bind="data-search-column" aria-label="Filter column">',
         columnOptions,
         '</select>',
-        '<select class="control-select min-w-[7rem] border border-outline-variant/20 bg-surface-container-lowest font-mono text-xs tracking-[0.04em] text-on-surface outline-none" data-bind="data-filter-operator">',
+        '<select class="control-select min-w-[7rem] border border-outline-variant/20 bg-surface-container-lowest font-mono text-xs tracking-[0.04em] text-on-surface outline-none" data-bind="data-filter-operator" aria-label="Filter operator">',
         operatorOptions,
         '</select>',
         '<label class="control-shell flex min-w-[18rem] flex-1 items-center gap-3 border border-outline-variant/20 bg-surface-container-lowest px-3">',
-        '<input class="control-input control-input--ghost min-w-0 flex-1 text-sm text-on-surface outline-none placeholder:text-on-surface-variant/40" data-bind="data-search-query" placeholder="Value..." type="search" value="',
+        '<input class="control-input control-input--ghost min-w-0 flex-1 text-sm text-on-surface outline-none placeholder:text-on-surface-variant/40" data-bind="data-search-query" aria-label="Filter value" placeholder="Value..." type="search" value="',
         escapeHtml(filterValue),
         '" /></label>',
         '</div>',
@@ -658,11 +699,17 @@ function renderTableSurface(state) {
           ].join('')
         : '';
     const filteredRowsText = hasActiveFilter ? ' filtered' : '';
-    const pageSizeButtons = pageSizes
+    const compact = state.dataBrowser.compact;
+    const currentPageSize = table.limit ?? state.dataBrowser.pageSize;
+    const pageSizeControls = compact
+        ? `<select class="control-select" data-bind="data-page-size" aria-label="Rows per page">
+             ${pageSizes.map(size => `<option value="${size}" ${size === currentPageSize ? 'selected' : ''}>${size}</option>`).join('')}
+           </select>`
+        : pageSizes
         .map(pageSize =>
             [
                 '<button class="standard-button ',
-                pageSize === (table.limit ?? state.dataBrowser.pageSize) ? 'is-active' : '',
+                pageSize === currentPageSize ? 'is-active' : '',
                 '" data-action="set-data-page-size" data-page-size="',
                 pageSize,
                 '" type="button">',
@@ -689,30 +736,30 @@ function renderTableSurface(state) {
     const paginationFooter = sheetsMode
         ? ''
         : [
-              '<footer class="flex flex-wrap items-center justify-between gap-4 border-t border-outline-variant/10 bg-surface-container px-6 py-4">',
-              '<div class="text-[10px] font-mono uppercase tracking-[0.16em] text-on-surface-variant/55">showing ',
+              '<footer class="data-pagination flex flex-wrap items-center justify-between gap-4 border-t border-outline-variant/10 bg-surface-container px-6 py-4">',
+              '<div class="text-[10px] font-mono uppercase tracking-[0.16em] text-on-surface-variant/55">',
+              compact ? '' : 'showing ',
               escapeHtml(formatNumber(fromRow)),
               '-',
               escapeHtml(formatNumber(toRow)),
               ' of ',
               escapeHtml(formatNumber(totalRows)),
-              filteredRowsText,
-              ' rows',
-              ' // columns ',
-              escapeHtml(formatNumber(table.columns?.length ?? 0)),
+              compact ? '' : `${filteredRowsText} rows // columns ${escapeHtml(formatNumber(table.columns?.length ?? 0))}`,
               '</div>',
-              '<div class="flex flex-wrap items-center gap-4"><div class="flex items-center gap-2">',
-              '<span class="text-[10px] font-mono uppercase tracking-[0.16em] text-on-surface-variant/55">rows</span>',
-              '<div class="flex items-center gap-2">',
-              pageSizeButtons,
-              '</div></div>',
+              '<div class="data-pagination-controls flex flex-wrap items-center gap-4">',
+              compact ? pageSizeControls : `
+                <div class="flex items-center gap-2">
+                  <span class="text-[10px] font-mono uppercase tracking-[0.16em] text-on-surface-variant/55">rows</span>
+                  <div class="flex items-center gap-2">${pageSizeControls}</div>
+                </div>`,
               '<div class="flex items-center gap-2">',
               '<button class="standard-button" data-action="set-data-page" data-page="',
               page - 1,
               '" type="button" ',
               page <= 1 ? 'disabled' : '',
               '>Prev</button>',
-              '<div class="min-w-[7rem] text-center text-[10px] font-mono uppercase tracking-[0.16em] text-on-surface-variant/55">page ',
+              '<div class="data-page-number min-w-[7rem] text-center text-[10px] font-mono uppercase tracking-[0.16em] text-on-surface-variant/55">',
+              compact ? '' : 'page ',
               escapeHtml(formatNumber(page)),
               ' / ',
               escapeHtml(formatNumber(pageCount)),
@@ -910,32 +957,41 @@ function renderConnectionChoice(state) {
 export function renderDataView(state) {
     if (dataConnectionMismatch(state.route, state.connections?.active)) return renderConnectionChoice(state);
     const tablesVisible = state.dataBrowser.tablesVisible !== false;
+    const { compact } = state.dataBrowser;
+    const chooserOpen = compact && tablesVisible;
+    const gridLayout = compact ? 'data-view-grid--compact' : tablesVisible ? 'data-view-grid--with-subnavi' : '';
 
     return {
         main: `
       <section class="view-surface min-h-full bg-surface-container flex h-full min-h-0 flex-col overflow-hidden" data-data-view>
-        <div class="data-view-grid ${tablesVisible ? 'data-view-grid--with-subnavi' : ''}" data-data-view-grid>
+        <div class="data-view-grid ${gridLayout}" data-data-view-grid>
+          ${chooserOpen ? '<div class="data-tables-backdrop" data-action="close-data-tables" aria-hidden="true"></div>' : ''}
           ${
               tablesVisible
                   ? `
-                    <aside class="data-view__sidebar subnavi-panel" data-data-sidebar>
+                    <aside class="data-view__sidebar subnavi-panel" data-data-sidebar aria-label="Tables">
                       <div class="subnavi-header">
                         <div>
                           <div class="subnavi-header-title">Tables</div>
                           <div class="subnavi-header-details">
                             total ${escapeHtml(formatNumber(state.dataBrowser.tables.length))}
                           </div>
+                          ${chooserOpen ? `
+                            <button type="button" class="standard-button" data-action="close-data-tables" aria-label="Close tables">
+                              <span class="material-symbols-outlined" aria-hidden="true">close</span>
+                            </button>` : ''}
                         </div>
                       </div>
+                      ${chooserOpen ? renderWorkspaceError(state) : ''}
                       ${renderDataTableSearch(state)}
                       ${renderTableList(state)}
                     </aside>
                   `
                   : ''
           }
-          <section class="flex min-h-0 flex-col overflow-hidden" data-data-workspace>
+          <section class="flex min-h-0 flex-col overflow-hidden" data-data-workspace ${chooserOpen ? 'inert' : ''}>
             ${renderWorkspaceHeader(state)}
-            ${renderWorkspaceError(state)}
+            ${chooserOpen ? '' : renderWorkspaceError(state)}
             ${renderTableSurface(state)}
           </section>
         </div>

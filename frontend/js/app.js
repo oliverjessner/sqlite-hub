@@ -1,5 +1,6 @@
 import { focusDataCellEditor, handleDataCellKeydown, patchDataGridCells } from './components/editableDataCell.js';
 import { renderAppShell } from './components/appShell.js';
+import { setupMobileNavigation } from './components/mobileNavigation.js';
 import { downloadTextFile } from './utils/download.js';
 import { renderModal } from './components/modal.js';
 import { renderQueryHistoryDetail } from './components/queryHistoryDetail.js';
@@ -145,7 +146,9 @@ import {
     findDataBrowserRowIndexByIdentity,
     setDataSearchColumn,
     setDataSearchQuery,
+    toggleDataFilter,
     toggleDataTablesPanel,
+    setDataBrowserCompact,
     setCurrentQuery,
     setChartsHeightPreset,
     setChartsDetailPanelVisibility,
@@ -343,6 +346,7 @@ const shellRefs = {
     modal: document.querySelector('#modal-root'),
     toast: document.querySelector('#toast-root'),
 };
+const mobileNavigation = setupMobileNavigation(shellRefs);
 let lastRenderedRoutePath = null;
 let lastRenderedRouteName = null;
 let lastRenderedTopNavMarkup = '';
@@ -1841,6 +1845,7 @@ async function handleDocumentMarkdownImport(fileInput) {
 }
 
 function renderApp(state) {
+    if (state.modal || state.route.path !== lastRenderedRoutePath) mobileNavigation.close();
     syncDocumentTitle(state);
     if (documentAutosaveTimer !== null && (!state.documents.dirty || state.documents.saveError)) {
         clearDocumentAutosaveTimer();
@@ -1913,6 +1918,10 @@ function renderApp(state) {
 
     const focusedInput = captureFocusedInputState();
     const queryHistoryScrollState = captureQueryHistoryScrollState();
+    // Opening or filtering the table chooser replaces the grid along with the sidebar.
+    const previousGrid = dataSidebarChanged && previousRouteName === 'data' && state.route.name === 'data'
+        ? shellRefs.view.querySelector('[data-table-horizontal-scroll]') : null;
+    const previousGridTop = previousGrid?.scrollTop;
     const tableHorizontalScrollState = captureTableHorizontalScrollState({
         routeName: lastRenderedRouteName,
         scrollNodes: shellRefs.view.querySelectorAll('[data-table-horizontal-scroll]'),
@@ -1989,6 +1998,10 @@ function renderApp(state) {
 
     if (mainChanged && !mainPatched) {
         replaceChildrenFromRenderedMarkup(shellRefs.view, main);
+        if (previousGridTop) {
+            const grid = shellRefs.view.querySelector('[data-table-horizontal-scroll]');
+            if (grid && grid.dataset.tableScrollKey === previousGrid.dataset.tableScrollKey) grid.scrollTop = previousGridTop;
+        }
     }
 
     if (mainChanged || lockedRouteChanged) {
@@ -2086,15 +2099,17 @@ function renderApp(state) {
 
 const router = createRouter(setRoute, prepareDocumentNavigation);
 
-// Match the editor's xl:flex-row layout. A compact history is a temporary view.
-const wideEditor = window.matchMedia('(min-width: 80rem)');
-setQueryHistoryCompact(!wideEditor.matches);
-wideEditor.addEventListener('change', event => {
+// Match the xl layout without changing saved desktop panel preferences.
+const wideWorkspace = window.matchMedia('(min-width: 80rem)');
+setQueryHistoryCompact(!wideWorkspace.matches);
+setDataBrowserCompact(!wideWorkspace.matches);
+wideWorkspace.addEventListener('change', event => {
     const inHistory = isEditorRouteName(lastRenderedRouteName) && document.activeElement?.closest('.query-history-panel');
     if (inHistory && !event.matches) {
         editorSelectionBeforeHistory = captureFocusedInputState(shellRefs.view.querySelector('[data-bind="current-query"]'));
     }
     setQueryHistoryCompact(!event.matches);
+    setDataBrowserCompact(!event.matches);
     if (inHistory && !shellRefs.view.querySelector('.query-history-panel')) restoreEditorFocusAfterHistory();
     editorSelectionBeforeHistory = null;
 });
@@ -3047,6 +3062,22 @@ function getDataCellFocusRestorer(target) {
     };
 }
 
+function toggleTableChooser() {
+    toggleDataTablesPanel();
+    const grid = shellRefs.view.querySelector('.data-view-grid--compact');
+    // Avoid raising the on-screen keyboard as soon as the chooser opens.
+    const target = grid?.querySelector('button[data-action="close-data-tables"]') ??
+        grid?.querySelector('[data-action="toggle-data-tables"]');
+    target?.focus({ preventScroll: true });
+}
+
+function toggleBrowseFilter() {
+    toggleDataFilter();
+    const target = shellRefs.view.querySelector('[data-bind="data-search-column"]') ??
+        shellRefs.view.querySelector('[data-action="toggle-data-filter"]');
+    target?.focus({ preventScroll: true });
+}
+
 async function handleAction(actionNode) {
     const { action } = actionNode.dataset;
 
@@ -3058,7 +3089,10 @@ async function handleAction(actionNode) {
             router.navigate(actionNode.dataset.to ?? '/');
             return;
         case 'select-data-table':
-            await selectDataTable(actionNode.dataset.dataTableName);
+            if (await selectDataTable(actionNode.dataset.dataTableName) && document.activeElement === document.body) {
+                shellRefs.view.querySelector('.compact-data-actions [data-action="toggle-data-tables"]')
+                    ?.focus({ preventScroll: true });
+            }
             return;
         case 'toggle-logs':
             router.toggleLogs();
@@ -3608,7 +3642,7 @@ async function handleAction(actionNode) {
                     notify: getState().route.name !== 'charts',
                 })
             ) {
-                if (!wideEditor.matches) focusQueryEditorInput();
+                if (!wideWorkspace.matches) focusQueryEditorInput();
                 router.navigate('/editor');
             }
             return;
@@ -3730,7 +3764,11 @@ async function handleAction(actionNode) {
             return;
         }
         case 'toggle-data-tables':
-            toggleDataTablesPanel();
+        case 'close-data-tables':
+            toggleTableChooser();
+            return;
+        case 'toggle-data-filter':
+            toggleBrowseFilter();
             return;
         case 'toggle-structure-tables':
             toggleStructureTablesPanel();
@@ -3998,7 +4036,8 @@ async function handleAction(actionNode) {
             if (!await clearDataFilter()) return;
             const grid = shellRefs.view.querySelector('[data-table-horizontal-scroll]');
             if (grid) grid.scrollTop = 0;
-            const focusTarget = shellRefs.view.querySelector('[data-bind="data-search-query"]') ?? grid;
+            const focusTarget = shellRefs.view.querySelector('[data-bind="data-search-query"]') ??
+                shellRefs.view.querySelector('[data-action="toggle-data-filter"]') ?? grid;
             focusTarget?.focus({ preventScroll: true });
             return;
         }
@@ -4271,6 +4310,7 @@ document.addEventListener('keydown', event => {
         handleSidebarGroupKeydown(event);
         if (event.defaultPrevented) return;
     }
+    if (mobileNavigation.isOpen() && event.key !== 'Escape') return;
     if (target?.matches?.('[data-bind="data-sheet-value"]') && ['Enter', 'Escape', 'Tab'].includes(event.key)) {
         void handleDataCellKeydown(event, {
             commit: commitDataCellEdit,
@@ -4439,6 +4479,11 @@ document.addEventListener('keydown', event => {
         return;
     }
 
+    if (mobileNavigation.handleEscape()) {
+        event.preventDefault();
+        return;
+    }
+
     if (document.querySelector('.sidebar-db-picker[open]')) {
         event.preventDefault();
         closeSidebarDatabasePickers();
@@ -4475,6 +4520,17 @@ document.addEventListener('keydown', event => {
     ) {
         event.preventDefault();
         clearDataRowSelection();
+        return;
+    }
+
+    if (state.route.name === 'data' && state.dataBrowser.compact) {
+        if (state.dataBrowser.tablesVisible) {
+            event.preventDefault();
+            toggleTableChooser();
+        } else if (state.dataBrowser.filterVisible) {
+            event.preventDefault();
+            toggleBrowseFilter();
+        }
         return;
     }
 
@@ -4876,6 +4932,11 @@ document.addEventListener('change', event => {
 
     if (bindNode.dataset.bind === 'generate-data-mapping') {
         updateGenerateDataMapping(bindNode.dataset.columnName, bindNode.dataset.field, bindNode.value);
+        return;
+    }
+
+    if (bindNode.dataset.bind === 'data-page-size') {
+        void setDataPageSize(bindNode.value);
         return;
     }
 

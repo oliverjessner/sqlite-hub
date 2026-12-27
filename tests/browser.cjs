@@ -693,6 +693,136 @@ test("displayed query CSV follows the visible sort order without re-running unch
   assert.deepEqual(posts, []);
 });
 
+const phoneSize = { width: 390, height: 720 };
+
+test("mobile navigation opens the sidebar for Browse, Settings and the database picker", async t => {
+  const { page, editor, sample, other, connectionManager } = await openEditor(t, {
+    withSecondConnection: true,
+    beforeOpen: page => page.setViewportSize(phoneSize),
+  });
+  const selector = '[data-action="toggle-mobile-navigation"]';
+  const toggle = page.locator(selector);
+  const sidebar = page.locator("#sidebar");
+  async function checkNavigation(open) {
+    await page.locator(`${selector}[aria-expanded="${open}"]`).waitFor();
+    await sidebar.waitFor({ state: open ? "visible" : "hidden" });
+  }
+  async function openNavigation() {
+    await checkNavigation(false);
+    await toggle.click();
+    await checkNavigation(true);
+  }
+
+  await editor.waitFor();
+  assert.equal(await toggle.getAttribute("aria-controls"), "sidebar");
+  await openNavigation();
+  await page.keyboard.press("Escape");
+  await page.locator(`${selector}:focus`).waitFor();
+  assert.ok(page.url().endsWith("#/editor"));
+
+  await openNavigation();
+  await sidebar.locator('a[data-group="data"]').click();
+  await waitForTableUrl(page, sample);
+  await page.locator("[data-table-scope]").waitFor();
+  await openNavigation();
+  await sidebar.locator('a[href="#/settings"]').click();
+  await page.waitForURL("**/#/settings");
+  await page.locator('nav[aria-label="Settings sections"]').waitFor();
+
+  await openNavigation();
+  await sidebar.locator(".sidebar-db-picker summary").click();
+  await Promise.all([
+    waitForSuccessfulPost(page, "/api/connections/select-active"),
+    sidebar.locator(`.sidebar-db-picker [data-connection-id="${other.id}"]`).click(),
+  ]);
+  await page.waitForURL("**/#/overview");
+  await checkNavigation(false);
+  assert.equal(connectionManager.getActiveConnection().id, other.id);
+});
+
+for (const size of [phoneSize, { width: 768, height: 800 }]) {
+  test(`Browse at ${size.width}×${size.height} keeps filters, actions and rows reachable`, async t => {
+    const { page, editor, sample } = await openEditor(t, {
+      beforeOpen(page, db) {
+        db.exec(`
+          CREATE TABLE tasks (id INTEGER PRIMARY KEY, title TEXT);
+          INSERT INTO tasks (title) VALUES ('keep this'), ('outside');
+        `);
+        return page.setViewportSize(size);
+      },
+    });
+    const tasks = page.locator('[data-action="select-data-table"][data-data-table-name="tasks"]');
+    const rows = page.locator('[data-action="select-data-row"]');
+    const filter = page.locator('[data-action="toggle-data-filter"]');
+    const column = page.locator('[data-bind="data-search-column"]');
+    const operator = page.locator('[data-bind="data-filter-operator"]');
+    const query = page.locator('[data-bind="data-search-query"]');
+    const actions = page.locator('summary[title="Table actions"]');
+    async function checkControl(control) {
+      await control.waitFor();
+      const box = await control.boundingBox();
+      assert.ok(box && box.x >= 0 && box.y >= 0 && box.x + box.width <= size.width &&
+        box.y + box.height <= size.height, `${control} outside viewport: ${JSON.stringify(box)}`);
+      await control.click({ trial: true });
+    }
+
+    await editor.waitFor();
+    await page.goto(new URL("#/browse", page.url()).href);
+    await waitForTableUrl(page, sample);
+    await filter.waitFor();
+    assert.equal(await tasks.isVisible(), false);
+    await page.locator('[data-action="toggle-data-tables"]').click();
+    await tasks.click();
+    await waitForTableUrl(page, sample, "tasks");
+    await rows.getByText("outside", { exact: true }).waitFor();
+    await tasks.waitFor({ state: "hidden" });
+    await checkControl(page.locator('select[data-bind="data-page-size"]'));
+
+    await actions.click();
+    for (const action of ["open-generate-data-modal", "open-data-export-modal", "refresh-view"]) {
+      await checkControl(page.locator(`details[open] [data-action="${action}"]`));
+    }
+    await page.keyboard.press("Escape");
+    assert.equal(await query.isVisible(), false);
+    await filter.click();
+    for (const control of [column, operator, query]) await checkControl(control);
+    await column.selectOption("title");
+    await query.fill("keep");
+    const scope = page.locator("[data-table-scope]").filter({ hasText: /1 of 2 rows/i });
+    await scope.waitFor();
+    await filter.click();
+    await query.waitFor({ state: "hidden" });
+    await scope.getByText("title contains keep", { exact: true }).waitFor();
+    assert.equal(await rows.count(), 1);
+    await scope.locator('[data-action="clear-data-filter"]').click();
+    await rows.getByText("outside", { exact: true }).waitFor();
+    assert.equal(await rows.count(), 2);
+
+    const point = await rows.getByText("keep this", { exact: true }).evaluate(cell => {
+      const row = cell.closest("tr").getBoundingClientRect();
+      const clip = cell.closest("[data-table-horizontal-scroll]").getBoundingClientRect();
+      const left = Math.max(row.left, clip.left, 0);
+      const right = Math.min(row.right, clip.right, innerWidth);
+      const top = Math.max(row.top, clip.top, 0);
+      const bottom = Math.min(row.bottom, clip.bottom, innerHeight);
+      if (right <= left || bottom - top < row.height - 1) return null;
+      return { x: (left + right) / 2, y: (top + bottom) / 2 };
+    });
+    assert.ok(point, "A complete row should fit below the header before scrolling");
+    await page.mouse.click(point.x, point.y);
+    const title = page.locator('[data-row-editor-column-name="title"] [data-row-editor-value-source]');
+    await title.click({ trial: true });
+    assert.equal(await title.inputValue(), "keep this");
+    await page.keyboard.press("Escape");
+    await title.waitFor({ state: "hidden" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await tasks.waitFor();
+    await column.waitFor();
+    await actions.waitFor({ state: "hidden" });
+    await page.locator('[data-action="open-data-export-modal"]').waitFor();
+  });
+}
+
 test("Browse exports all filtered rows in order and Sheets shows and clears the same filter", async t => {
   const { page, editor, connectionManager, sample } = await openEditor(t);
   connectionManager.getActiveDatabase().exec(`
