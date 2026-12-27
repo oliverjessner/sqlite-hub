@@ -1,5 +1,6 @@
 # v4.0.0
 
+- Dialogs now announce their title to screen readers, focus the first field or a safe action and keep Tab and Shift+Tab inside. Workspace shortcuts pause until the dialog closes, then focus returns to the control that opened it.
 - On phones, use the menu in the top bar to navigate and switch databases. In narrow windows, **Tables** opens over Browse or Sheets. Browse groups actions under **More** and keeps active filters visible when you collapse **Filter**.
 - **Query History** starts closed in narrow SQL Editor windows. Use **Back to Editor** or Escape to return to your draft and selection. Wide windows keep their saved history setting.
 - **Browse** and **Sheets** now reopen the selected table after a reload. Table links ask before switching databases and flag missing tables. Existing `#/data/…` links still work.

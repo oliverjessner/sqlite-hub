@@ -58,11 +58,14 @@ test("document insert actions use the remembered editor cursor range", () => {
   );
 });
 
-test("dynamic modals focus autofocus controls after render", () => {
-  const source = readFileSync(path.resolve(__dirname, "../frontend/js/app.js"), "utf8");
-
-  assert.match(source, /function focusModalAutofocusElement\(\)/);
-  assert.match(source, /shellRefs\.modal\.querySelector\('\[autofocus\]'\)/);
-  assert.match(source, /element\.focus\(\{ preventScroll: true \}\);/);
-  assert.match(source, /modalChanged && state\.modal && focusModalAutofocusElement\(\)/);
+test("Tab and Shift+Tab stay in a busy dialog with no enabled controls", async () => {
+  const { wrapModalTab } = await import("../frontend/js/components/modalFocus.js");
+  const disabled = { tabIndex: 0, matches: selector => selector === ":disabled" };
+  for (const shiftKey of [true, false]) {
+    let prevented = false;
+    let focused = false;
+    const dialog = { querySelectorAll: () => [disabled], focus() { focused = true; } };
+    wrapModalTab({ shiftKey, target: dialog, preventDefault() { prevented = true; } }, dialog);
+    assert.ok(prevented && focused);
+  }
 });

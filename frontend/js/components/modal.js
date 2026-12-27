@@ -3129,23 +3129,26 @@ export function renderModal(state) {
                 : modal.kind === 'query-export' || modal.kind === 'data-export' || modal.kind === 'backup-safety'
                   ? 'max-w-4xl'
                   : 'max-w-xl'
-      } border border-outline-variant/20 bg-surface-container shadow-[0_24px_80px_rgba(0,0,0,0.45)]">
+      } border border-outline-variant/20 bg-surface-container shadow-[0_24px_80px_rgba(0,0,0,0.45)]"
+           role="dialog" aria-modal="true" aria-labelledby="app-modal-title"
+           tabindex="-1" data-modal-kind="${escapeHtml(modal.kind)}">
         <div class="shrink-0 flex items-start justify-between gap-4 border-b border-outline-variant/10 bg-surface-container-low px-6 py-5">
           <div>
             <div class="text-[10px] font-mono uppercase tracking-[0.26em] text-primary-container/70">
               ${escapeHtml(config.eyebrow)}
             </div>
-            <h2 class="mt-2 font-body text-3xl font-black uppercase tracking-tight text-primary-container">
+            <h2 id="app-modal-title" class="mt-2 font-body text-3xl font-black uppercase tracking-tight text-primary-container">
               ${escapeHtml(config.title)}
             </h2>
           </div>
           <button
             class="control-icon-button border border-outline-variant/20 text-on-surface-variant hover:bg-surface-container-highest hover:text-primary-container"
             data-action="close-modal"
+            aria-label="Close dialog"
             type="button"
             ${closeDisabled ? 'disabled' : ''}
           >
-            <span class="material-symbols-outlined">close</span>
+            <span class="material-symbols-outlined" aria-hidden="true">close</span>
           </button>
         </div>
         <div class="${modalBodyClass}">${config.body}</div>

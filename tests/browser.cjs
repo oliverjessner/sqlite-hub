@@ -669,6 +669,7 @@ test("query export keeps displayed rows separate from a modified single-line SQL
   await filename.fill("custom.csv");
   await page.locator('[data-action="set-query-export-source"][data-source="run"]').click();
   await checkExportSource(page, "run");
+  await page.locator('[data-action="set-query-export-source"][data-source="run"]:focus').waitFor();
   assert.equal(await filename.inputValue(), "custom.csv");
   assert.equal(await downloadDraftCsv(page, draft), "wert\n2");
   assert.deepEqual(posts, ["/api/export/query.csv"]);
@@ -1238,6 +1239,7 @@ test("chart and history deletion previews list affected documents before clearin
     const form = page.locator(`[data-form="${kind}"]`);
     const warning = form.locator("[data-deletion-impact]");
     await warning.waitFor();
+    await form.locator('[data-action="close-modal"]:focus').waitFor();
     assert.match(await warning.innerText(), /published PNGs?[\s\S]*relink/i);
     assert.equal(parseInt(await form.locator("[data-impact-chart-count]").textContent(), 10), chartCount);
     assert.equal(parseInt(await form.locator("[data-impact-document-count]").textContent(), 10), filenames.length);
@@ -1268,9 +1270,15 @@ test("chart and history deletion previews list affected documents before clearin
   await cancel(await checkImpact("delete-query-history-confirm", 2, ["both.md", "second.md"]));
   await page.locator('[data-action="clear-query-history-selection"]').click();
 
-  await page.locator('summary[aria-label="Query history actions"]').click();
-  await page.locator('[data-action="open-clear-query-history-modal"]').click();
-  const clear = await checkImpact("clear-query-history-confirm", 2, ["both.md", "second.md"]);
+  const summary = 'summary[aria-label="Query history actions"]';
+  async function openClearRecent() {
+    await page.locator(summary).click();
+    await page.locator('[data-action="open-clear-query-history-modal"]').click();
+    return checkImpact("clear-query-history-confirm", 2, ["both.md", "second.md"]);
+  }
+  await cancel(await openClearRecent());
+  await page.locator(`${summary}:focus`).waitFor();
+  const clear = await openClearRecent();
   const [response] = await Promise.all([
     page.waitForResponse(r => r.request().method() === "DELETE" && r.url().endsWith("/api/sql/history")),
     clear.locator('button[type="submit"]').click(),
@@ -1453,6 +1461,48 @@ test("the landing page reopens the last used file in its saved mode after anothe
   assert.equal(connectionManager.getActiveDatabase().readonly, true);
 });
 
+test("Open Database contains keyboard focus and restores the Connections trigger on Cancel and Escape", async t => {
+  const { page } = await openEditor(t, { withSecondConnection: true });
+  await page.locator('nav a[href="#/connections"]').click();
+  await page.locator("[data-connections-search-input]").waitFor();
+  const trigger = '[data-action="open-modal"][data-modal="open-connection"]';
+  const dialog = page.getByRole("dialog", { name: /^Open Database$/i });
+  const close = dialog.getByRole("button", { name: "Close dialog", exact: true });
+  async function checkOpened() {
+    await dialog.waitFor();
+    assert.equal(await dialog.getAttribute("aria-modal"), "true");
+    await dialog.locator('input[name="path"]:focus').waitFor();
+    assert.ok(await dialog.getByRole("textbox", { name: /^SQLite File Path$/i }).isVisible());
+  }
+  async function checkClosed() {
+    await dialog.waitFor({ state: "hidden" });
+    await page.locator(`${trigger}:focus`).waitFor();
+  }
+
+  await page.locator(trigger).click();
+  await checkOpened();
+  await page.keyboard.press("Shift+Tab");
+  assert.ok(await close.evaluate(button => button.matches(":focus")));
+  await page.keyboard.press("Shift+Tab");
+  await dialog.locator('button[type="submit"]:focus').waitFor();
+  await page.keyboard.press("Tab");
+  assert.ok(await close.evaluate(button => button.matches(":focus")));
+  await page.keyboard.press("/");
+  assert.ok(await close.evaluate(button => button.matches(":focus")));
+  await dialog.getByRole("button", { name: /^Cancel$/i }).click();
+  await checkClosed();
+
+  await page.keyboard.press("Enter");
+  await checkOpened();
+  await page.keyboard.type("/tmp/draft.db");
+  await page.keyboard.press("Escape");
+  assert.equal(await dialog.locator('input[name="path"]:focus').inputValue(), "");
+  await page.keyboard.press("Escape");
+  await checkClosed();
+  await page.keyboard.press("/");
+  await page.locator("[data-connections-search-input]:focus").waitFor();
+});
+
 test("Open Database keeps the label and read-only choice when retrying a missing path", async t => {
   const { page, root, sample, other, connectionManager } = await openEditor(t, { withSecondConnection: true });
   await page.locator('nav a[href="#/connections"]').click();
@@ -1563,6 +1613,7 @@ for (const resolution of ["commit", "rollback"]) {
     await resolve.waitFor();
     await page.locator('[data-transaction-switch] [data-action="close-modal"]').click();
     await resolve.waitFor({ state: "detached" });
+    assert.ok(await switchDatabase.evaluate(button => button.matches(":focus")));
     assert.deepEqual(posts, []);
     assert.equal(connectionManager.getActiveConnection().id, sample.id);
     assert.equal(queryWorker.transactionId, transactionId);
@@ -1748,6 +1799,7 @@ for (const [view, target] of [["Browse", "data"], ["SQL results", "editor"]]) {
     await review("Draft", "null");
     await page.keyboard.press("Escape");
     await preview.waitFor({ state: "detached" });
+    await page.locator(`button[form="save-${target}-row-panel-form"]:focus`).waitFor();
     assert.equal(await title.inputValue(), "Draft");
     assert.ok(await setNull.isChecked());
     await setNull.uncheck();
