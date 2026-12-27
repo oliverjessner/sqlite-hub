@@ -105,6 +105,7 @@ All app modals use the shared shell in `frontend/js/components/modal.js` through
 | `delete-chart`                       | Charts detail chart actions in `frontend/js/views/charts.js`                                                           | `openDeleteQueryChartModal()` in `frontend/js/store.js`; `open-delete-query-chart-modal` action in `frontend/js/app.js`                                                                    | `renderDeleteChartForm()`                    |
 | `delete-query-history`               | Query history detail/actions in `frontend/js/components/queryHistoryDetail.js`                                         | `openDeleteQueryHistoryModal()` in `frontend/js/store.js`; `open-delete-query-history-modal` action in `frontend/js/app.js`                                                                | `renderDeleteQueryHistoryForm()`             |
 | `clear-query-history`                | Clear Recent in the SQL Editor query history menu                                                                      | `openClearQueryHistoryModal()` in `frontend/js/store.js` opens the dialog. `frontend/js/app.js` handles `open-clear-query-history-modal`.                                                  | `renderClearQueryHistoryForm()`              |
+| `document-save-error`                | Leaving an unsaved document or switching databases after a failed save                                                 | `frontend/js/app.js` handles `retry-document-save`, `discard-document-changes` and `close-modal` for the pending navigation.                                                               | `renderDocumentSaveErrorModal()`             |
 | `delete-document`                    | Documents route actions in `frontend/js/views/documents.js`                                                            | `openDeleteDocumentModal()` in `frontend/js/store.js`; `delete-document` action in `frontend/js/app.js`                                                                                    | `renderDeleteDocumentForm()`                 |
 | `delete-api-token`                   | Settings API token actions in `frontend/js/views/settings.js`                                                          | `openDeleteSettingsApiTokenModal()` in `frontend/js/store.js`; `open-delete-api-token-modal` action in `frontend/js/app.js`                                                                | `renderDeleteApiTokenForm()`                 |
 | `document-insert-table`              | Documents editor insert menu in `frontend/js/views/documents.js`                                                       | `openDocumentInsertTableModal()` in `frontend/js/store.js`; `open-document-insert-table-modal` action in `frontend/js/app.js`                                                              | `renderDocumentInsertTableForm()`            |
@@ -126,6 +127,11 @@ All app modals use the shared shell in `frontend/js/components/modal.js` through
 
 - Keep the submitted path, label and read-only choice in the current dialog through errors. A new dialog starts with fresh values.
 - Show file errors at the path input, associate the message with the field and return focus there. Clear this feedback when typing or choosing a different file. Keep other failures at form level.
+
+## Document autosave
+
+- If saving fails before navigation, name the document and keep the draft in the editor. Focus **Keep Editing**. Closing the dialog or pressing Escape has the same effect.
+- Use **Retry** as the primary action and **Discard Changes** as the explicit destructive action. Disable all actions and closing while retrying.
 
 ## Linked charts in Documents
 

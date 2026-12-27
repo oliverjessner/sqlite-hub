@@ -106,6 +106,9 @@ import {
     skipCurrentMediaTaggingItem,
     saveCurrentQueryChartDraft,
     saveCurrentDocument,
+    hasPendingDocumentChanges,
+    prepareDocumentNavigation,
+    resolveDocumentSaveError,
     saveCurrentMediaTaggingConfig,
     selectDataRow,
     selectEditorRow,
@@ -1795,6 +1798,13 @@ async function handleDocumentMarkdownImport(fileInput) {
 
 function renderApp(state) {
     syncDocumentTitle(state);
+    if (documentAutosaveTimer !== null && (!state.documents.dirty || state.documents.saveError)) {
+        clearDocumentAutosaveTimer();
+    }
+    // Loading can finish without a markup change. Unlock the editor before
+    // the render fast path returns, including after a cancelled navigation.
+    shellRefs.view.inert = state.route.name === 'documents' &&
+        (state.documents.loading || state.documents.creating || state.documents.changing || state.connections.loading);
 
     const previousRoutePath = lastRenderedRoutePath;
     const previousRouteName = lastRenderedRouteName;
@@ -1953,8 +1963,8 @@ function renderApp(state) {
 
     if (modalChanged) {
         // Keep the original controls, including disabled values behind Set NULL, in place.
-        const returningToRow = !state.modal && !panelChanged && shellRefs.shell.inert;
-        shellRefs.shell.inert = state.modal?.kind === 'row-update-preview';
+        const returningToRow = !state.modal && !panelChanged && shellRefs.shell.inert && state.route.name !== 'documents';
+        shellRefs.shell.inert = ['row-update-preview', 'document-save-error'].includes(state.modal?.kind);
         replaceChildrenFromRenderedMarkup(shellRefs.modal, modalMarkup);
         if (returningToRow) {
             shellRefs.panel.querySelector('button[form][type="submit"]')?.focus({ preventScroll: true });
@@ -2031,8 +2041,12 @@ function renderApp(state) {
     }
 }
 
-const router = createRouter(route => {
-    setRoute(route);
+const router = createRouter(setRoute, prepareDocumentNavigation);
+
+window.addEventListener('beforeunload', event => {
+    if (!hasPendingDocumentChanges()) return;
+    event.preventDefault();
+    event.returnValue = true;
 });
 
 async function executeEditorQueryAndNavigate(historyId) {
@@ -3102,11 +3116,16 @@ async function handleAction(actionNode) {
             const documentId = String(actionNode.dataset.documentId ?? '').trim();
 
             if (documentId) {
-                clearDocumentAutosaveTimer();
                 router.navigate(`/documents/${encodeURIComponent(documentId)}`);
             }
             return;
         }
+        case 'retry-document-save':
+            resolveDocumentSaveError('retry');
+            return;
+        case 'discard-document-changes':
+            resolveDocumentSaveError('discard');
+            return;
         case 'save-document':
             clearDocumentAutosaveTimer();
             await saveCurrentDocument();
@@ -3171,7 +3190,6 @@ async function handleAction(actionNode) {
             return;
         }
         case 'delete-document':
-            clearDocumentAutosaveTimer();
             openDeleteDocumentModal();
             return;
         case 'toggle-document-pane':
@@ -4164,6 +4182,7 @@ document.addEventListener('keydown', event => {
         state.route.name === 'documents'
     ) {
         event.preventDefault();
+        if (state.modal || shellRefs.view.inert) return;
         clearDocumentAutosaveTimer();
         void saveCurrentDocument();
         return;

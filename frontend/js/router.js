@@ -121,19 +121,30 @@ export function parseHash(hash = window.location.hash) {
     }
 }
 
-export function createRouter(onRouteChange) {
+export function createRouter(onRouteChange, beforeRouteChange) {
     let lastMenuHash = '#/';
+    let navigationVersion = 0;
 
-    const handleRouteChange = () => {
-        const route = parseHash(window.location.hash);
-        const isLegacyDataRoute = /^#\/data(?:\/|#|\?|$)/.test(window.location.hash);
+    const handleRouteChange = async () => {
+        const version = ++navigationVersion;
+        const hash = window.location.hash || '#/';
+        const pending = beforeRouteChange?.();
+        if (pending) {
+            // hashchange also fires for native links and Back/Forward. Keep the
+            // draft's URL while waiting, without triggering another route load.
+            window.history.replaceState(null, '', lastMenuHash);
+            if (!await pending || version !== navigationVersion) return;
+            window.history.replaceState(null, '', hash);
+        }
+        const route = parseHash(hash);
+        const isLegacyDataRoute = /^#\/data(?:\/|#|\?|$)/.test(hash);
 
         if (isLegacyDataRoute) {
             window.history.replaceState(null, '', '#/browse');
         }
 
         if (route.name !== 'logs') {
-            lastMenuHash = isLegacyDataRoute ? '#/browse' : window.location.hash || '#/';
+            lastMenuHash = isLegacyDataRoute ? '#/browse' : hash;
         }
         onRouteChange(route);
     };

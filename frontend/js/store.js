@@ -165,6 +165,9 @@ let chartsDetailLoadVersion = 0;
 let mediaTaggingPreviewVersion = 0;
 let documentsLoadVersion = 0;
 let lastOpenDocumentId = null;
+let documentSave = null;
+let documentNavigation = null;
+let finishDocumentSaveError = null;
 let databaseDiscoveryPollTimer = null;
 
 function readStoredDataPageSize(fallback = DEFAULT_DATA_PAGE_SIZE) {
@@ -600,6 +603,8 @@ const state = {
         documentsVisible: readStoredBoolean(UI_PREFERENCE_STORAGE_KEYS.documentsVisible, true),
         editorVisible: readStoredBoolean(UI_PREFERENCE_STORAGE_KEYS.documentsEditorVisible, true),
         previewVisible: readStoredBoolean(UI_PREFERENCE_STORAGE_KEYS.documentsPreviewVisible, true),
+        creating: false,
+        changing: false,
         loading: false,
         detailLoading: false,
         saving: false,
@@ -3267,6 +3272,10 @@ function startModalSubmission() {
 }
 
 function closeModalInternal() {
+    if (state.modal?.kind === 'document-save-error') {
+        resolveDocumentSaveError('stay');
+        return;
+    }
     if (state.modal?.kind === 'transaction-switch') {
         if (!state.modal.submitting) finishTransactionSwitch?.(false);
         return;
@@ -3394,6 +3403,7 @@ export async function initializeApp() {
 }
 
 export async function setRoute(route) {
+    if (hasPendingDocumentChanges() && !await prepareDocumentNavigation()) return;
     if (state.modal?.kind === 'transaction-switch' && !state.modal.submitting) closeModalInternal();
     if (state.modal?.kind === 'row-update-preview') state.modal = null;
     const browser = state.dataBrowser;
@@ -4551,6 +4561,7 @@ async function updateDocumentMagicSnippetsOnOpen(version, document) {
     }
 
     const context = await buildDocumentMagicSnippetContext(document.content, document);
+    if (version !== routeLoadVersion) return null;
     const nextContent = updateDocumentMagicSnippets(document.content, context);
 
     if (nextContent === String(document.content ?? '')) {
@@ -5299,6 +5310,9 @@ export async function moveCurrentDocumentToFolder(folderId = null) {
 }
 
 export async function createDocument(options = {}) {
+    if (state.documents.changing || state.documents.creating || state.documents.deleting) return null;
+    if (hasPendingDocumentChanges() && !await flushDocumentChanges()) return null;
+    state.documents.creating = true;
     state.documents.saving = true;
     state.documents.saveError = null;
     emitChange();
@@ -5329,65 +5343,140 @@ export async function createDocument(options = {}) {
         }
         return null;
     } finally {
+        state.documents.creating = false;
         state.documents.saving = false;
         emitChange();
     }
 }
 
-export async function saveCurrentDocument(options = {}) {
-    const documentId = state.documents.selectedId;
-
-    if (!documentId) {
-        return null;
-    }
-
-    const submittedFilename = state.documents.draftFilename;
-    const submittedDraftContent = state.documents.draftContent;
-
-    state.documents.saving = true;
-    state.documents.saveError = null;
+async function writeDocumentDraft(options) {
+    const { selectedId, selected, draftFilename, draftContent } = state.documents;
+    const databaseKey = getConnectionIdentity(state.connections.active);
+    const version = documentsLoadVersion;
+    const isCurrent = () => version === documentsLoadVersion && selectedId === state.documents.selectedId &&
+        databaseKey === getConnectionIdentity(state.connections.active);
 
     try {
-        const latestActivityLogTimestamp = await getLatestActivityLogTimestamp(state.documents.selected?.updatedAt ?? null);
-        const databaseCreatedAt = await getDatabaseCreatedAt(state.connections.active?.createdAt ?? state.documents.selected?.createdAt ?? null);
-        const submittedContent = updateDocumentMagicSnippets(submittedDraftContent, {
-            document: state.documents.selected,
-            databaseCreatedAt,
-            latestActivityLogTimestamp,
+        let content = draftContent;
+        if (DOCUMENT_METADATA_MAGIC_SNIPPET_PATTERN.test(draftContent)) {
+            const context = await hydrateDocumentMetadataMagicSnippetContext({
+                document: selected,
+                databaseCreatedAt: state.connections.active?.createdAt ?? selected?.createdAt,
+            });
+            if (!isCurrent()) return null;
+            content = updateDocumentMagicSnippets(draftContent, context);
+        }
+        const response = await api.updateDocument(selectedId, {
+            filename: draftFilename,
+            content,
         });
-        const response = await api.updateDocument(documentId, {
-            filename: submittedFilename,
-            content: submittedContent,
-        });
-        const document = response.data ?? null;
-
-        if (document) {
-            const draftUnchanged =
-                String(state.documents.selectedId ?? '') === String(documentId) &&
-                state.documents.draftFilename === submittedFilename &&
-                state.documents.draftContent === submittedDraftContent;
-
-            upsertDocumentSummary(document);
-            if (draftUnchanged) {
-                applyCurrentDocument(document);
-            }
+        if (!isCurrent()) return null;
+        const document = response.data;
+        if (document?.id !== selectedId || typeof document.filename !== 'string' || typeof document.content !== 'string' ||
+            (response.metadata?.databaseKey && response.metadata.databaseKey !== databaseKey)) {
+            throw new Error('The server did not confirm the save for this document.');
         }
 
-        if (options.toast !== false) {
-            pushToast(`Document "${document?.filename ?? 'document'}" saved.`, 'success');
+        // Discard must restore the latest confirmed version, even if typing continued during the request.
+        upsertDocumentSummary(document);
+        state.documents.selected = document;
+        if (state.documents.draftFilename === draftFilename && state.documents.draftContent === draftContent) {
+            applyCurrentDocument(document);
+            if (options.toast !== false) pushToast(`Document "${document.filename}" saved.`, 'success');
         }
-
         return document;
     } catch (error) {
-        state.documents.saveError = normalizeError(error);
+        if (!isCurrent()) return null;
+        state.documents.saveError = { ...normalizeError(error), draft: true };
         if (options.toast !== false) {
             pushToast(state.documents.saveError.message || 'Document could not be saved.', 'alert');
         }
         return null;
-    } finally {
+    }
+}
+
+export async function saveCurrentDocument(options = {}) {
+    if (!state.documents.selectedId || state.documents.deleting || state.documents.creating) return null;
+    if (documentSave) {
+        const saved = await documentSave;
+        if (!saved || !state.documents.dirty) return saved;
+        return saveCurrentDocument(options);
+    }
+    state.documents.saving = true;
+    state.documents.saveError = null;
+    documentSave = writeDocumentDraft(options).finally(() => {
+        documentSave = null;
         state.documents.saving = false;
         emitChange();
+    });
+    return documentSave;
+}
+
+export function hasPendingDocumentChanges() {
+    return state.route.name === 'documents' && Boolean(state.documents.dirty || documentSave);
+}
+
+export function resolveDocumentSaveError(choice) {
+    // A background autosave failure offers the same recovery in the editor.
+    if (choice === 'discard' && !state.modal && !documentSave && state.documents.saveError?.draft &&
+        state.documents.dirty && !state.documents.changing) {
+        applyCurrentDocument(state.documents.selected);
+        emitChange();
+        return;
     }
+    if (state.modal?.kind !== 'document-save-error' || state.modal.submitting || !finishDocumentSaveError) return;
+    finishDocumentSaveError(choice);
+    finishDocumentSaveError = null;
+    if (choice === 'retry') startModalSubmission();
+}
+
+// Suspend the initiating operation, not just its UI. No create or connection request
+// may reach the server until the current document has been saved or explicitly discarded.
+async function flushDocumentChanges() {
+    if (state.documents.changing) return false;
+    state.documents.changing = true;
+    const previousModal = state.modal;
+    const documentId = state.documents.selectedId;
+    const databaseKey = getConnectionIdentity(state.connections.active);
+    const isCurrent = () => documentId === state.documents.selectedId &&
+        databaseKey === getConnectionIdentity(state.connections.active);
+    emitChange();
+    try {
+        while (hasPendingDocumentChanges()) {
+            const saved = await (documentSave ?? saveCurrentDocument({ toast: false }));
+            if (!isCurrent()) return false;
+            if (saved) continue;
+            const choice = await new Promise(resolve => {
+                finishDocumentSaveError = resolve;
+                openModal('document-save-error', {
+                    filename: state.documents.draftFilename || state.documents.selected?.filename,
+                    error: state.documents.saveError,
+                });
+            });
+            if (!isCurrent()) return false;
+            if (choice === 'discard') {
+                applyCurrentDocument(state.documents.selected);
+                break;
+            }
+            if (choice !== 'retry') return false;
+        }
+        return true;
+    } finally {
+        state.documents.changing = false;
+        if (state.modal?.kind === 'document-save-error') {
+            state.modal = previousModal;
+            if (previousModal) previousModal.submitting = false;
+        }
+        emitChange();
+    }
+}
+
+export function prepareDocumentNavigation() {
+    if (state.route.name !== 'documents') return null;
+    if (state.documents.creating || state.documents.deleting || state.connections.loading) return Promise.resolve(false);
+    if (!hasPendingDocumentChanges()) return null;
+    documentNavigation ??= flushDocumentChanges().finally(() => { documentNavigation = null; });
+    return documentNavigation;
 }
 
 export async function deleteCurrentDocument(options = {}) {
@@ -6428,7 +6517,8 @@ function connectionName(id) {
 // Keep the original operation suspended so only the initiating action can navigate
 // or submit its form, and only after the worker confirms the transaction ended.
 async function requestConnectionChange(send, targetName, { changesActive = true, operation = 'switch' } = {}) {
-    if (finishTransactionSwitch) return null;
+    if (finishTransactionSwitch || state.documents.changing || state.documents.creating || state.documents.deleting) return null;
+    if (hasPendingDocumentChanges() && !await flushDocumentChanges()) return null;
     if (state.connections.resolvingTransaction) throw new Error('Wait for the transaction to finish before switching.');
     const { active } = state.connections;
     if (!active || !changesActive || !state.connections.transactionId) {
@@ -9680,6 +9770,8 @@ export function sortEditorResultsByColumn(columnName) {
 }
 
 export async function refreshCurrentRoute() {
+    const pending = prepareDocumentNavigation();
+    if (pending && !await pending) return;
     await loadRouteData(state.route, { force: true });
 }
 

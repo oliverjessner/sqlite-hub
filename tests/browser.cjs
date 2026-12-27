@@ -267,6 +267,113 @@ for (const source of ["displayed", "run"]) {
   });
 }
 
+async function openDocuments(t, options) {
+  const session = await openEditor(t, options);
+  const { page, editor, sample, services } = session;
+  const create = (filename, content) => services.appStateStore.createDatabaseDocument(sample.id, { filename, content });
+  const first = create("first.md", "First document");
+  const second = create("second.md", "Second document");
+  const content = page.locator('textarea[data-bind="document-field"][data-field="content"]');
+  const secondDocument = page.locator(`[data-action="select-document"][data-document-id="${second.id}"]`);
+  const browse = page.locator('nav a[data-group="data"]');
+  async function waitForDocument(doc) {
+    await page.waitForURL(`**/#/documents/${doc.id}`);
+    await page.locator("[data-document-preview]").getByText(doc.content, { exact: true }).waitFor();
+    assert.equal(await content.inputValue(), doc.content);
+  }
+  await editor.waitFor();
+  await page.goto(new URL(`#/documents/${first.id}`, page.url()).href);
+  await waitForDocument(first);
+  async function savedContent(doc) {
+    const response = await page.request.get(new URL(`/api/documents/${doc.id}`, page.url()).href);
+    assert.equal(response.status(), 200);
+    return (await response.json()).data.content;
+  }
+  return { ...session, first, second, content, secondDocument, browse, waitForDocument, savedContent };
+}
+
+test("Documents saves immediately when selecting another document or leaving for Browse", async t => {
+  const { page, first, second, content, secondDocument, browse, waitForDocument, savedContent } = await openDocuments(t);
+  await content.fill("First edit");
+  await secondDocument.click();
+  await waitForDocument(second);
+  assert.equal(await savedContent(first), "First edit");
+
+  await content.fill("Second edit");
+  await browse.click();
+  await page.waitForURL("**/#/browse");
+  await content.waitFor({ state: "detached" });
+  assert.equal(await savedContent(second), "Second edit");
+});
+
+for (const action of ["Retry", "Discard Changes"]) {
+  test(`a document save failure keeps the draft on screen until ${action} resumes navigation`, async t => {
+    const { page, first, second, content, secondDocument, browse, waitForDocument, savedContent } = await openDocuments(t);
+    const draft = "Unsaved work";
+    const attempts = [];
+    await page.route(`**/api/documents/${first.id}`, route => {
+      if (route.request().method() !== "PATCH") return route.continue();
+      attempts.push(route.request().postDataJSON().content);
+      if (attempts.length > 1) return route.continue();
+      return route.fulfill({ status: 503, json: { success: false, message: "Document storage unavailable" } });
+    });
+
+    await content.fill(draft);
+    await (action === "Retry" ? secondDocument : browse).click();
+    const retry = page.getByRole("button", { name: /^Retry$/i });
+    const discard = page.getByRole("button", { name: /^Discard Changes$/i });
+    await retry.waitFor();
+    await discard.waitFor();
+    await page.waitForURL(`**/#/documents/${first.id}`);
+    assert.equal(await content.inputValue(), draft);
+    assert.equal(await page.locator('[data-document-save-state="saved"]').count(), 0);
+    assert.equal(await savedContent(first), first.content);
+    assert.deepEqual(attempts, [draft]);
+
+    if (action === "Retry") {
+      await retry.click();
+      await waitForDocument(second);
+      assert.deepEqual(attempts, [draft, draft]);
+      assert.equal(await savedContent(first), draft);
+    } else {
+      await discard.click();
+      await page.waitForURL("**/#/browse");
+      await content.waitFor({ state: "detached" });
+      assert.deepEqual(attempts, [draft]);
+      assert.equal(await savedContent(first), first.content);
+    }
+  });
+}
+
+test("Escape cancels navigation after a save error and the document stays editable", async t => {
+  const { page, first, content, browse, savedContent } = await openDocuments(t);
+  await page.route(`**/api/documents/${first.id}`, route =>
+    route.fulfill({ status: 503, json: { success: false, message: "Disk full" } }), { times: 1 });
+  await content.fill("Keep me");
+  await browse.click();
+  await page.locator("[data-document-save-error]").waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator("[data-document-save-error]").waitFor({ state: "detached" });
+  assert.equal(await content.inputValue(), "Keep me");
+  await content.press("End");
+  await content.pressSequentially(" here");
+  assert.equal(await content.inputValue(), "Keep me here");
+  await browse.click();
+  await content.waitFor({ state: "detached" });
+  assert.equal(await savedContent(first), "Keep me here");
+});
+
+test("the sidebar database switch saves a pending document in its original database", async t => {
+  const { page, first, content, services, sample, other, connectionManager } =
+    await openDocuments(t, { withSecondConnection: true });
+  await content.fill("Belongs to sample");
+  await page.locator(".sidebar-db-picker summary").click();
+  await page.locator(`.sidebar-db-picker [data-connection-id="${other.id}"]`).click();
+  await page.waitForURL("**/#/overview");
+  assert.equal(connectionManager.getActiveConnection().id, other.id);
+  assert.equal(services.appStateStore.getDatabaseDocument(sample.id, first.id).content, "Belongs to sample");
+});
+
 async function seedLinkedCharts({ page, sample, root, services }) {
   const { appStateStore, chartImageService } = services;
   assert.equal(chartImageService.publicRoot, path.resolve(root, "public"));

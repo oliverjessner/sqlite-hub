@@ -1928,6 +1928,40 @@ function renderClearQueryHistoryForm(modal) {
     });
 }
 
+function renderDocumentSaveErrorModal(modal) {
+    if (modal.kind !== 'document-save-error') return '';
+
+    const disabled = modal.submitting ? 'disabled' : '';
+    return `
+      <div class="space-y-5" data-document-save-error>
+        <p class="break-words text-sm leading-7 text-on-surface">
+          Your draft of <strong>${escapeHtml(modal.filename || 'this document')}</strong> is still in the editor.
+        </p>
+        ${modal.submitting
+            ? '<p class="text-sm text-on-surface-variant" role="status">Saving your changes...</p>'
+            : `
+              <div class="break-words" role="alert">${renderError(modal.error)}</div>
+              <p class="text-sm leading-6 text-on-surface-variant">
+                Retry to save before continuing. If you discard changes, you’ll lose your unsaved edits.
+              </p>
+            `
+        }
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-2">
+          <button class="standard-button" data-action="close-modal" type="button" autofocus ${disabled}>
+            Keep Editing
+          </button>
+          <button class="delete-button" data-action="discard-document-changes" type="button" ${disabled}>
+            <span class="material-symbols-outlined text-sm" aria-hidden="true">delete</span>
+            Discard Changes
+          </button>
+          <button class="signature-button" data-action="retry-document-save" type="button" ${disabled}>
+            Retry
+          </button>
+        </div>
+      </div>
+    `;
+}
+
 function renderDeleteDocumentForm(modal) {
     return [
         '<form class="space-y-5" data-form="delete-document-confirm"><div class="space-y-3">',
@@ -2946,6 +2980,11 @@ export function renderModal(state) {
             title: 'Clear Recent',
             body: renderClearQueryHistoryForm(modal),
         },
+        'document-save-error': {
+            eyebrow: 'Documents // Autosave',
+            title: modal.submitting ? 'Saving document' : 'Save failed',
+            body: renderDocumentSaveErrorModal(modal),
+        },
         'delete-document': {
             eyebrow: 'Documents // Confirm deletion',
             title: 'Delete Document',
@@ -3014,6 +3053,7 @@ export function renderModal(state) {
         return '';
     }
 
+    const closeDisabled = modal.submitting && ['transaction-switch', 'row-update-preview', 'document-save-error'].includes(modal.kind);
     const modalBodyClass =
         modal.kind === 'generate-data' || modal.kind === 'database-discovery'
             ? 'app-modal-body app-modal-body--no-scroll px-6 py-6'
@@ -3047,7 +3087,7 @@ export function renderModal(state) {
             class="control-icon-button border border-outline-variant/20 text-on-surface-variant hover:bg-surface-container-highest hover:text-primary-container"
             data-action="close-modal"
             type="button"
-            ${modal.submitting && (modal.kind === 'transaction-switch' || modal.kind === 'row-update-preview') ? 'disabled' : ''}
+            ${closeDisabled ? 'disabled' : ''}
           >
             <span class="material-symbols-outlined">close</span>
           </button>
