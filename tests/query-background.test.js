@@ -38,6 +38,28 @@ async function fixture(t) {
   return { store, requests };
 }
 
+test("compact history is temporary on navigation and reveals the editor when running a query", async t => {
+  const { store, requests } = await fixture(t);
+  const { renderEditorView } = await import("../frontend/js/views/editor.js");
+  store.setQueryHistoryCompact(true);
+  store.setQueryHistoryPanelVisibility(true);
+  const { main } = renderEditorView(store.getState());
+  assert.match(main, /Back to Editor/);
+  assert.doesNotMatch(main, /data-bind="current-query"|data-action="execute-query"/);
+  await store.setRoute({ name: "documents", path: "/documents", params: {} });
+  await store.setRoute({ name: "editor", path: "/editor", params: {} });
+  assert.equal(store.getState().editor.historyPanelVisible, false);
+  assert.equal(store.getState().editor.sqlText, "SELECT 1");
+  assert.equal(requests.length, 0);
+  store.setQueryHistoryPanelVisibility(true);
+  const running = store.runQueryHistoryItem(1);
+  assert.equal(store.getState().editor.historyPanelVisible, false);
+  assert.match(renderEditorView(store.getState()).main, /data-bind="current-query"/);
+  assert.equal(requests[0].sql, "SELECT 2");
+  requests[0].finish();
+  assert.equal(await running, true);
+});
+
 test("pending SQL blocks duplicate runs without blocking navigation or erasing a document draft", async t => {
   const { store, requests } = await fixture(t);
   const { renderEditorView } = await import("../frontend/js/views/editor.js");

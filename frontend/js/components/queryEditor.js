@@ -134,12 +134,12 @@ export function renderQueryEditor({
   const right = `
     <button
       class="${secondaryButtonClass} panel-toggle-button ${historyVisible ? "" : "is-active"}"
-      aria-pressed="${historyVisible ? "false" : "true"}"
+      aria-expanded="${historyVisible ? "true" : "false"}"
       data-action="toggle-query-history-panel"
       data-next-value="${historyVisible ? "false" : "true"}"
       type="button"
     >
-      <span class="material-symbols-outlined text-sm">${historyVisible ? "visibility_off" : "visibility"}</span>
+      <span class="material-symbols-outlined text-sm" aria-hidden="true">${historyVisible ? "visibility_off" : "visibility"}</span>
       ${historyVisible ? "Hide History" : "Show History"}
     </button>
   `;

@@ -1,5 +1,6 @@
 # v4.0.0
 
+- **Query History** starts closed in narrow SQL Editor windows. Use **Back to Editor** or Escape to return to your draft and selection. Wide windows keep their saved history setting.
 - **Browse** and **Sheets** now reopen the selected table after a reload. Table links ask before switching databases and flag missing tables. Existing `#/data/…` links still work.
 - Open **Overview** and **Backups** directly below the active database in the sidebar. In Overview, click any **Top Tables** row or press Enter on the table name to open it in Browse.
 - Sidebar arrows expand and collapse groups without leaving the current view. Group names still open the last page you visited. Use Enter or Space on the arrow, Tab to reach the links and Escape to close the group.

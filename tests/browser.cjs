@@ -384,6 +384,130 @@ test("the SQL editor preserves drafts and history on reload and shows committed 
   assert.equal(await editor.inputValue(), draft);
 });
 
+const compactEditorSize = { width: 1024, height: 768 };
+const showHistory = '[data-action="toggle-query-history-panel"][data-next-value="true"]';
+
+test("compact query history returns focus to the draft with Back to Editor or Escape", async t => {
+  const { page, editor, results } = await openEditor(t, {
+    beforeOpen: page => page.setViewportSize(compactEditorSize),
+  });
+  const show = page.locator(showHistory);
+  const search = page.locator('[data-bind="query-history-search"]');
+  const draft = "SELECT 42 AS answer;";
+  async function checkEditor() {
+    await search.waitFor({ state: "hidden" });
+    await page.locator('textarea[data-bind="current-query"]:focus').waitFor();
+    assert.equal(await editor.inputValue(), draft);
+    assert.deepEqual(await editor.evaluate(input => [input.selectionStart, input.selectionEnd]), [7, 9]);
+  }
+
+  await show.waitFor();
+  assert.equal(await search.isVisible(), false);
+  await editor.fill(draft);
+  await editor.evaluate(input => input.setSelectionRange(7, 9));
+  await show.click();
+  await search.waitFor();
+  assert.equal(await editor.isVisible(), false);
+  await page.getByRole("button", { name: "Back to Editor", exact: true }).click();
+  await checkEditor();
+
+  await show.click();
+  await search.fill("answer");
+  assert.equal(await search.inputValue(), "answer");
+  await page.keyboard.press("Escape");
+  await search.waitFor();
+  assert.equal(await search.inputValue(), "");
+  await page.keyboard.press("Escape");
+  await checkEditor();
+  await editor.click();
+  const [response] = await Promise.all([
+    waitForSuccessfulPost(page, "/api/sql/execute"),
+    page.locator('[data-action="execute-query"]').click(),
+  ]);
+  assert.equal(response.request().postDataJSON().sql, draft);
+  await page.locator('[data-action="execute-query"]:enabled').waitFor();
+  await results.click();
+  await page.getByRole("cell", { name: "42", exact: true }).waitFor();
+
+  await show.click();
+  await page.locator('.query-history-actions-menu summary').click();
+  await page.keyboard.press("Escape");
+  await search.waitFor();
+  assert.equal(await page.locator(".query-history-actions-menu[open]").count(), 0);
+  await page.locator('.query-history-item-hit').first().click();
+  const notes = page.locator('[data-form="save-query-history-notes"] textarea');
+  await notes.waitFor();
+  await page.keyboard.press("Escape");
+  await notes.waitFor({ state: "hidden" });
+  await search.waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator('textarea[data-bind="current-query"]:focus').waitFor();
+  await page.getByRole("cell", { name: "42", exact: true }).waitFor();
+});
+
+test("compact history starts closed on resize and reload without changing the desktop preference", async t => {
+  const { page } = await openEditor(t);
+  const wide = page.viewportSize();
+  const show = page.locator(showHistory);
+  const hide = page.locator('.query-editor-toolbar [data-action="toggle-query-history-panel"][data-next-value="false"]');
+  const search = page.locator('[data-bind="query-history-search"]');
+  async function checkClosed() {
+    await show.waitFor();
+    await search.waitFor({ state: "hidden" });
+  }
+
+  await hide.click();
+  await show.click();
+  await search.waitFor();
+  await page.setViewportSize(compactEditorSize);
+  await checkClosed();
+  await show.click();
+  await page.getByRole("button", { name: "Back to Editor", exact: true }).click();
+  await checkClosed();
+  await page.setViewportSize(wide);
+  await search.waitFor();
+
+  await page.setViewportSize(compactEditorSize);
+  await show.click();
+  await search.waitFor();
+  await page.reload();
+  await checkClosed();
+  await page.setViewportSize(wide);
+  await search.waitFor();
+
+  await hide.click();
+  await checkClosed();
+  await page.setViewportSize(compactEditorSize);
+  await show.click();
+  await page.getByRole("button", { name: "Back to Editor", exact: true }).waitFor();
+  await page.setViewportSize(wide);
+  await checkClosed();
+  await page.reload();
+  await checkClosed();
+});
+
+test("resizing preserves history notes and reopening a query reveals a collapsed SQL editor", async t => {
+  const { page, editor, execute } = await openEditor(t);
+  const sql = "SELECT 12 AS total;";
+  await execute(sql);
+  await page.locator('[data-action="execute-query"]:enabled').waitFor();
+  await page.locator('.query-history-item-hit').first().click();
+  const notes = page.locator('[data-form="save-query-history-notes"] textarea');
+  await notes.fill("Unsaved note");
+  await page.setViewportSize(compactEditorSize);
+  await page.locator(showHistory).waitFor();
+  assert.equal(await notes.inputValue(), "Unsaved note");
+  await page.locator('[data-action="clear-query-history-selection"]').click();
+  await editor.fill("SELECT 24;");
+  await page.locator('[data-action="toggle-editor-panel"]').click();
+  await editor.waitFor({ state: "hidden" });
+  await page.locator(showHistory).click();
+  await page.locator('.query-history-panel [data-action="open-query-history"]').first().click();
+  await page.locator('textarea[data-bind="current-query"]:focus').waitFor();
+  assert.equal(await editor.inputValue(), sql);
+  assert.equal(await page.locator('.query-history-panel').count(), 0);
+});
+
 test("the Workspace arrow toggles without navigation and its link reopens the last child", async t => {
   const { page, editor } = await openEditor(t);
   const draft = "SELECT title FROM notes;";

@@ -156,6 +156,7 @@ All app modals use the shared shell in `frontend/js/components/modal.js` through
 
 ## SQL Editor tabs
 
+- Below the editor’s two-column breakpoint (80rem), open Query History on demand. **Back to Editor** and Escape return focus to the SQL draft and restore its selection. Clear a filled search or close a nested menu or detail drawer first on Escape. Keep the wide layout preference separate.
 - Save SQL tabs in the browser per connection and database file path. Restore the SQL, titles, origins and active tab. Never restore results or run SQL automatically.
 - **Open Table** uses an empty tab or creates a new one. Recover a legacy draft once on the first active database as **Recovered draft** with the origin **Check database**.
 - If saving fails, remind users to copy their SQL before reloading or closing the page. Keep the warning visible when the editor is collapsed.
