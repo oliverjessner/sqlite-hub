@@ -14,7 +14,7 @@ export function renderStatusBar(state) {
           ${
             active
               ? `ACTIVE_DB // ${escapeHtml(active.label)}`
-              : "NO_ACTIVE_DATABASE // CONNECT_SQLITE_FILE"
+              : "NO_ACTIVE_DATABASE // OPEN DATABASE"
           }
         </span>
         <div class="status-bar-dot"></div>

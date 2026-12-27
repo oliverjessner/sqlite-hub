@@ -17,7 +17,7 @@ function renderMissingDatabase() {
         No Active SQLite Database
       </p>
       <p class="mt-3 max-w-xl text-sm leading-7 text-on-surface-variant/65">
-        Connect a local SQLite database before executing statements or exporting query results.
+        Open a local SQLite database before executing statements or exporting query results.
       </p>
     </div>
   `;

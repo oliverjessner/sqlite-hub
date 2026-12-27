@@ -14,7 +14,7 @@ test.before(async () => {
 });
 test.after(() => browser?.close());
 
-async function openEditor(t, { withSecondConnection = false, beforeOpen } = {}) {
+async function openEditor(t, { withSecondConnection = false, beforeOpen, sampleFile = "sample.db" } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "sqlite-hub-browser-"));
   const errors = [];
   let runtime, server, page;
@@ -29,7 +29,7 @@ async function openEditor(t, { withSecondConnection = false, beforeOpen } = {}) 
   runtime = createRuntime({ appStateDbPath: path.join(root, "state.db") });
   const { connectionManager, queryWorker } = runtime.services;
   const sample = connectionManager.createConnection({
-    filePath: path.join(root, "sample.db"),
+    filePath: path.join(root, sampleFile),
     initialize: db => db.exec("CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT UNIQUE)"),
   });
   const other = withSecondConnection && connectionManager.createConnection({
@@ -925,6 +925,68 @@ test("Query and Browse exports warn while the editor has uncommitted changes", a
   await page.locator('[data-action="open-query-export-modal"]').click();
   await cancel.waitFor();
   assert.equal(await warning.count(), 0);
+});
+
+test("the landing page shows the active file and opens all database dialogs on a narrow screen", async t => {
+  const { page, editor, sample, root } = await openEditor(t, {
+    sampleFile: "projects/customer-reports/annual-finances/archives/sample.db",
+  });
+  const discovery = [];
+  await page.route("**/api/connections/discovery/**", route => {
+    const request = route.request();
+    const { pathname } = new URL(request.url());
+    discovery.push(`${request.method()} ${pathname}`);
+    if (pathname !== "/api/connections/discovery/locations") return route.abort();
+    return route.fulfill({ json: { success: true, data: [{ key: "fixture", label: "Test folder", path: root }] } });
+  });
+  await editor.waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('.top-nav-brand[href="#/"]').click();
+  const active = page.locator('[data-landing-database="active"]');
+  await active.getByText(sample.path, { exact: true }).waitFor();
+  assert.match(await active.innerText(), /read[\s\/_&-]+write/i);
+
+  const modal = page.locator("#modal-root");
+  const heading = modal.locator("h2");
+  for (const [label, action, content] of [
+    ["Open Database", '[data-modal="open-connection"]', '[data-form="open-connection"]'],
+    ["Create Database", '[data-modal="create-connection"]', '[data-form="create-connection"]'],
+    ["Find Installed Databases", '[data-action="open-database-discovery"]', '[data-location-key="fixture"]'],
+  ]) {
+    const button = page.locator(`.landing-view button${action}`).filter({ hasText: label });
+    await button.scrollIntoViewIfNeeded();
+    const box = await button.boundingBox();
+    assert.ok(box && box.x >= 0 && box.x + box.width <= page.viewportSize().width, label);
+    await button.click();
+    await modal.locator(content).waitFor({ state: "attached" });
+    await heading.waitFor();
+    assert.equal((await heading.textContent()).trim(), label);
+    await page.keyboard.press("Escape");
+    await heading.waitFor({ state: "detached" });
+  }
+  assert.deepEqual(discovery, ["GET /api/connections/discovery/locations"]);
+});
+
+test("the landing page reopens the last used file in its saved mode after another file was discovered", async t => {
+  const { page, editor, sample, other, connectionManager } = await openEditor(t, { withSecondConnection: true });
+  await editor.waitFor();
+  connectionManager.openConnection({ filePath: sample.path, readOnly: true });
+  connectionManager.selectActiveConnection(other.id);
+  connectionManager.removeRecentConnection(other.id);
+  connectionManager.rememberConnection({ filePath: other.path, makeActive: false, readOnly: true });
+  assert.equal(connectionManager.getActiveConnection(), null);
+
+  await page.locator('.top-nav-brand[href="#/"]').click();
+  const recent = page.locator('[data-landing-database="last-opened"]');
+  await recent.getByText(sample.path, { exact: true }).waitFor();
+  assert.match(await recent.innerText(), /read-only/i);
+  await Promise.all([
+    waitForSuccessfulPost(page, "/api/connections/select-active"),
+    recent.getByRole("button", { name: "Reopen" }).click(),
+  ]);
+  await page.waitForURL("**/#/overview");
+  assert.equal(connectionManager.getActiveConnection().id, sample.id);
+  assert.equal(connectionManager.getActiveDatabase().readonly, true);
 });
 
 test("Open Database keeps the label and read-only choice when retrying a missing path", async t => {
