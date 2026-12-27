@@ -37,7 +37,7 @@ async function fixture(t) {
     return payload.success ? payload.data : payload.error;
   }
 
-  const { connectionManager, overviewService } = await start();
+  const { connectionManager, overviewService, backupService } = await start();
   const sample = connectionManager.createConnection({
     filePath: path.join(root, "sample.db"),
     initialize: db => db.exec(`
@@ -46,7 +46,7 @@ async function fixture(t) {
       INSERT INTO notes (title) VALUES ('One'), ('Two');
     `),
   });
-  return { api, root, sample, connectionManager, overviewService, start, stop };
+  return { api, root, sample, connectionManager, overviewService, backupService, start, stop };
 }
 
 test("overview GETs skip checks and load table statistics only on request", async t => {
@@ -127,8 +127,9 @@ test("a read-only integrity check survives restart but not replacement at the sa
   assert.equal(replaced.integrity, null);
 });
 
-test("database status responds while a real integrity worker waits for the database", async t => {
-  const { api, sample, connectionManager, overviewService } = await fixture(t);
+test("status stays responsive and restore waits for the integrity reader to release the file", async t => {
+  const { api, sample, connectionManager, overviewService, backupService } = await fixture(t);
+  const backup = await backupService.createActiveBackup({ name: "Original" });
   const { overviewId } = await api("overview");
   const db = connectionManager.getActiveDatabase();
   // Hold a DELETE-mode lock until the foreground HTTP requests finish, regardless of worker startup speed.
@@ -144,9 +145,13 @@ test("database status responds while a real integrity worker waits for the datab
     assert.equal((await api("status")).activeConnection.id, sample.id);
     assert.equal((await api("overview")).checking, true);
     assert.equal(overviewService.jobs.get("integrity")?.worker, worker);
+    await assert.rejects(backupService.restoreBackup(backup.id), { code: "SQLITE_BUSY", statusCode: 423 });
+    assert.equal(db.open, true);
   } finally {
     db.exec("ROLLBACK");
   }
   assert.equal((await pending).integrity.ok, true);
   assert.equal((await api("overview")).checking, false);
+  await backupService.restoreBackup(backup.id);
+  assert.equal((await api("overview")).integrity, null);
 });

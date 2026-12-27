@@ -120,6 +120,7 @@ class ConnectionManager extends EventEmitter {
     // Also covers selectActiveConnection and importing into a different database.
     if (this.current) this.assertCanSwitch?.();
     const resolvedPath = validateSqlitePath(filePath, { mustExist: true });
+    const fileId = getDatabaseFileId(resolvedPath);
     const db = this.openRawDatabase(resolvedPath, {
       fileMustExist: true,
       readOnly,
@@ -127,9 +128,10 @@ class ConnectionManager extends EventEmitter {
 
     // Keep the old handle (including the editor session) until persistence succeeds.
     let connection;
-    let fileId;
     try {
-      fileId = getDatabaseFileId(resolvedPath);
+      if (getDatabaseFileId(resolvedPath) !== fileId) {
+        throw new ConflictError("The file changed while opening the database. Please reopen it.");
+      }
       const options = { id, label, readOnly };
       if (logoPath !== undefined) options.logoPath = logoPath;
       connection = this.buildConnectionRecord(resolvedPath, options);

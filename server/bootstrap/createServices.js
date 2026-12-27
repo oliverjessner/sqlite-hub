@@ -16,6 +16,7 @@ const { TableDesignerService } = require("../services/sqlite/tableDesignerServic
 
 function createServices({ appStateStore, connectionManager }) {
   const queryWorker = new QueryWorker({ connectionManager, appStateStore });
+  const overviewService = new OverviewService({ connectionManager });
 
   return {
     appStateStore,
@@ -23,7 +24,7 @@ function createServices({ appStateStore, connectionManager }) {
     queryWorker,
     sqlExecutor: queryWorker,
     apiTokenService: new ApiTokenService({ appStateStore }),
-    backupService: new BackupService({ connectionManager, appStateStore, queryWorker }),
+    backupService: new BackupService({ connectionManager, appStateStore, queryWorker, overviewService }),
     chartImageService: new ChartImageService(path.join(appStateStore.stateDirectory, "public")),
     databaseCommandService: new DatabaseCommandService({ appStateStore }),
     databaseDiscoveryService: new DatabaseDiscoveryService({ connectionManager }),
@@ -32,7 +33,7 @@ function createServices({ appStateStore, connectionManager }) {
     importService: new ImportService({ connectionManager }),
     mediaTaggingService: new MediaTaggingService({ connectionManager, appStateStore }),
     nativeFileDialogService: new NativeFileDialogService(),
-    overviewService: new OverviewService({ connectionManager }),
+    overviewService,
     structureService: new StructureService({ connectionManager, appStateStore }),
     tableDesignerService: new TableDesignerService({ connectionManager }),
     textToStructService: new TextToStructService(),

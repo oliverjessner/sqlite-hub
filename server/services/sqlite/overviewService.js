@@ -3,7 +3,7 @@ const path = require("path");
 const { execFile } = require("child_process");
 const { promisify } = require("util");
 const { Worker } = require("node:worker_threads");
-const { AppError, ConflictError, DatabaseRequiredError, ValidationError } = require("../../utils/errors");
+const { AppError, BusyError, ConflictError, DatabaseRequiredError, ValidationError } = require("../../utils/errors");
 const { getDatabaseFileId, getFileMetadata } = require("../../utils/fileValidation");
 const { getOverviewDetails } = require("./overviewDetails");
 
@@ -34,7 +34,11 @@ class OverviewService {
   }
 
   get busy() {
-    return this.jobs.size > 0;
+    return this.isReading(this.connectionManager.activeSession?.fileId);
+  }
+
+  isReading(fileId) {
+    return [...this.jobs.values()].some(job => job.fileId === fileId);
   }
 
   async close() {
@@ -49,21 +53,23 @@ class OverviewService {
     }
   }
 
-  getStorageInfo(db, active, { noWait = false } = {}) {
-    const timeout = noWait ? this.safePragmaValue(db, "busy_timeout") : null;
-    let sqlite;
+  // Synchronous metadata reads must not stall every HTTP request behind an external writer.
+  withoutBusyWait(db, read) {
+    const timeout = this.safePragmaValue(db, "busy_timeout");
     try {
-      // Status runs synchronously on the shared foreground connection.
       if (timeout > 0) this.safePragmaValue(db, "busy_timeout = 0");
-      sqlite = {
-        journalMode: this.safePragmaValue(db, "journal_mode"),
-        pageSize: this.safePragmaValue(db, "page_size"),
-        pageCount: this.safePragmaValue(db, "page_count"),
-      };
+      return read();
     } finally {
       if (timeout > 0) this.safePragmaValue(db, `busy_timeout = ${timeout}`);
     }
+  }
 
+  getStorageInfo(db, active) {
+    const sqlite = {
+      journalMode: this.safePragmaValue(db, "journal_mode"),
+      pageSize: this.safePragmaValue(db, "page_size"),
+      pageCount: this.safePragmaValue(db, "page_count"),
+    };
     const metadata = readDatabaseFile(active.path);
     const { pageSize, pageCount } = sqlite;
     return {
@@ -83,6 +89,12 @@ class OverviewService {
   getMetadata() {
     const active = this.connectionManager.getActiveConnection();
     const db = this.connectionManager.getActiveDatabase();
+    const session = this.connectionManager.activeSession;
+    if (session) this.requireSession(session.id, active);
+    return this.withoutBusyWait(db, () => this.readMetadata(db, active));
+  }
+
+  readMetadata(db, active) {
     const storage = this.getStorageInfo(db, active);
     const foreignKeys = this.safePragmaValue(db, "foreign_keys");
     const counts = { tables: 0, views: 0, indexes: 0, triggers: 0 };
@@ -127,7 +139,6 @@ class OverviewService {
   getSummary() {
     const metadata = this.getMetadata();
     const { id, fileId } = this.connectionManager.activeSession;
-    this.requireSession(id);
     return {
       ...metadata,
       overviewId: id,
@@ -136,10 +147,9 @@ class OverviewService {
     };
   }
 
-  requireSession(overviewId) {
+  requireSession(overviewId, active = this.connectionManager.getActiveConnection()) {
     if (!overviewId || typeof overviewId !== "string") throw new ValidationError("An overview ID is required.");
     const session = this.connectionManager.activeSession;
-    const active = this.connectionManager.getActiveConnection();
     if (!active || session?.id !== overviewId || getDatabaseFileId(active.path) !== session.fileId) {
       throw new ConflictError("The database changed. Reopen the overview before continuing.", {
         code: "OVERVIEW_CHANGED",
@@ -155,6 +165,9 @@ class OverviewService {
     const running = this.jobs.get(operation);
     if (running) {
       if (running.overviewId === overviewId) return running.promise;
+      if (operation === "integrity") {
+        throw new BusyError("An integrity check is still running for another database. Try again shortly.");
+      }
       await running.promise.catch(() => {});
       return this.read(overviewId, operation);
     }
@@ -175,7 +188,7 @@ class OverviewService {
       this.connectionManager.appStateStore.saveIntegrityCheck(target.connectionId, target.fileId, result);
       return { overviewId, integrity: result };
     }).finally(() => this.jobs.delete(operation));
-    this.jobs.set(operation, { overviewId, worker, promise });
+    this.jobs.set(operation, { overviewId, fileId: target.fileId, worker, promise });
     return promise;
   }
 
@@ -192,7 +205,7 @@ class OverviewService {
     if (!active) return { connected: false, activeConnection: null, readOnly: false };
 
     const db = this.connectionManager.getActiveDatabase();
-    const { connection, ...storage } = this.getStorageInfo(db, active, { noWait: true });
+    const { connection, ...storage } = this.withoutBusyWait(db, () => this.getStorageInfo(db, active));
     return {
       connected: true,
       activeConnection: connection,
