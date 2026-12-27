@@ -437,7 +437,7 @@ export function renderTableDesignerEditor(state) {
               class="standard-button"
               data-action="save-table-designer"
               data-table-designer-save-button
-              ${draft.canSave ? "" : "disabled"}
+              ${draft.canSave && !state.tableDesigner.saving ? "" : "disabled"}
               type="button"
             >
               ${escapeHtml(saveLabel)}

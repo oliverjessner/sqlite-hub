@@ -73,6 +73,14 @@ function renderWorkspaceToolbar(state) {
           <span class="material-symbols-outlined">${tablesVisible ? "visibility_off" : "visibility"}</span>
           ${tablesVisible ? "Hide Tables" : "Show Tables"}
         </button>
+        <button
+          class="standard-button"
+          data-action="discard-table-draft"
+          ${state.tableDesigner.hasDraft && !state.tableDesigner.saving ? "" : "disabled"}
+          type="button"
+        >
+          Discard Draft
+        </button>
       </div>
       <div class="table-designer-workspace__toolbar-right">
         ${renderWorkspaceOpenDropdown({
@@ -112,11 +120,10 @@ function renderWorkspaceToolbar(state) {
         />
         <button
           class="signature-button"
-          data-action="navigate"
-          data-to="/table-designer/new"
+          data-action="new-table-designer"
           type="button"
         >
-          + New Table
+          ${state.tableDesigner.hasNewDraft && state.tableDesigner.draft?.mode !== "create" ? "Resume Draft" : "+ New Table"}
         </button>
       </div>
     </div>

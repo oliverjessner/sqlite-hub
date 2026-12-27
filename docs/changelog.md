@@ -1,5 +1,6 @@
 # v4.0.0
 
+- Table Designer keeps unsaved changes for each database and table while you navigate in the same tab. Imported rows, column settings and the SQL preview stay available. Replacing or discarding a draft requires confirmation.
 - Documents saves pending edits before you switch documents, views or databases. If saving fails, the draft stays open so you can **Retry**, **Keep Editing** or **Discard Changes**.
 - In Browse and SQL results, **Review Changes** opens the Row Editor preview. **Back to Edit** and Escape keep your edits, including empty text and **Set NULL** choices. Only **Apply Changes** writes to the database.
 - **Open Database** keeps the path, label and read-only choice after a failed attempt. File errors appear next to the path field, which regains focus for correction.

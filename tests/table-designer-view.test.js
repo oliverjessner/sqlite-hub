@@ -279,3 +279,37 @@ test("table designer constraints drawer shows column-aware create presets", asyn
   assert.match(panel, /CHECK/);
   assert.doesNotMatch(panel, /Non Empty/);
 });
+
+async function renderDiscardDraft(options) {
+  const { getState } = await import("../frontend/js/store.js");
+  const { renderModal } = await import("../frontend/js/components/modal.js");
+  const state = getState();
+  state.modal = { kind: "discard-table-draft", ...options };
+  return renderModal(state);
+}
+
+test("discard confirmation focuses Keep Draft and explains the scope for an unnamed draft", async () => {
+  const html = await renderDiscardDraft({ tableName: "", importRowCount: 0 });
+  assert.match(html, /data-discard-table-draft/);
+  assert.match(html, /Discard Draft\?/);
+  assert.match(html, /only your unsaved changes to <strong>Unnamed table<\/strong>/);
+  assert.match(html, /The database will remain unchanged/);
+  assert.doesNotMatch(html, /imported row|open a new draft/);
+  assert.match(html, /class="standard-button"[^>]*data-action="close-modal"[^>]*autofocus[^>]*>Keep Draft</);
+  assert.match(html, /class="delete-button"[^>]*data-action="confirm-discard-table-draft"[^>]*>\s*<span[^>]*>delete<\/span>\s*Discard Draft/);
+});
+
+test("replacement confirmation identifies both drafts and counts the imported rows at risk", async () => {
+  const html = await renderDiscardDraft({
+    tableName: "Orders <A>",
+    replacementName: "Orders <B> & C",
+    importRowCount: 1234,
+  });
+  assert.match(html, /Replace Draft\?/);
+  assert.match(html, /Orders &lt;A&gt;<\/strong>, including 1,234 imported rows/);
+  assert.match(html, /will open a new draft for <strong>Orders &lt;B&gt; &amp; C<\/strong>/);
+  assert.doesNotMatch(html, /<A>|<B>/);
+  assert.match(html, /The database will remain unchanged/);
+  const single = await renderDiscardDraft({ tableName: "Orders", importRowCount: 1 });
+  assert.match(single, /including 1 imported row\./);
+});
