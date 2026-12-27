@@ -142,6 +142,12 @@ All app modals use the shared shell in `frontend/js/components/modal.js` through
 - Before deleting a chart, deleting a query or clearing recent history, show the number of charts and distinct documents affected. List each affected document by filename and explain when its images will need relinking.
 - Keep the destructive action disabled until the impact check succeeds and during submission. Show a neutral count when no documents are affected.
 
+## SQL Editor tabs
+
+- Save SQL tabs in the browser per connection and database file path. Restore the SQL, titles, origins and active tab. Never restore results or run SQL automatically.
+- **Open Table** uses an empty tab or creates a new one. Recover a legacy draft once on the first active database as **Recovered draft** with the origin **Check database**.
+- If saving fails, remind users to copy their SQL before reloading or closing the page. Keep the warning visible when the editor is collapsed.
+
 ## SQL query export
 
 - Keep the `Query modified` indicator with the result tabs so it stays visible when the editor is collapsed.

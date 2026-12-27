@@ -110,7 +110,9 @@ test("SQL confirmation only runs the reviewed draft and releases the modal befor
   await store.selectConnection("two");
   assert.equal(await store.submitBackupSafetyChoice("continue"), false);
   assert.equal(requests.length, 0);
+  assert.equal(store.getState().editor.sqlText, "");
 
+  store.setCurrentQuery("CREATE TABLE second_db (id INTEGER)");
   await store.executeCurrentQuery();
   const pending = store.submitBackupSafetyChoice("continue");
   assert.equal(store.getState().modal, null);

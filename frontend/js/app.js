@@ -114,6 +114,8 @@ import {
     selectEditorRow,
     selectConnection,
     selectEditorQueryTab,
+    openSqlInEditorTab,
+    flushEditorTabs,
     selectQueryHistoryItem,
     selectStructureEntry,
     setDocumentsSearchQuery,
@@ -1998,6 +2000,11 @@ function renderApp(state) {
         });
     }
 
+    if (mainChanged && !mainPatched && (state.route.name === 'editor' || state.route.name === 'editorResults')) {
+        shellRefs.view.querySelector('[data-action="select-editor-query-tab"][aria-selected="true"]')
+            ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+
     if (pendingQueryEditorFocus && (state.route.name === 'editor' || state.route.name === 'editorResults')) {
         if (focusQueryEditorInput()) {
             pendingQueryEditorFocus = false;
@@ -2050,8 +2057,13 @@ function renderApp(state) {
 
 const router = createRouter(setRoute, prepareDocumentNavigation);
 
+document.addEventListener('visibilitychange', () => {
+    if (document.hidden) flushEditorTabs();
+});
+window.addEventListener('pagehide', flushEditorTabs);
 window.addEventListener('beforeunload', event => {
-    if (!hasPendingDocumentChanges() && !hasUnsavedTableDrafts()) return;
+    const tabsSaved = flushEditorTabs();
+    if (tabsSaved && !hasPendingDocumentChanges() && !hasUnsavedTableDrafts()) return;
     event.preventDefault();
     event.returnValue = true;
 });
@@ -2075,10 +2087,10 @@ async function openTableInSqlEditor(tableName) {
         return;
     }
 
-    setCurrentQuery(`SELECT * FROM ${quoteSqlIdentifier(normalizedTableName)};`, {
-        origin: '',
+    openSqlInEditorTab(`SELECT * FROM ${quoteSqlIdentifier(normalizedTableName)};`, {
         title: normalizedTableName,
     });
+    pendingQueryEditorFocus = true;
     router.navigate('/editor');
 }
 
@@ -3512,9 +3524,11 @@ async function handleAction(actionNode) {
             return;
         case 'select-editor-query-tab':
             if (actionNode.dataset.tabId && selectEditorQueryTab(actionNode.dataset.tabId)) {
-                pendingQueryEditorFocus = true;
                 if (getState().route.name === 'editorResults') {
+                    pendingQueryEditorFocus = true;
                     router.navigate('/editor');
+                } else {
+                    focusQueryEditorInput();
                 }
             }
             return;
@@ -4493,7 +4507,7 @@ document.addEventListener('input', event => {
         invalidateMainRenderCache();
         syncQueryEditorHighlight(bindNode);
         syncQueryEditorScroll(bindNode);
-        const modified = setCurrentQuery(bindNode.value);
+        const modified = setCurrentQuery(bindNode.value, { defer: true });
         const indicator = shellRefs.view.querySelector('[data-query-modified]');
         if (indicator) indicator.hidden = !modified;
         return;

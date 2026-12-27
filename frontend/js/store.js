@@ -30,6 +30,7 @@ import { buildTextExportFilename } from './utils/exportFilenames.js';
 import { trackResultNumbers, trackEditedNumbers } from './utils/tableDuplicate.js';
 import { downloadTextFile } from './utils/download.js';
 import { displayedParquetPayload, displayedTextExport, hasDisplayedRows, isQueryModified } from './utils/queryExport.js';
+import { createQueryTabStorage } from './utils/queryTabs.js';
 import { getLinkedChartRange, toggleMarkdownTodoLine } from './utils/markdownDocuments.js';
 import { buildRiskySqlBackupContext, detectRiskySqlOperations } from './utils/riskySql.js';
 import {
@@ -66,7 +67,6 @@ const UI_PREFERENCE_STORAGE_KEYS = {
     sqlEditorHistoryVisible: 'sqlite_hub_sql_editor_history_visible',
     sqlEditorEditorVisible: 'sqlite_hub_sql_editor_editor_visible',
     sqlEditorActiveTab: 'sqlite_hub_sql_editor_active_tab',
-    sqlEditorQueryDraft: 'sqlite_hub_sql_editor_query_draft',
     dataTablesVisible: 'sqlite_hub_data_tables_visible',
     dataSheetsTablesVisible: 'sqlite_hub_data_sheets_tables_visible',
     structureTablesVisible: 'sqlite_hub_structure_tables_visible',
@@ -154,6 +154,7 @@ function createClosedTableDesignerConstraintsDrawer() {
 }
 
 let routeLoadVersion = 0;
+let connectionsLoadVersion = 0;
 let editorExecutionVersion = 0;
 let transactionStatusVersion = 0;
 let finishTransactionSwitch = null;
@@ -417,13 +418,8 @@ function normalizeLogFilters(filters = {}) {
     };
 }
 
-const initialSqlEditorDraft = readStoredString(UI_PREFERENCE_STORAGE_KEYS.sqlEditorQueryDraft);
-const initialSqlEditorTab = {
-    id: 'query-1',
-    title: 'Query 1',
-    sqlText: initialSqlEditorDraft,
-    origin: '',
-};
+const tabStorage = createQueryTabStorage();
+let sqlTabSaveTimer = null;
 
 const state = {
     ready: false,
@@ -541,9 +537,7 @@ const state = {
         analysisError: null,
     },
     editor: {
-        sqlText: initialSqlEditorDraft,
-        queryTabs: [initialSqlEditorTab],
-        activeQueryTabId: initialSqlEditorTab.id,
+        ...tabStorage.load(null),
         editorPanelVisible: readStoredBoolean(UI_PREFERENCE_STORAGE_KEYS.sqlEditorEditorVisible, true),
         history: [],
         historyPanelVisible: readStoredBoolean(UI_PREFERENCE_STORAGE_KEYS.sqlEditorHistoryVisible, true),
@@ -1740,38 +1734,48 @@ export async function refreshTransactionStatus() {
 }
 
 async function refreshConnectionsState() {
+    const version = ++connectionsLoadVersion;
     const statusVersion = transactionStatusVersion;
     state.connections.loading = true;
     state.connections.error = null;
     emitChange();
 
     try {
-        const [recentResponse, activeResponse, tagsResponse] = await Promise.all([
+        const [recent, active, tags] = await Promise.allSettled([
             api.getRecentConnections(),
             api.getActiveConnection(),
             api.getConnectionTags(),
         ]);
+        if (version !== connectionsLoadVersion) return;
+        if (active.status === 'rejected') throw active.reason;
+        const activeResponse = active.value;
 
+        // A failed sidebar request must not leave the previous database's drafts active.
         const connectionChanged = getConnectionIdentity(state.connections.active) !== getConnectionIdentity(activeResponse.data) ||
             state.connections.active?.path !== activeResponse.data?.path;
         if (connectionChanged) {
+            flushEditorTabs();
             clearEditorExecutionState();
             resetQueryHistoryState({ preserveSearch: false });
         }
         if (connectionChanged || statusVersion === transactionStatusVersion) {
             updateTransactionStatus(activeResponse.metadata?.transactionId);
         }
-        state.connections.recent = recentResponse.data ?? [];
         state.connections.active = activeResponse.data ?? null;
-        state.connections.tags = tagsResponse.data ?? [];
+        if (connectionChanged) Object.assign(state.editor, tabStorage.load(state.connections.active));
+        if (recent.status === 'fulfilled') state.connections.recent = recent.value.data ?? [];
+        if (tags.status === 'fulfilled') state.connections.tags = tags.value.data ?? [];
         const availableTagIds = new Set(state.connections.tags.map(tag => String(tag.id)));
         state.connections.selectedTagIds = state.connections.selectedTagIds.filter(tagId => availableTagIds.has(String(tagId)));
-        state.connections.error = null;
+        const failure = [recent, tags].find(response => response.status === 'rejected');
+        state.connections.error = failure ? normalizeError(failure.reason) : null;
     } catch (error) {
         state.connections.error = normalizeError(error);
     } finally {
-        state.connections.loading = false;
-        emitChange();
+        if (version === connectionsLoadVersion) {
+            state.connections.loading = false;
+            emitChange();
+        }
     }
 }
 
@@ -7169,6 +7173,32 @@ export async function openOverviewInFinder() {
     }
 }
 
+function persistEditorTabs(defer = false) {
+    if (sqlTabSaveTimer !== null) clearTimeout(sqlTabSaveTimer);
+    if (defer) {
+        sqlTabSaveTimer = setTimeout(() => persistEditorTabs(), 150);
+        return;
+    }
+
+    sqlTabSaveTimer = null;
+    const failed = !tabStorage.save(state.connections.active, state.editor);
+    if (failed !== state.editor.tabStorageError) {
+        state.editor.tabStorageError = failed;
+        emitChange();
+    }
+}
+
+export function flushEditorTabs() {
+    if (sqlTabSaveTimer !== null) persistEditorTabs();
+    const retryingActive = tabStorage.needsRetry(state.connections.active);
+    const saved = tabStorage.retryUnsaved();
+    if (retryingActive && !tabStorage.needsRetry(state.connections.active)) {
+        state.editor.tabStorageError = false;
+        emitChange();
+    }
+    return saved;
+}
+
 function updateActiveQueryTab(updates = {}) {
     const activeId = state.editor.activeQueryTabId;
 
@@ -7205,7 +7235,7 @@ export function setCurrentQuery(query, options = {}) {
         ...(Object.hasOwn(options, 'origin') ? { origin: String(options.origin ?? '') } : {}),
         ...(Object.hasOwn(options, 'title') ? { title: String(options.title ?? '') } : {}),
     });
-    storeString(UI_PREFERENCE_STORAGE_KEYS.sqlEditorQueryDraft, nextQuery);
+    persistEditorTabs(options.defer);
 
     if (previousLineCount !== nextLineCount) {
         emitChange();
@@ -7218,8 +7248,8 @@ export function clearCurrentQuery() {
     const activeTabIndex = state.editor.queryTabs.findIndex(tab => tab.id === state.editor.activeQueryTabId);
     state.editor.sqlText = '';
     updateActiveQueryTab({ sqlText: '', origin: '', title: `Query ${Math.max(1, activeTabIndex + 1)}` });
-    storeString(UI_PREFERENCE_STORAGE_KEYS.sqlEditorQueryDraft, '');
     clearEditorExecutionState();
+    persistEditorTabs();
     emitChange();
 }
 
@@ -7232,10 +7262,30 @@ export function selectEditorQueryTab(tabId) {
 
     state.editor.activeQueryTabId = selectedTab.id;
     state.editor.sqlText = selectedTab.sqlText;
-    storeString(UI_PREFERENCE_STORAGE_KEYS.sqlEditorQueryDraft, selectedTab.sqlText);
     clearEditorExecutionState();
+    persistEditorTabs();
     emitChange();
     return true;
+}
+
+export function openSqlInEditorTab(sqlText, { title, origin = '' }) {
+    const tabs = state.editor.queryTabs;
+    const empty = !state.editor.sqlText.trim()
+        ? state.editor.activeQueryTabId
+        : tabs.find(tab => !tab.sqlText.trim())?.id;
+    const tab = { id: empty ?? createQueryTabId(), title, origin, sqlText };
+    state.editor.activeQueryTabId = tab.id;
+    state.editor.sqlText = sqlText;
+    if (empty) {
+        updateActiveQueryTab(tab);
+    } else {
+        state.editor.queryTabs = [...tabs, tab];
+    }
+    state.editor.editorPanelVisible = true;
+    storeBoolean(UI_PREFERENCE_STORAGE_KEYS.sqlEditorEditorVisible, true);
+    clearEditorExecutionState();
+    persistEditorTabs();
+    emitChange();
 }
 
 export async function insertAdvisorQuery(sql, options = {}) {
@@ -7247,7 +7297,8 @@ export async function insertAdvisorQuery(sql, options = {}) {
     }
 
     if (options.createBackup) {
-        if (!state.connections.active) {
+        const connection = state.connections.active;
+        if (!connection) {
             pushToast('No active SQLite database selected for backup.', 'alert');
             return false;
         }
@@ -7258,39 +7309,19 @@ export async function insertAdvisorQuery(sql, options = {}) {
                 notes: 'Safety backup created before inserting an Advisor-generated query into the SQL Editor.',
                 type: 'pre_schema_change',
             });
+            if (getConnectionIdentity(connection) !== getConnectionIdentity(state.connections.active) ||
+                connection.path !== state.connections.active?.path) {
+                pushToast('The database changed while creating the backup. Advisor SQL was not inserted.', 'alert');
+                return false;
+            }
         } catch (error) {
             pushToast(normalizeError(error).message || 'Advisor safety backup could not be created.', 'alert');
             return false;
         }
     }
 
-    const activeTab = state.editor.queryTabs.find(tab => tab.id === state.editor.activeQueryTabId);
     const tabTitle = String(options.title ?? 'Advisor fix').trim().slice(0, 60) || 'Advisor fix';
-
-    if (activeTab && !String(activeTab.sqlText ?? '').trim()) {
-        state.editor.sqlText = normalizedSql;
-        updateActiveQueryTab({
-            sqlText: normalizedSql,
-            title: tabTitle,
-            origin: 'Generated by Advisor',
-        });
-    } else {
-        const tab = {
-            id: createQueryTabId(),
-            title: tabTitle,
-            sqlText: normalizedSql,
-            origin: 'Generated by Advisor',
-        };
-        state.editor.queryTabs = [...state.editor.queryTabs, tab];
-        state.editor.activeQueryTabId = tab.id;
-        state.editor.sqlText = normalizedSql;
-    }
-
-    state.editor.editorPanelVisible = true;
-    storeBoolean(UI_PREFERENCE_STORAGE_KEYS.sqlEditorEditorVisible, true);
-    storeString(UI_PREFERENCE_STORAGE_KEYS.sqlEditorQueryDraft, normalizedSql);
-    clearEditorExecutionState();
-    emitChange();
+    openSqlInEditorTab(normalizedSql, { title: tabTitle, origin: 'Generated by Advisor' });
     pushToast(
         options.createBackup
             ? 'Backup created. Advisor SQL inserted without execution.'
@@ -7506,7 +7537,7 @@ export function openQueryHistoryInEditor(historyId, options = {}) {
         sqlText: state.editor.sqlText,
         ...(!options.append ? { origin: '', title: 'History query' } : {}),
     });
-    storeString(UI_PREFERENCE_STORAGE_KEYS.sqlEditorQueryDraft, state.editor.sqlText);
+    persistEditorTabs();
     if (options.notify !== false) {
         emitChange();
     }

@@ -162,6 +162,83 @@ test("the SQL editor preserves drafts and history on reload and shows committed 
   assert.equal(await editor.inputValue(), draft);
 });
 
+async function openNotesInSqlEditor(page) {
+  const executions = [];
+  page.on("request", request => {
+    if (new URL(request.url()).pathname === "/api/sql/execute") executions.push(request.postData());
+  });
+  await page.locator('nav a[data-group="data"]').click();
+  await page.waitForURL("**/#/browse");
+  await page.locator('summary[title="Open notes"]').click();
+  await page.locator('[data-action="open-table-in-sql-editor"][data-table-name="notes"]').click();
+  await page.waitForURL("**/#/editor");
+  return executions;
+}
+
+test("opening a table preserves SQL drafts, tab titles and the selected tab across reloads and databases", async t => {
+  const { page, editor, sample, other } = await openEditor(t, { withSecondConnection: true });
+  const tabs = page.locator('[data-action="select-editor-query-tab"]');
+  const draft = "SELECT 'First draft' AS original;";
+  const tableSql = 'SELECT * FROM "notes";';
+  const otherDraft = "SELECT 'Other draft' AS separate;";
+  async function checkSampleTabs(activeIndex) {
+    assert.equal(await editor.inputValue(), activeIndex === 0 ? draft : tableSql);
+    assert.equal(await tabs.count(), 2);
+    for (const [index, title] of ["Query 1", "notes"].entries()) {
+      const tab = tabs.nth(index);
+      assert.equal(await tab.getAttribute("aria-selected"), String(index === activeIndex));
+      assert.equal(await tab.getByText(title, { exact: true }).isVisible(), true);
+    }
+  }
+  async function switchDatabase(connection) {
+    await page.locator(".sidebar-db-picker summary").click();
+    await page.locator(`.sidebar-db-picker [data-connection-id="${connection.id}"]`).click();
+    await page.waitForURL("**/#/overview");
+    await editor.waitFor({ state: "detached" });
+    await page.locator("#status-bar .status-bar-text").filter({ hasText: connection.label }).waitFor();
+    await page.locator('nav a[href="#/editor"]').click();
+    await page.waitForURL("**/#/editor");
+  }
+
+  await editor.fill(draft);
+  const executions = await openNotesInSqlEditor(page);
+  await checkSampleTabs(1);
+  await page.reload();
+  await checkSampleTabs(1);
+  await tabs.first().click();
+  await checkSampleTabs(0);
+  await page.reload();
+  await checkSampleTabs(0);
+
+  await switchDatabase(other);
+  assert.equal(await editor.inputValue(), "");
+  assert.equal(await tabs.count(), 1);
+  await editor.fill(otherDraft);
+  await switchDatabase(sample);
+  await checkSampleTabs(0);
+  await tabs.last().click();
+  await checkSampleTabs(1);
+  await switchDatabase(other);
+  assert.equal(await editor.inputValue(), otherDraft);
+  assert.equal(await tabs.count(), 1);
+  assert.deepEqual(executions, []);
+});
+
+test("opening a table from Browse reuses the empty SQL tab", async t => {
+  const { page, editor } = await openEditor(t);
+  const tabs = page.locator('[data-action="select-editor-query-tab"]');
+  assert.equal(await editor.inputValue(), "");
+  const id = await tabs.getAttribute("data-tab-id");
+  assert.ok(id);
+  const executions = await openNotesInSqlEditor(page);
+  assert.equal(await editor.inputValue(), 'SELECT * FROM "notes";');
+  assert.equal(await tabs.count(), 1);
+  assert.equal(await tabs.getAttribute("data-tab-id"), id);
+  assert.equal(await tabs.getAttribute("aria-selected"), "true");
+  await tabs.getByText("notes", { exact: true }).waitFor();
+  assert.deepEqual(executions, []);
+});
+
 test("query export keeps displayed rows separate from a modified single-line SQL draft", async t => {
   const original = "SELECT 1 AS wert";
   const draft = "SELECT 2 AS wert";
