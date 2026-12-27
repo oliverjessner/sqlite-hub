@@ -291,15 +291,20 @@ function columnKey(name) {
     return name.replace(/[A-Z]/g, letter => letter.toLowerCase());
 }
 
+function displayIdentifier(name) {
+    return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : `"${name.replaceAll('"', '""')}"`;
+}
+
 function getSheetReferences(foreignKeys) {
     const references = new Map();
     for (const { referencedTable, mappings } of foreignKeys) {
+        const tableName = displayIdentifier(referencedTable);
         for (const mapping of mappings ?? []) {
             if (mapping.from == null) continue;
             const key = columnKey(mapping.from);
             const target = mapping.to ?? mapping.resolvedTo;
             if (!references.has(key)) references.set(key, new Set());
-            references.get(key).add(target == null ? `${referencedTable} (primary key)` : `${referencedTable}.${target}`);
+            references.get(key).add(target == null ? `${tableName} (primary key)` : `${tableName}.${displayIdentifier(target)}`);
         }
     }
     return references;

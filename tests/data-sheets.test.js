@@ -475,9 +475,12 @@ test('Sheets resolves implicit composite targets in primary key order and marks 
 test('Sheets escapes all targets on one column and avoids guessing missing primary keys', async t => {
   const { db, store } = await fixture(t);
   db.exec(`CREATE TABLE "p<&>" ("code""a" TEXT UNIQUE);
+    CREATE TABLE "a.b" (c INTEGER PRIMARY KEY);
+    CREATE TABLE a ("b.c" INTEGER PRIMARY KEY);
     CREATE TABLE links (
       id INTEGER PRIMARY KEY,
       " key " TEXT REFERENCES "p<&>"("code""a") REFERENCES other_items(id),
+      overlap INTEGER REFERENCES "a.b"(c) REFERENCES a("b.c"),
       missing_id INTEGER REFERENCES missing_parent
     );`);
   await store.setRoute({ name: 'data', path: '/sheets', params: { tableName: 'links', mode: 'sheets' } });
@@ -485,9 +488,12 @@ test('Sheets escapes all targets on one column and avoids guessing missing prima
   const html = renderDataView(store.getState()).main;
   const header = sheetHeader(html, ' key ');
   assert.equal(header.match(/data-sheet-column-link/g)?.length, 1);
-  assert.match(header, /p&lt;&amp;&gt;\.code&quot;a/);
+  assert.match(header, /&quot;p&lt;&amp;&gt;&quot;\.&quot;code&quot;&quot;a&quot;/);
   assert.match(header, /other_items\.id/);
   assert.doesNotMatch(header, /p<&>/);
+  const overlap = sheetHeader(html, 'overlap');
+  assert.match(overlap, /&quot;a\.b&quot;\.c/);
+  assert.match(overlap, /a\.&quot;b\.c&quot;/);
   assert.match(sheetHeader(html, 'missing_id'), /title="Foreign key → missing_parent \(primary key\)"/);
 });
 
