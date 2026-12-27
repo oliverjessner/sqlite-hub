@@ -19,6 +19,31 @@ const { withWriteTransaction } = require("./writeTransaction");
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 250;
 
+function getBrowserForeignKeys(db, foreignKeys) {
+  // REFERENCES parent without a column list uses the parent's declared primary key in key order.
+  const primaryKeys = new Map();
+  let lookup;
+  for (const { referencedTable, mappings } of foreignKeys) {
+    if (!mappings.some(mapping => mapping.to == null)) continue;
+    if (!primaryKeys.has(referencedTable)) {
+      lookup ??= db.prepare("SELECT name FROM pragma_table_info(?, 'main') WHERE pk > 0 ORDER BY pk").pluck();
+      try {
+        primaryKeys.set(referencedTable, lookup.all(referencedTable));
+      } catch (error) {
+        // A broken reference must not prevent reading the child table.
+        if (error.code !== "SQLITE_ERROR") throw error;
+        primaryKeys.set(referencedTable, []);
+      }
+    }
+    const columns = primaryKeys.get(referencedTable);
+    if (columns.length !== mappings.length) continue;
+    for (const mapping of mappings) {
+      if (mapping.to == null) mapping.resolvedTo = columns[mapping.sequence];
+    }
+  }
+  return foreignKeys;
+}
+
 function buildRowIdentity(tableDetail, row) {
   if (tableDetail.identityStrategy?.type === "rowid") {
     return {
@@ -223,7 +248,7 @@ class DataBrowserService {
       pageCount: Math.max(1, Math.ceil(rowCount / limit)),
       columns,
       columnMeta: tableDetail.columns,
-      foreignKeys: tableDetail.foreignKeys,
+      foreignKeys: getBrowserForeignKeys(db, tableDetail.foreignKeys),
       rows,
       identityStrategy: tableDetail.identityStrategy,
       notSafelyUpdatable: tableDetail.notSafelyUpdatable,
