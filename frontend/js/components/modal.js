@@ -10,6 +10,7 @@ import {
 import { renderConnectionLogo } from './connectionLogo.js';
 import { renderDataValueBadge } from './badges.js';
 import { renderTextInput } from './formControls.js';
+import { renderTableScope } from './tableScope.js';
 import {
     analyzeQueryChartResult,
     getQueryChartTypeLabel,
@@ -2565,8 +2566,20 @@ function renderQueryExportModal(modal, options, state) {
     });
 }
 
-function renderDataExportModal(modal, options) {
-    return renderTextExportModal(modal, 'export-data-format', options);
+function renderDataExportModal(modal, options, browser) {
+    const table = browser?.table;
+    const sourceMarkup = table ? `
+      <div class="space-y-2 border border-outline-variant/20 bg-surface-container-low px-4 py-3">
+        ${renderTableScope(table, { forExport: true })}
+        <p class="text-sm text-on-surface-variant">
+          Export and Duplicate include ${table.filter ? 'all matching rows across all pages' : 'all rows in the table'}.
+        </p>
+      </div>` : '';
+    return renderTextExportModal(modal, 'export-data-format', {
+        ...options,
+        sourceMarkup,
+        sourceUnavailable: !table || browser.tableLoading || table.name !== browser.selectedTable,
+    });
 }
 
 function getCopyColumnResult(state, modal) {
@@ -3059,7 +3072,7 @@ export function renderModal(state) {
         'data-export': {
             eyebrow: 'Tables // Export table data',
             title: 'Export Table',
-            body: renderDataExportModal(modal, exportOptions),
+            body: modal.kind === 'data-export' ? renderDataExportModal(modal, exportOptions, state.dataBrowser) : '',
         },
         'copy-column': {
             eyebrow: 'Results // Copy or export column values',

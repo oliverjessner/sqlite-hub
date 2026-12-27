@@ -216,6 +216,7 @@ class DataBrowserService {
       isShadow: Boolean(tableDetail.isShadow),
       readOnly: Boolean(tableDetail.isShadow),
       rowCount,
+      totalRowCount: tableDetail.rowCount,
       limit,
       offset,
       page: Math.floor(offset / limit) + 1,

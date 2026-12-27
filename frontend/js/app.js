@@ -140,6 +140,8 @@ import {
     setDataPage,
     setDataPageSize,
     setDataFilterOperator,
+    clearDataFilter,
+    findDataBrowserRowIndexByIdentity,
     setDataSearchColumn,
     setDataSearchQuery,
     toggleDataTablesPanel,
@@ -2988,14 +2990,20 @@ async function submitCopyColumnModal(formData) {
 function getDataCellFocusRestorer(target) {
     const before = getState();
     const { rowIndex, columnName } = target.closest('[data-sheet-cell]').dataset;
+    const identity = before.dataBrowser.table?.rows[rowIndex]?.__identity;
     return () => {
         const current = getState();
         if (current.route.path !== before.route.path || current.dataBrowser.page !== before.dataBrowser.page ||
+            current.dataBrowser.selectedTable !== before.dataBrowser.selectedTable ||
             current.dataBrowser.mode !== 'sheets' || current.connections.active?.id !== before.connections.active?.id) return;
-        if (current.dataBrowser.editingCell) focusDataCellEditor(shellRefs.view);
-        else shellRefs.view.querySelector(
-            `[data-sheet-cell][data-row-index="${rowIndex}"][data-column-name="${CSS.escape(columnName)}"]`,
-        )?.focus({ preventScroll: true });
+        if (current.dataBrowser.editingCell) return focusDataCellEditor(shellRefs.view);
+        const index = before.dataBrowser.table?.filter || before.dataBrowser.table?.sort?.column
+            ? findDataBrowserRowIndexByIdentity(current.dataBrowser.table?.rows, identity)
+            : rowIndex;
+        const cell = shellRefs.view.querySelector(
+            `[data-sheet-cell][data-row-index="${index}"][data-column-name="${CSS.escape(columnName)}"]`,
+        );
+        (cell ?? shellRefs.view.querySelector('[data-sheets-infinite-scroll]'))?.focus({ preventScroll: true });
     };
 }
 
@@ -3927,6 +3935,14 @@ async function handleAction(actionNode) {
                 await setDataPage(actionNode.dataset.page);
             }
             return;
+        case 'clear-data-filter': {
+            if (!await clearDataFilter()) return;
+            const grid = shellRefs.view.querySelector('[data-table-horizontal-scroll]');
+            if (grid) grid.scrollTop = 0;
+            const focusTarget = shellRefs.view.querySelector('[data-bind="data-search-query"]') ?? grid;
+            focusTarget?.focus({ preventScroll: true });
+            return;
+        }
         case 'sort-data-column':
             if (actionNode.dataset.columnName) {
                 await sortDataTableByColumn(actionNode.dataset.columnName);
@@ -3946,7 +3962,7 @@ async function handleAction(actionNode) {
             return;
         case 'insert-data-sheet-row': {
             const inserted = await insertDataSheetRow();
-            if (inserted) {
+            if (inserted && actionNode.hasAttribute('data-append-row')) {
                 window.requestAnimationFrame(() => {
                     const scrollNode = shellRefs.view.querySelector('[data-sheets-infinite-scroll]');
                     if (scrollNode) scrollNode.scrollTop = scrollNode.scrollHeight;

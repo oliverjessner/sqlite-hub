@@ -144,6 +144,152 @@ test('Tables has sibling modes; each mode reloads its correct range and Browse r
   assert.match(renderDataView(store.getState()).panel, /Row Editor/);
 });
 
+test('Browse and Sheets describe the applied filter and sort, even with no matches or a pending input', async t => {
+  const { store, requests } = await fixture(t);
+  const { renderDataView } = await import(moduleUrl('views/data.js'));
+  const { renderModal } = await import(moduleUrl('components/modal.js'));
+  await store.setDataSearchColumn('name');
+  await store.setDataFilterOperator('equals');
+  await store.setDataSearchQuery('Al');
+  await store.sortDataTableByColumn('score');
+  const state = store.getState();
+  assert.equal(state.dataBrowser.table.rowCount, 0);
+  assert.equal(state.dataBrowser.table.totalRowCount, 2);
+  state.dataBrowser.searchQuery = 'Alpha';
+  state.dataBrowser.tableLoading = true;
+  const pending = renderDataView(state).main;
+  assert.match(pending, /data-table-scope/);
+  assert.match(pending, /0 of 2 rows/);
+  assert.match(pending, /name equals Al</);
+  assert.match(pending, /score ascending/);
+  assert.match(pending, /NO_ROWS_MATCH_FILTER/);
+  assert.match(pending, /data-action="open-data-export-modal"[^>]*disabled/);
+  store.openDataExportModal();
+  const modal = renderModal(store.getState());
+  assert.match(modal, /0 of 2 rows/);
+  assert.match(modal, /all matching rows across all pages/);
+  assert.doesNotMatch(modal, /clear-data-filter/);
+  store.closeModal();
+  await store.setRoute({ name: 'data', path: '/sheets', params: { mode: 'sheets' } });
+  assert.match(renderDataView(store.getState()).main, /name equals Al</);
+  const before = requests.length;
+  assert.equal(await store.clearDataFilter(), true);
+  assert.equal(requests.length, before + 1);
+  assert.doesNotMatch(requests.at(-1).url, /filter/);
+  assert.match(requests.at(-1).url, /offset=0/);
+  const { dataBrowser } = store.getState();
+  assert.equal(dataBrowser.table.filter, null);
+  assert.equal(dataBrowser.table.rowCount, 2);
+  assert.equal(dataBrowser.sortColumn, 'score');
+  assert.equal(dataBrowser.page, 1);
+  assert.doesNotMatch(renderDataView(store.getState()).main, /clear-data-filter/);
+  await store.setRoute({ name: 'data', path: '/browse', params: {} });
+  store.openDataExportModal();
+  assert.match(renderModal(store.getState()), /all rows in the table/);
+});
+
+test('the scope escapes filter values and distinguishes text matching from numeric comparisons', async t => {
+  const { store } = await fixture(t);
+  const { renderTableScope } = await import(moduleUrl('components/tableScope.js'));
+  await store.setDataSearchColumn('name');
+  await store.setDataFilterOperator('!=');
+  await store.setDataSearchQuery('<open>&"');
+  const text = renderTableScope(store.getState().dataBrowser.table);
+  assert.match(text, /name not contains &lt;open&gt;&amp;&quot;/);
+  assert.doesNotMatch(text, /<open>/);
+  await store.setDataSearchColumn('id');
+  await store.setDataSearchQuery('1');
+  const table = store.getState().dataBrowser.table;
+  assert.match(renderTableScope(table), /id != 1/);
+  assert.match(renderTableScope(table), /1 of 2 rows/);
+  assert.match(renderTableScope({ ...table, totalRowCount: null }), /1 matching row</);
+});
+
+test('filtered Sheets keeps a dirty cell, then refreshes membership when that value changes', async t => {
+  const { store, db } = await fixture(t);
+  await store.setDataSearchColumn('name');
+  await store.setDataSearchQuery('Alpha');
+  await store.setRoute({ name: 'data', path: '/sheets', params: { mode: 'sheets' } });
+  assert.equal(store.startDataCellEdit(0, 'name'), true);
+  store.updateDataCellDraft('Gamma');
+  assert.equal(await store.clearDataFilter(), false);
+  assert.equal(await store.insertDataSheetRow(), false);
+  assert.equal(store.getState().dataBrowser.editingCell.value, 'Gamma');
+  assert.equal(await store.commitDataCellEdit(), true);
+  const { table } = store.getState().dataBrowser;
+  assert.equal(table.rowCount, 0);
+  assert.equal(table.totalRowCount, 2);
+  assert.deepEqual(table.rows, []);
+  assert.equal(db.prepare('SELECT name FROM items WHERE id = 1').pluck().get(), 'Gamma');
+});
+
+test('Sheets follows the next editable cell by identity when an update changes the sort order', async t => {
+  const { store } = await fixture(t);
+  await store.sortDataTableByColumn('name');
+  await store.setRoute({ name: 'data', path: '/sheets', params: { mode: 'sheets' } });
+  assert.equal(store.startDataCellEdit(0, 'name'), true);
+  store.updateDataCellDraft('Zulu');
+  assert.equal(await store.commitDataCellEdit(1), true);
+  const { table, editingCell } = store.getState().dataBrowser;
+  assert.deepEqual(table.rows.map(row => row.name), ['Beta', 'Zulu']);
+  assert.equal(editingCell.columnName, 'score');
+  assert.equal(editingCell.rowIndex, 1);
+  assert.deepEqual(editingCell.identity, table.rows[1].__identity);
+});
+
+test('Sheets keeps the loaded range and Tab target when editing a filter column past the first batch', async t => {
+  const { store, db, requests } = await fixture(t);
+  const insert = db.prepare('INSERT INTO items(name,score) VALUES(?,?)');
+  for (let i = 0; i < 310; i++) insert.run(`Match ${i}`, i);
+  await store.setDataSearchColumn('name');
+  await store.setDataSearchQuery('Match');
+  await store.sortDataTableByColumn('id');
+  await store.setRoute({ name: 'data', path: '/sheets', params: { mode: 'sheets' } });
+  await store.loadMoreDataSheets();
+  await store.loadMoreDataSheets();
+  const before = store.getState().dataBrowser.table;
+  assert.equal(before.rows.length, 300);
+  assert.equal(store.startDataCellEdit(275, 'name'), true);
+  store.updateDataCellDraft('Match edited');
+  assert.equal(await store.commitDataCellEdit(1), true);
+  const { table, editingCell, sheetsHasMore } = store.getState().dataBrowser;
+  assert.equal(table.rows.length, 300);
+  assert.equal(table.rowCount, 310);
+  assert.equal(table.rows[275].name, 'Match edited');
+  assert.equal(editingCell.columnName, 'score');
+  assert.deepEqual(editingCell.identity, before.rows[275].__identity);
+  assert.equal(sheetsHasMore, true);
+  assert.equal(await store.loadMoreDataSheets(), true);
+  assert.match(requests.at(-1).url, /offset=300/);
+  assert.equal(store.getState().dataBrowser.table.rows.length, 310);
+});
+
+test('filtered Sheets counts new rows outside the filter and follows renamed or removed columns', async t => {
+  const { store } = await fixture(t);
+  await store.selectDataTable('other_items');
+  await store.setDataSearchColumn('label');
+  await store.setDataSearchQuery('Other');
+  await store.sortDataTableByColumn('label');
+  await store.setRoute({ name: 'data', path: '/sheets', params: { mode: 'sheets' } });
+  assert.equal(await store.insertDataSheetRow(), true);
+  const afterInsert = store.getState();
+  assert.equal(afterInsert.dataBrowser.table.rowCount, 1);
+  assert.equal(afterInsert.dataBrowser.table.totalRowCount, 2);
+  assert.equal(afterInsert.dataBrowser.table.rows.length, 1);
+  assert.match(afterInsert.toasts.at(-1).message, /Clear the filter/);
+  store.openRenameDataSheetColumnModal('label');
+  assert.equal(await store.submitRenameDataSheetColumn('title'), true);
+  const renamed = store.getState().dataBrowser.table;
+  assert.equal(renamed.filter.column, 'title');
+  assert.equal(renamed.sort.column, 'title');
+  store.openDeleteDataSheetColumnModal('title');
+  assert.equal(await store.submitDeleteDataSheetColumn(), true);
+  const afterDelete = store.getState().dataBrowser.table;
+  assert.equal(afterDelete.filter, null);
+  assert.equal(afterDelete.sort.column, null);
+  assert.equal(afterDelete.rows.length, 2);
+});
+
 test('Browse keeps the draft controls mounted through failed previews and failed writes', async t => {
   const { store, requests, db } = await fixture(t);
   const { renderDataRowEditorPanel } = await import(moduleUrl('views/data.js'));

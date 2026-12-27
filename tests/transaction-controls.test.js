@@ -68,6 +68,14 @@ for (const scope of ["query", "data"]) {
     state.editor.sqlText = "SELECT 1";
     state.modal = { kind: `${scope}-export`, filename: "notes" };
     const action = `export-${scope}-format`;
+    if (scope === "data") {
+      state.dataBrowser.selectedTable = "notes";
+      assertControls(renderModal(state), action, true);
+      state.dataBrowser.table = { name: "notes", rowCount: 2, totalRowCount: 2 };
+      state.dataBrowser.tableLoading = true;
+      assertControls(renderModal(state), action, true);
+      state.dataBrowser.tableLoading = false;
+    }
     const initial = renderModal(state);
     assert.doesNotMatch(initial, /data-transaction-export-warning/);
     const available = assertControls(initial, action, false);

@@ -142,6 +142,12 @@ All app modals use the shared shell in `frontend/js/components/modal.js` through
 - Before deleting a chart, deleting a query or clearing recent history, show the number of charts and distinct documents affected. List each affected document by filename and explain when its images will need relinking.
 - Keep the destructive action disabled until the impact check succeeds and during submission. Show a neutral count when no documents are affected.
 
+## Browse and Sheets
+
+- Keep the table name, row count, active filter and sort order visible above the grid in both views. Use the applied filter returned by SQLite Hub, including the distinction between **contains** and **equals**.
+- **Clear filter** keeps the sort order and starts at the first page. Leave unsaved cell edits intact.
+- In the Browse export dialog, show the same selection and explain that Export and Duplicate include all matching rows across all pages.
+
 ## SQL Editor tabs
 
 - Save SQL tabs in the browser per connection and database file path. Restore the SQL, titles, origins and active tab. Never restore results or run SQL automatically.
