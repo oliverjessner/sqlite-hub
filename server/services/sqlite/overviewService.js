@@ -176,7 +176,10 @@ class OverviewService {
       workerData: { operation, filePath: target.filePath, fileId: target.fileId },
     });
     const promise = new Promise((resolve, reject) => {
-      worker.once("message", ({ result, error }) => {
+      // Dependency reports can arrive before the one actual reply under node --watch.
+      worker.on("message", message => {
+        if (message?.type !== "overview-reply") return;
+        const { result, error } = message;
         if (error) reject(new AppError(error.message, error.diagnostics.statusCode, error));
         else resolve(result);
       });

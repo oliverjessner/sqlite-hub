@@ -90,8 +90,8 @@ class TableAdvisorJobs {
     child.once("error", error => { failure = error; });
     child.on("message", message => {
       if (job.cancelled) return;
-      if (message.progress) onProgress(message.progress);
-      else reply = message;
+      if (message?.type === "advisor-progress") onProgress(message.progress);
+      else if (message?.type === "advisor-reply") reply = message;
     });
     try {
       child.send({ ...target, tableName, schemaVersion, sample });
