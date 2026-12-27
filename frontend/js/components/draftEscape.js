@@ -19,7 +19,7 @@ export function protectDraftOnEscape(layer) {
     warning.setAttribute('role', 'alert');
     warning.textContent = 'Unsaved text. Press Escape again to discard your changes.';
     layer.prepend(warning);
-    const field = changed.disabled
+    const field = changed.matches(':disabled')
         ? changed.closest('[data-row-editor-field]')?.querySelector('[data-row-editor-null-toggle]')
         : changed;
     field?.focus();

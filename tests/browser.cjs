@@ -1791,8 +1791,15 @@ test("Escape closes only the open menu and keeps a multiline Row Editor draft", 
     assert.equal(await title.inputValue(), draft);
   }
 
-  await page.locator(`${columnMenu} summary`).click();
-  await page.locator(`${columnMenu} [data-copy-mode="markdown-todo"]`).click();
+  await page.locator(`${columnMenu} summary`).press("Enter");
+  const markdown = page.locator(`${columnMenu} [data-copy-mode="markdown-todo"]:focus`);
+  const itemCount = await page.locator(`${columnMenu} [role="menuitem"]`).count();
+  for (let i = 0; i < itemCount; i++) {
+    await page.keyboard.press("Tab");
+    if (await markdown.count()) break;
+  }
+  assert.equal(await markdown.count(), 1);
+  await page.keyboard.press("Enter");
   const preview = page.locator('#modal-root textarea[name="editedText"]');
   await preview.fill("Edited preview");
   await page.keyboard.press("Escape");
@@ -1812,8 +1819,13 @@ test("Escape closes only the open menu and keeps a multiline Row Editor draft", 
   assert.equal(await title.evaluate(field => field === document.activeElement), true);
   await title.fill("Changed again");
   await warning.waitFor({ state: "detached" });
+  const setNull = page.locator('#app-panel [data-row-editor-column-name="title"] [data-row-editor-null-toggle]');
+  await setNull.check();
+  await page.locator('#app-panel [data-action="clear-editor-row-selection"]').focus();
   await page.keyboard.press("Escape");
   await warning.waitFor();
+  assert.equal(await setNull.evaluate(field => field === document.activeElement), true);
+  assert.equal(await title.inputValue(), "Changed again");
   await page.keyboard.press("Escape");
   await title.waitFor({ state: "detached" });
   await page.locator('[data-action="select-editor-row"]:focus').waitFor();
