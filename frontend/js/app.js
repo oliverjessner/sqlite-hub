@@ -1801,6 +1801,10 @@ function renderApp(state) {
     if (documentAutosaveTimer !== null && (!state.documents.dirty || state.documents.saveError)) {
         clearDocumentAutosaveTimer();
     }
+    // Loading can finish without a markup change. Unlock the editor before
+    // the render fast path returns, including after a cancelled navigation.
+    shellRefs.view.inert = state.route.name === 'documents' &&
+        (state.documents.loading || state.documents.creating || state.documents.changing || state.connections.loading);
 
     const previousRoutePath = lastRenderedRoutePath;
     const previousRouteName = lastRenderedRouteName;
@@ -1948,10 +1952,6 @@ function renderApp(state) {
     if (mainChanged && !mainPatched) {
         replaceChildrenFromRenderedMarkup(shellRefs.view, main);
     }
-
-    // The previous document can remain visible while the next selection loads.
-    shellRefs.view.inert = state.route.name === 'documents' &&
-        (state.documents.loading || state.documents.creating || state.documents.changing || state.connections.loading);
 
     if (mainChanged || lockedRouteChanged) {
         shellRefs.view.classList.toggle('app-main-scroll--locked', isLockedRoute);

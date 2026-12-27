@@ -345,6 +345,24 @@ for (const action of ["Retry", "Discard Changes"]) {
   });
 }
 
+test("Escape cancels navigation after a save error and the document stays editable", async t => {
+  const { page, first, content, browse, savedContent } = await openDocuments(t);
+  await page.route(`**/api/documents/${first.id}`, route =>
+    route.fulfill({ status: 503, json: { success: false, message: "Disk full" } }), { times: 1 });
+  await content.fill("Keep me");
+  await browse.click();
+  await page.locator("[data-document-save-error]").waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator("[data-document-save-error]").waitFor({ state: "detached" });
+  assert.equal(await content.inputValue(), "Keep me");
+  await content.press("End");
+  await content.pressSequentially(" here");
+  assert.equal(await content.inputValue(), "Keep me here");
+  await browse.click();
+  await content.waitFor({ state: "detached" });
+  assert.equal(await savedContent(first), "Keep me here");
+});
+
 test("the sidebar database switch saves a pending document in its original database", async t => {
   const { page, first, content, services, sample, other, connectionManager } =
     await openDocuments(t, { withSecondConnection: true });
