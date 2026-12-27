@@ -3263,12 +3263,11 @@ async function handleAction(actionNode) {
             }
 
             const selectedPath = await chooseOpenDatabasePath();
-            const pathInput = document.querySelector(
-                '[data-form="open-connection"] [data-open-database-path]',
-            );
+            const pathInput = actionNode.form?.querySelector('[data-open-database-path]');
 
-            if (selectedPath && pathInput instanceof HTMLInputElement) {
+            if (selectedPath && actionNode.isConnected && pathInput instanceof HTMLInputElement) {
                 pathInput.value = selectedPath;
+                pathInput.dispatchEvent(new Event('input', { bubbles: true }));
                 pathInput.focus({ preventScroll: true });
                 pathInput.setSelectionRange(pathInput.value.length, pathInput.value.length);
             }
@@ -4353,6 +4352,12 @@ document.addEventListener('input', event => {
         return;
     }
     const target = event.target instanceof Element ? event.target : null;
+    if (target?.matches('[data-open-database-path][aria-invalid="true"]')) {
+        target.removeAttribute('aria-invalid');
+        target.removeAttribute('aria-describedby');
+        target.form.querySelector('#open-database-path-error')?.remove();
+        return;
+    }
     if (target?.matches('[data-row-editor-value-source]')) {
         syncRowEditorValueState(target);
         return;

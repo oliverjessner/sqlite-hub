@@ -116,6 +116,11 @@ All app modals use the shared shell in `frontend/js/components/modal.js` through
 | `create-media-tagging-tag-table`     | Media Tagging setup in `frontend/js/views/mediaTagging.js`                                                             | Generic `openModal()` with `data-modal="create-media-tagging-tag-table"`; submitted by `submitCreateMediaTaggingTagTable()` in `frontend/js/store.js`                                      | `renderCreateMediaTaggingTagTableForm()`     |
 | `create-media-tagging-mapping-table` | Media Tagging setup in `frontend/js/views/mediaTagging.js`                                                             | Generic `openModal()` with `data-modal="create-media-tagging-mapping-table"`; submitted by `submitCreateMediaTaggingMappingTable()` in `frontend/js/store.js`                              | `renderCreateMediaTaggingMappingTableForm()` |
 
+## Open Database
+
+- Keep the submitted path, label and read-only choice in the current dialog through errors. A new dialog starts with fresh values.
+- Show file errors at the path input, associate the message with the field and return focus there. Clear this feedback when typing or choosing a different file. Keep other failures at form level.
+
 ## Linked charts in Documents
 
 - Use the same chart selector for insertion and relinking. Label the primary action `Insert Chart` or `Relink chart` according to the operation.

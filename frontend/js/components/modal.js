@@ -314,44 +314,66 @@ export function renderDatabaseDiscoveryForm(modal, state) {
     `;
 }
 
+function openDatabasePathError(error) {
+    switch (error?.code) {
+        case 'NOT_FOUND':
+        case 'FILE_NOT_FOUND':
+            return 'File not found. Check the file name and folder or use Browse.';
+        case 'VALIDATION_ERROR':
+        case 'FILE_ACCESS_DENIED':
+        case 'SQLITE_CANTOPEN':
+        case 'SQLITE_INVALID_DATABASE':
+            return error.message;
+        default:
+            return '';
+    }
+}
+
 export function renderOpenConnectionForm(modal) {
+    const draft = modal.draft ?? {};
+    const pathError = openDatabasePathError(modal.error);
     return `
     <form class="space-y-5" data-form="open-connection">
-      <label class="block space-y-2">
-        <span class="text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">
-          SQLite File Path
-        </span>
-        <span class="flex items-stretch gap-2">
-          ${renderTextInput({
-              className: 'min-w-0 flex-1',
-              dataAttributes: { openDatabasePath: true },
-              name: 'path',
-              placeholder: '/absolute/path/to/database.sqlite',
-          })}
-          <button
-            class="standard-button flex-none"
-            data-action="choose-open-database-path"
-            type="button"
-          >
-            <span class="material-symbols-outlined text-sm">folder_open</span>
-            <span data-open-database-path-button-label>Browse...</span>
-          </button>
-        </span>
-        <span class="block text-[11px] leading-5 text-on-surface-variant/60">
-          Choose an existing SQLite file, or enter an absolute path manually.
-        </span>
-      </label>
-      ${renderField({
-          label: 'Label',
-          name: 'label',
-          placeholder: 'Optional display name',
-      })}
-      ${renderCheckboxField({
-          label: 'Open read-only',
-          name: 'readOnly',
-          text: 'Open read-only',
-      })}
-      ${renderError(modal.error)}
+      <fieldset class="min-w-0 space-y-5" ${modal.submitting ? 'disabled' : ''}>
+        <div class="space-y-2">
+          <label for="open-database-path" class="block text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">
+            SQLite File Path
+          </label>
+          <div class="flex items-stretch gap-2">
+            ${renderTextInput({
+                className: 'min-w-0 flex-1',
+                dataAttributes: { openDatabasePath: true },
+                id: 'open-database-path',
+                name: 'path',
+                placeholder: '/absolute/path/to/database.sqlite',
+                value: draft.path,
+                autofocus: Boolean(pathError),
+                errorId: pathError ? 'open-database-path-error' : '',
+            })}
+            <button class="standard-button flex-none" data-action="choose-open-database-path" type="button">
+              <span class="material-symbols-outlined text-sm">folder_open</span>
+              <span data-open-database-path-button-label>Browse...</span>
+            </button>
+          </div>
+          ${pathError ? `<p id="open-database-path-error" role="alert" class="break-words text-sm text-error">${escapeHtml(pathError)}</p>` : ''}
+          <span class="block text-[11px] leading-5 text-on-surface-variant/60">
+            Choose an existing SQLite file, or enter an absolute path manually.
+          </span>
+        </div>
+        ${renderField({
+            label: 'Label',
+            name: 'label',
+            placeholder: 'Optional display name',
+            value: draft.label,
+        })}
+        ${renderCheckboxField({
+            label: 'Open read-only',
+            name: 'readOnly',
+            checked: draft.readOnly,
+            text: 'Open read-only',
+        })}
+      </fieldset>
+      ${pathError ? '' : renderError(modal.error)}
       <div class="flex items-center justify-between gap-3 pt-2">
         <button
           class="standard-button"
@@ -363,6 +385,7 @@ export function renderOpenConnectionForm(modal) {
         <button
           class="standard-button"
           type="submit"
+          ${modal.submitting ? 'disabled' : ''}
         >
           ${modal.submitting ? 'Opening...' : 'Open Database'}
         </button>
