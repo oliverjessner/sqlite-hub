@@ -120,6 +120,12 @@ All app modals use the shared shell in `frontend/js/components/modal.js` through
 - Use two `standard-button panel-toggle-button` controls with `aria-pressed` for the export source. Describe the displayed row count, sort order and preview limits separately from the fresh read-only run on the active database.
 - Default to displayed rows for any result set, including one with zero rows. Otherwise select the current SQL. All formats, including Duplicate, use the same selection.
 
+## Table duplicates
+
+- Duplicate transfers typed SQLite values directly to the Table Designer. Preserve the difference between SQL NULL and empty text.
+- Keep the source name and both row counts together in the designer feedback area so partial updates refresh them. Show zero target rows when Fill is off or no source columns remain mapped.
+- Keep the existing file import controls and labels for CSV, TSV and JSON.
+
 ## History elements
 
 - Query history panels, such as SQL Editor and Charts history, are always placed on the right side.

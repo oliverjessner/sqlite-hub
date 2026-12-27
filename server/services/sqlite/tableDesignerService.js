@@ -12,7 +12,7 @@ const {
   normalizeDraftPayload,
   validateTableDesignerDraft,
 } = require("./tableDesigner/validation");
-const { buildCreateTableSql, buildInsertRowsSql } = require("./tableDesigner/sql");
+const { buildCountRowsSql, buildCreateTableSql, buildInsertRowsSql } = require("./tableDesigner/sql");
 
 function getImportedFillColumns(draft) {
   return draft.columns.filter(
@@ -102,6 +102,39 @@ function insertImportedRows(db, draft) {
       throw new ValidationError(`Imported row ${index + 1} was not inserted.`);
     }
   });
+}
+
+function insertDuplicateRows(db, draft) {
+  const expected = draft.fillImportedRows ? draft.importSourceRowCount : 0;
+  if (expected) {
+    const columns = getImportedFillColumns(draft);
+    const names = columns.map(column => column.name);
+    // Override schema-level IGNORE/REPLACE. RETURNING exposes SQLite's affinity
+    // conversions, and safeIntegers keeps INTEGER distinct from integral REAL.
+    const sql = buildInsertRowsSql(db, draft.tableName, names, { duplicate: true });
+    const insert = db.prepare(sql).raw().safeIntegers();
+    draft.importRows.forEach((row, index) => {
+      const values = columns.map(column => row[column.importedValueIndex]);
+      const stored = insert.get(values);
+      if (!stored) throw new ValidationError(`Duplicate row ${index + 1} was not inserted.`);
+      values.forEach((value, position) => {
+        const actual = stored[position];
+        const matches = Buffer.isBuffer(value)
+          ? Buffer.isBuffer(actual) && actual.equals(value)
+          : actual === value;
+        if (!matches) {
+          throw new ValidationError(
+            `Column ${columns[position].name} would change the value or SQLite type in row ${index + 1}. ` +
+            "Choose a compatible type or BLOB for mixed values."
+          );
+        }
+      });
+    });
+  }
+  const written = db.prepare(buildCountRowsSql(db, draft.tableName)).pluck().get();
+  if (Number(written) !== expected) {
+    throw new ValidationError(`Expected ${expected} duplicate rows but found ${written}.`);
+  }
 }
 
 function normalizeCheckExpressionSql(expression) {
@@ -203,7 +236,8 @@ class TableDesignerService {
           db.prepare(statement).run();
         }
         if (draft.mode === "create") {
-          insertImportedRows(db, draft);
+          if (draft.importFormat === "duplicate") insertDuplicateRows(db, draft);
+          else insertImportedRows(db, draft);
         }
 
         const savedTableName = draft.tableName;

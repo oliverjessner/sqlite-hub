@@ -1,3 +1,5 @@
+import { createDuplicateDataset, duplicateSqlLiteral } from "./tableDuplicate.js";
+
 const DEFAULT_TABLE_DESIGNER_TYPES = [
   "TEXT",
   "INTEGER",
@@ -130,12 +132,15 @@ export function createEmptyTableDesignerColumn(seed = {}) {
 }
 
 function normalizeDraft(rawDraft = {}) {
-  const importRows = normalizeImportedRows(rawDraft.importRows ?? rawDraft.importedCsvRows);
+  const duplicate = rawDraft.importFormat === "duplicate";
+  const importRows = duplicate
+    ? rawDraft.importRows ?? []
+    : normalizeImportedRows(rawDraft.importRows ?? rawDraft.importedCsvRows);
   const importSourceFileName = normalizeText(
     rawDraft.importSourceFileName ?? rawDraft.importedCsvFileName ?? ""
   );
   const importDelimiter = normalizeText(rawDraft.importDelimiter ?? rawDraft.importedCsvDelimiter ?? "");
-  const importFormat = normalizeImportFormat(
+  const importFormat = duplicate ? "duplicate" : normalizeImportFormat(
     rawDraft.importFormat ?? (importSourceFileName ? "csv" : ""),
     { allowEmpty: true }
   );
@@ -212,9 +217,14 @@ function normalizeDraft(rawDraft = {}) {
     importSourceFileName,
     importDelimiter,
     importRows,
-    importedCsvFileName: importSourceFileName,
-    importedCsvDelimiter: importDelimiter,
-    importedCsvRows: importRows,
+    ...(duplicate ? {
+      importSourceRowCount: rawDraft.importSourceRowCount,
+      importSourceColumnCount: rawDraft.importSourceColumnCount,
+    } : {
+      importedCsvFileName: importSourceFileName,
+      importedCsvDelimiter: importDelimiter,
+      importedCsvRows: importRows,
+    }),
   };
 }
 
@@ -312,6 +322,15 @@ function resolveReferencedTableColumns(draft, catalogTables, referencedTableName
 function validateDraft(draft, { catalogTables = [] } = {}) {
   const errors = [];
   const tableName = normalizeTrimmed(draft.tableName);
+
+  if (draft.importFormat === "duplicate" && draft.fillImportedRows) {
+    if (draft.importRows.length !== draft.importSourceRowCount) {
+      errors.push("Source and target row counts must match before saving.");
+    }
+    if (!getImportedFillColumns(draft).length) {
+      errors.push("Keep a source column or turn off Fill to create an empty table.");
+    }
+  }
 
   if (!tableName) {
     errors.push("Table name cannot be empty.");
@@ -882,7 +901,7 @@ function buildPreviewSql({ draft, validationErrors, warnings, analysis, readOnly
         ? [preservedConstraintComments.join("\n")]
         : []
     ),
-    ...buildImportedInsertPreviewSql(draft),
+    ...buildImportedInsertPreviewSql(draft, draft.importFormat === "duplicate" ? 4 : 3),
   ].join("\n\n");
 }
 
@@ -941,7 +960,7 @@ function getImportedRows(draft) {
     : draft.importedCsvRows ?? [];
 }
 
-function buildImportedInsertPreviewSql(draft, maxRows = 3) {
+function buildImportedInsertPreviewSql(draft, maxRows) {
   const importRows = getImportedRows(draft);
 
   if (!draft.fillImportedRows || !importRows.length) {
@@ -963,8 +982,13 @@ function buildImportedInsertPreviewSql(draft, maxRows = 3) {
     ") VALUES",
   ].join(" ");
   const previewStatements = importRows.slice(0, maxRows).map((row) => {
+    if (draft.importFormat === "duplicate" && row.some(cell => cell?.__type === "blob" && cell.sizeBytes > 256)) {
+      return "-- INSERT with a large BLOB omitted from preview. The full value will be copied.";
+    }
     const valueSql = importedColumns
-      .map((column) => formatImportedCellValueForSql(column, row[column.importedValueIndex]))
+      .map((column) => draft.importFormat === "duplicate"
+        ? duplicateSqlLiteral(row[column.importedValueIndex])
+        : formatImportedCellValueForSql(column, row[column.importedValueIndex]))
       .join(", ");
 
     return [insertPrefix, "(", valueSql, ");"].join(" ");
@@ -1441,11 +1465,18 @@ export function createImportDatasetFromText({ fileName = "", text = "", format =
   return createDelimitedImportDataset({ fileName, text, format: importFormat });
 }
 
-export function createTableDesignerDraftFromImport(
-  { fileName = "", text = "", format = "" },
+export function createTableDesignerDraftFromImport(input, context) {
+  return draftFromDataset(createImportDatasetFromText(input), context);
+}
+
+export function createTableDesignerDraftFromDuplicate(input, context) {
+  return draftFromDataset(createDuplicateDataset(input), context);
+}
+
+function draftFromDataset(
+  dataset,
   { catalogTables = [], supportedTypes = DEFAULT_TABLE_DESIGNER_TYPES, readOnly = false } = {}
 ) {
-  const dataset = createImportDatasetFromText({ fileName, text, format });
   const columns = dataset.columns.map((column, index) =>
     createEmptyTableDesignerColumn({
       name: column.targetName,
@@ -1460,7 +1491,7 @@ export function createTableDesignerDraftFromImport(
     {
       mode: "create",
       originalTableName: "",
-      tableName: suggestImportedTableName(dataset.sourceFileName, catalogTables),
+      tableName: suggestImportedTableName(dataset.fileName ?? dataset.sourceFileName, catalogTables),
       columns,
       uniqueConstraints: [],
       checkConstraints: [],
@@ -1471,9 +1502,8 @@ export function createTableDesignerDraftFromImport(
       importSourceFileName: dataset.sourceFileName,
       importDelimiter: dataset.delimiter,
       importRows: dataset.rows,
-      importedCsvFileName: dataset.sourceFileName,
-      importedCsvDelimiter: dataset.delimiter,
-      importedCsvRows: dataset.rows,
+      importSourceRowCount: dataset.rowCount,
+      importSourceColumnCount: columns.length,
     },
     { catalogTables, supportedTypes, readOnly }
   );

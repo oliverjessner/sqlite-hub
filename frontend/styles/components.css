@@ -1801,6 +1801,14 @@ input.table-designer-sidebar__search-input[type='search'] {
     min-height: 0;
 }
 
+.table-designer-main:has([data-duplicate-counts]) {
+    overflow-y: auto;
+}
+
+.table-designer-main:has([data-duplicate-counts]) .table-designer-grid {
+    min-height: calc(3 * var(--spacing-10));
+}
+
 .table-designer-preview__header {
     align-items: center;
     border-bottom: 1px solid rgb(var(--rgb-outline) / 0.16);

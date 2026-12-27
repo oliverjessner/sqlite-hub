@@ -77,6 +77,30 @@ function serializeRows(rows, options = {}) {
   return rows.map((row) => serializeRow(row, options));
 }
 
+// With safeIntegers enabled, SQLite INTEGERs arrive as bigint and REALs as
+// numbers. Only integral REALs and wide INTEGERs need extra type information.
+function serializeTypedRows(rows, { blobMode, numericHints } = {}) {
+  return rows.map((row, index) => Object.fromEntries(
+    Object.entries(row).map(([name, value]) => {
+      let typed;
+      if (typeof value === "bigint") {
+        if (Number.isSafeInteger(Number(value))) return [name, Number(value)];
+        typed = { __type: "integer", value: String(value) };
+      } else if (typeof value === "number" && (Number.isInteger(value) || !Number.isFinite(value))) {
+        typed = { __type: "real", value };
+      } else {
+        return [name, serializeSqliteValue(value, { blobMode })];
+      }
+
+      // The grid needs ordinary scalars. Direct duplicates carry the typed
+      // cell itself instead of a separate list of exceptions.
+      if (!numericHints) return [name, typed];
+      numericHints.push([index, name, typed]);
+      return [name, typed.value];
+    })
+  ));
+}
+
 function decodeBlobPayload(payload) {
   const encoding = payload.encoding ?? "base64";
   const rawData = payload.data ?? payload.value ?? "";
@@ -117,5 +141,6 @@ module.exports = {
   normalizeDeclaredType,
   serializeRow,
   serializeRows,
+  serializeTypedRows,
   serializeSqliteValue,
 };

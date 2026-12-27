@@ -1,5 +1,5 @@
 const { ValidationError, errorResponse, mapSqliteError } = require("../../utils/errors");
-const { serializeRows } = require("../../utils/sqliteTypes");
+const { normalizeDeclaredType, serializeRows, serializeTypedRows } = require("../../utils/sqliteTypes");
 const { getTableDetail } = require("./introspection");
 const { getFirstKeyword, getPragmaDetails, splitSqlStatements } = require("./sqlStatements");
 const { executeSqlBatch } = require("./sqlBatch");
@@ -290,6 +290,7 @@ class SqlExecutor {
     const startedAt = Date.now();
     const results = [];
     let lastResultSet = null;
+    let resultMetadata;
     let totalChanges = 0;
     try {
       executeSqlBatch(db, statements, (statement, index, keyword) => {
@@ -298,13 +299,24 @@ class SqlExecutor {
           : db.prepare(statement);
 
         if (prepared.reader) {
+          const typed = options.resultMode === "editor" || options.resultMode === "duplicate";
+          if (typed) prepared.safeIntegers();
           const { rows, truncated } = readResultRows(prepared, rowLimit);
           const columnDefinitions = prepared.columns();
-          const serializedRows = serializeRows(rows, {
-            blobMode: options.blobMode,
-          });
-          const editableResult = resolveEditableResult(db, columnDefinitions, serializedRows);
+          const numericHints = options.resultMode === "editor" ? [] : undefined;
+          const serializedRows = typed
+            ? serializeTypedRows(rows, { blobMode: options.blobMode, numericHints })
+            : serializeRows(rows, { blobMode: options.blobMode });
+          if (typed) {
+            resultMetadata = {
+              columnAffinities: columnDefinitions.map(column => normalizeDeclaredType(column.type).affinity),
+              ...(numericHints?.length ? { numericHints } : {}),
+            };
+          }
           const columns = columnDefinitions.map((column) => column.name);
+          const editableResult = options.resultMode === "duplicate" || columns.includes("__identity")
+            ? null
+            : resolveEditableResult(db, columnDefinitions, serializedRows);
           const result = {
             index,
             sql: statement,
@@ -384,6 +396,7 @@ class SqlExecutor {
       statements: results,
       rows: lastResultSet?.rows ?? [],
       columns: lastResultSet?.columns ?? [],
+      ...resultMetadata,
       editing: lastResultSet?.editing ?? null,
       truncated: Boolean(lastResultSet?.truncated),
       rowLimit: lastResultSet ? lastResultSet.rowLimit : null,

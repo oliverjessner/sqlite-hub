@@ -162,6 +162,77 @@ test("query and table exports preserve full BLOBs through JSON and Parquet downl
   }
 });
 
+test("the grid and read-only duplicate route preserve storage classes through a designer save", async t => {
+  const { json, db } = await fixture(t);
+  const { trackResultNumbers } = await import("../frontend/js/utils/tableDuplicate.js");
+  const { createTableDesignerDraftFromDuplicate, hydrateTableDesignerDraft } =
+    await import("../frontend/js/utils/tableDesigner.js");
+  const sql = "SELECT 7 AS value UNION ALL SELECT 7.0 UNION ALL SELECT '007' " +
+    "UNION ALL SELECT 9223372036854775807 UNION ALL SELECT x'00FF' UNION ALL SELECT '  '";
+  const expected = [[7n, "integer"], [7, "real"], ["007", "text"], [9223372036854775807n, "integer"],
+    [Buffer.from([0, 255]), "blob"], ["  ", "text"]];
+  for (const [table, route] of [["grid", "/sql/execute"], ["rerun", "/export/query.duplicate"]]) {
+    const { data: result } = await json(route, { sql });
+    if (table === "grid") {
+      trackResultNumbers(result);
+      result.rows.reverse();
+    }
+    const imported = createTableDesignerDraftFromDuplicate({ result, fileName: table, sourceName: table });
+    const draft = hydrateTableDesignerDraft(imported.draft);
+    assert.equal(draft.canSave, true);
+    assert.equal(draft.columns[0].type, "BLOB");
+    assert.equal(draft.importSourceRowCount, expected.length);
+    assert.equal(draft.importedCsvRows, undefined);
+    assert.match(draft.sqlPreview, /9223372036854775807/);
+    assert.match(draft.sqlPreview, /'007'/);
+    await json("/table-designer/save", { draft });
+    const actual = db.prepare(`SELECT value, typeof(value) FROM ${table} ORDER BY rowid`).raw().safeIntegers().all();
+    assert.deepEqual(actual, table === "grid" ? [...expected].reverse() : expected);
+  }
+  await json("/export/query.duplicate", { sql: "DELETE FROM files RETURNING id" }, 400);
+  assert.equal(db.prepare("SELECT count(*) FROM files").pluck().get(), 1);
+});
+
+test("duplicates reject partial BLOBs, preserve full BLOBs and keep Browse filters and sorting", async t => {
+  const { json, db, blob } = await fixture(t);
+  const { createTableDesignerDraftFromDuplicate } = await import("../frontend/js/utils/tableDesigner.js");
+  const sql = "SELECT id, payload FROM files";
+  const build = result => createTableDesignerDraftFromDuplicate({ result, fileName: "copy", sourceName: "files" });
+  const preview = await json("/sql/execute", { sql });
+  assert.throws(() => build(preview.data), /partial BLOB/);
+  const full = await json("/export/query.duplicate", { sql });
+  await json("/table-designer/save", { draft: build(full.data).draft });
+  assert.deepEqual(db.prepare("SELECT payload FROM copy").pluck().get(), blob);
+
+  db.exec("INSERT INTO files VALUES (2, x'00'), (3, NULL)");
+  const { data } = await json("/export/table.duplicate", {
+    tableName: "files", filterColumn: "id", filterOperator: ">", filterValue: "1",
+    sortColumn: "id", sortDirection: "desc",
+  });
+  const { draft } = build(data);
+  assert.equal(draft.importSourceRowCount, 2);
+  assert.equal(draft.columns[0].primaryKey, false);
+  assert.deepEqual(draft.importRows, [[3, null], [2, { __type: "blob", encoding: "base64", data: "AA==", sizeBytes: 1 }]]);
+  assert.match(draft.sqlPreview, /X'00'/);
+  draft.tableName = "filtered_copy";
+  await json("/table-designer/save", { draft });
+  assert.deepEqual(db.prepare("SELECT id, payload FROM filtered_copy ORDER BY rowid").raw().all(),
+    [[3, null], [2, Buffer.from([0])]]);
+});
+
+test("empty duplicates retain column types and ambiguous or incomplete results need correction", async t => {
+  const { json } = await fixture(t);
+  const { createTableDesignerDraftFromDuplicate } = await import("../frontend/js/utils/tableDesigner.js");
+  const { data } = await json("/export/query.duplicate", { sql: "SELECT id, payload FROM files WHERE 0" });
+  const build = result => createTableDesignerDraftFromDuplicate({ result, fileName: "empty_copy", sourceName: "files" });
+  const { draft } = build(data);
+  assert.equal(draft.fillImportedRows, false);
+  assert.deepEqual(draft.columns.map(column => column.type), ["INTEGER", "BLOB"]);
+  await json("/table-designer/save", { draft });
+  assert.throws(() => build({ ...data, rowCount: 1 }), /incomplete/);
+  assert.throws(() => build({ ...data, columns: ["id", "id"] }), /distinct/);
+});
+
 test("displayed Parquet preserves the supplied rows and columns without an active database", async (t) => {
   const { request, connectionManager } = await fixture(t);
   connectionManager.closeCurrent();
