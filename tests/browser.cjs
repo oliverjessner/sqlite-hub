@@ -530,6 +530,50 @@ test("Query and Browse exports warn while the editor has uncommitted changes", a
   assert.equal(await warning.count(), 0);
 });
 
+test("Open Database keeps the label and read-only choice when retrying a missing path", async t => {
+  const { page, root, sample, other, connectionManager } = await openEditor(t, { withSecondConnection: true });
+  await page.locator('nav a[href="#/connections"]').click();
+  await page.locator('[data-action="open-modal"][data-modal="open-connection"]').click();
+  const form = page.locator('[data-form="open-connection"]');
+  const file = form.locator('input[name="path"]');
+  const label = form.locator('input[name="label"]');
+  const readOnly = form.locator('input[name="readOnly"]');
+  const submit = form.locator('button[type="submit"]');
+  const missing = path.join(root, "missing.db");
+  const name = "Research & notes";
+  await file.fill(missing);
+  await label.fill(name);
+  await readOnly.check();
+  const [failed] = await Promise.all([
+    page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/api/connections/open")),
+    submit.click(),
+  ]);
+  assert.equal(failed.status(), 404);
+  assert.equal((await failed.json()).error.code, "NOT_FOUND");
+  await form.locator("#open-database-path-error").filter({ hasText: /\S/ }).waitFor();
+  await form.locator('input[name="path"]:focus').waitFor();
+  assert.equal(await file.getAttribute("aria-invalid"), "true");
+  assert.match(await file.getAttribute("aria-describedby"), /(?:^|\s)open-database-path-error(?:\s|$)/);
+  assert.equal(await file.inputValue(), missing);
+  assert.equal(await label.inputValue(), name);
+  assert.ok(await readOnly.isChecked());
+  assert.equal(connectionManager.getActiveConnection().id, sample.id);
+
+  await file.fill(other.path);
+  assert.equal(await file.getAttribute("aria-invalid"), null);
+  assert.equal(await file.getAttribute("aria-describedby"), null);
+  assert.equal(await form.locator("#open-database-path-error").count(), 0);
+  const [opened] = await Promise.all([waitForSuccessfulPost(page, "/api/connections/open"), submit.click()]);
+  assert.deepEqual(opened.request().postDataJSON(), { path: other.path, label: name, readOnly: true });
+  await page.waitForURL("**/#/overview");
+  await form.waitFor({ state: "detached" });
+  const active = connectionManager.getActiveConnection();
+  assert.equal(active.id, other.id);
+  assert.equal(active.label, name);
+  assert.equal(active.readOnly, true);
+  assert.equal(connectionManager.getActiveDatabase().readonly, true);
+});
+
 for (const resolution of ["commit", "rollback"]) {
   test(`switching databases can be cancelled, then completed with ${resolution} on the original file`, async t => {
     const session = await openEditor(t, { withSecondConnection: true });

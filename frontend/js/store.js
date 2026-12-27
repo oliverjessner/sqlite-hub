@@ -6512,18 +6512,24 @@ export async function resolveEditorTransaction(action, switching = false) {
 }
 
 export async function submitOpenConnection(payload) {
+    const modal = state.modal;
+    if (modal && (modal.kind !== 'open-connection' || modal.submitting)) return null;
+
+    // Submitting replaces the form, including when a transaction prompt intervenes.
+    const draft = { ...payload };
+    if (modal) modal.draft = draft;
     startModalSubmission();
 
     try {
-        const response = await requestConnectionChange(() => api.openConnection(payload), payload.label || payload.path);
+        const response = await requestConnectionChange(() => api.openConnection(draft), draft.label || draft.path);
         if (!response) return null;
-        closeModalInternal();
+        if (state.modal === modal) closeModalInternal();
         pushToast(response.message || 'Database connected.', 'success');
         await refreshConnectionsState();
         invalidateDatabaseCaches();
         return response.data;
     } catch (error) {
-        withModalError(error);
+        if (state.modal === modal) withModalError(error);
         return null;
     }
 }

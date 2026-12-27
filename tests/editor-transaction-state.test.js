@@ -17,6 +17,7 @@ async function fixture(t, transactionId = "tx-one") {
     if (url.startsWith("/api/sql/history?")) return ok({ items: [] });
     const body = options.body && JSON.parse(options.body);
     session.requests.push({ url, body });
+    if (url === "/api/connections/open") return fail("NOT_FOUND");
     if (url === "/api/sql/execute") {
       if (session.failSql) return fail("SQLITE_CONSTRAINT");
       return ok({ statements: [], sql: body.sql });
@@ -61,6 +62,22 @@ test("cancelling any active connection change preserves the transaction without 
     assert.equal(store.getState().connections.loading, false);
     assert.deepEqual(session.requests, []);
   }
+});
+
+test("Open Database keeps the draft after resolving a transaction and failing to open the file", async t => {
+  const { store, session } = await fixture(t);
+  const draft = { path: "/missing.db", label: "Research", readOnly: true };
+  store.openModal("open-connection");
+  const pending = store.submitOpenConnection(draft);
+  assert.equal(store.getState().modal.kind, "transaction-switch");
+  assert.equal(await store.resolveEditorTransaction("rollback", true), true);
+  assert.equal(await pending, null);
+  assert.deepEqual(session.requests[1], { url: "/api/connections/open", body: draft });
+  const { modal } = store.getState();
+  assert.equal(modal.kind, "open-connection");
+  assert.equal(modal.submitting, false);
+  assert.equal(modal.error.code, "NOT_FOUND");
+  assert.deepEqual(modal.draft, draft);
 });
 
 test("a failed commit keeps the original database and waits for an explicit new choice", async t => {
