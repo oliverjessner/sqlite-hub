@@ -89,6 +89,10 @@ Follow these rules exactly when creating or modifying UI controls.
 
 ## Modal Inventory
 
+Give the shared dialog an accessible name from its heading. Focus the first editable field or the safe action for a confirmation. Honor explicit focus targets for validation errors. During updates, preserve the current control and text selection when possible.
+
+Keep Tab and Shift+Tab inside the dialog and suspend workspace shortcuts. When all controls are disabled, focus the dialog itself. When the dialog closes, restore focus to the opener in the same view and database. For actions in a closed menu, focus its summary.
+
 All app modals use the shared shell in `frontend/js/components/modal.js` through `renderModal(state)` and its `contentByKind` map. The single modal state lives at `state.modal`. The generic opener is `openModal(kind, options)` in `frontend/js/store.js`; generic `data-action="open-modal"` dispatch is handled in `frontend/js/app.js`.
 
 | Modal kind                           | Where it appears                                                                                                       | Open/state owner                                                                                                                                                                           | Body renderer                                |

@@ -3,6 +3,7 @@ import { renderAppShell } from './components/appShell.js';
 import { setupMobileNavigation } from './components/mobileNavigation.js';
 import { downloadTextFile } from './utils/download.js';
 import { renderModal } from './components/modal.js';
+import { createModalFocus, wrapModalTab } from './components/modalFocus.js';
 import { renderQueryHistoryDetail } from './components/queryHistoryDetail.js';
 import { renderQueryHistoryListItem } from './components/queryHistoryPanel.js';
 import { handleSidebarGroupKeydown, renderSidebar, toggleSidebarGroup } from './components/sidebar.js';
@@ -347,6 +348,7 @@ const shellRefs = {
     toast: document.querySelector('#toast-root'),
 };
 const mobileNavigation = setupMobileNavigation(shellRefs);
+const modalFocus = createModalFocus(shellRefs);
 let lastRenderedRoutePath = null;
 let lastRenderedRouteName = null;
 let lastRenderedTopNavMarkup = '';
@@ -1688,27 +1690,27 @@ function focusMediaTaggingTagSearchInput() {
     return true;
 }
 
-function focusModalAutofocusElement() {
-    const element = shellRefs.modal.querySelector('[autofocus]');
-
-    if (
-        !(
-            element instanceof HTMLInputElement ||
-            element instanceof HTMLTextAreaElement ||
-            element instanceof HTMLSelectElement ||
-            element instanceof HTMLButtonElement
-        )
+function restoreWorkspaceFocus(state, focusedInput) {
+    if (pendingQueryEditorFocus && (state.route.name === 'editor' || state.route.name === 'editorResults')) {
+        if (focusQueryEditorInput()) {
+            pendingQueryEditorFocus = false;
+        }
+    } else if (pendingMediaTaggingTagSearchFocus && state.route.name === 'mediaTaggingQueue') {
+        if (focusMediaTaggingTagSearchInput()) {
+            pendingMediaTaggingTagSearchFocus = false;
+        }
+    } else if (
+        pendingNewTableDesignerAutofocus &&
+        state.route.name === 'tableDesigner' &&
+        state.route.params?.isNew &&
+        state.tableDesigner.draft?.mode === 'create'
     ) {
-        return false;
+        if (focusNewTableDesignerNameField()) {
+            pendingNewTableDesignerAutofocus = false;
+        }
+    } else {
+        restoreFocusedInputState(focusedInput);
     }
-
-    element.focus({ preventScroll: true });
-
-    if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
-        element.setSelectionRange(element.value.length, element.value.length);
-    }
-
-    return true;
 }
 
 function updateSidebar(markup) {
@@ -1845,6 +1847,7 @@ async function handleDocumentMarkdownImport(fileInput) {
 }
 
 function renderApp(state) {
+    modalFocus.updateContext(state);
     if (state.modal || state.route.path !== lastRenderedRoutePath) mobileNavigation.close();
     syncDocumentTitle(state);
     if (documentAutosaveTimer !== null && (!state.documents.dirty || state.documents.saveError)) {
@@ -1916,7 +1919,7 @@ function renderApp(state) {
         return;
     }
 
-    const focusedInput = captureFocusedInputState();
+    const focusedInput = modalMarkup || modalChanged ? null : captureFocusedInputState();
     const queryHistoryScrollState = captureQueryHistoryScrollState();
     // Opening or filtering the table chooser replaces the grid along with the sidebar.
     const previousGrid = dataSidebarChanged && previousRouteName === 'data' && state.route.name === 'data'
@@ -2012,16 +2015,6 @@ function renderApp(state) {
         replaceChildrenFromRenderedMarkup(shellRefs.panel, panel);
     }
 
-    if (modalChanged) {
-        // Keep the original controls, including disabled values behind Set NULL, in place.
-        const returningToRow = !state.modal && !panelChanged && shellRefs.modal.querySelector('[data-form="apply-row-update-preview"]');
-        shellRefs.shell.inert = ['row-update-preview', 'document-save-error', 'discard-table-draft'].includes(state.modal?.kind);
-        replaceChildrenFromRenderedMarkup(shellRefs.modal, modalMarkup);
-        if (returningToRow) {
-            shellRefs.panel.querySelector('button[form][type="submit"]')?.focus({ preventScroll: true });
-        }
-    }
-
     if (toastMarkup !== lastRenderedToastMarkup) {
         replaceChildrenFromRenderedMarkup(shellRefs.toast, toastMarkup);
     }
@@ -2047,28 +2040,8 @@ function renderApp(state) {
             ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
 
-    if (pendingQueryEditorFocus && (state.route.name === 'editor' || state.route.name === 'editorResults')) {
-        if (focusQueryEditorInput()) {
-            pendingQueryEditorFocus = false;
-        }
-    } else if (pendingMediaTaggingTagSearchFocus && state.route.name === 'mediaTaggingQueue') {
-        if (focusMediaTaggingTagSearchInput()) {
-            pendingMediaTaggingTagSearchFocus = false;
-        }
-    } else if (
-        pendingNewTableDesignerAutofocus &&
-        state.route.name === 'tableDesigner' &&
-        state.route.params?.isNew &&
-        state.tableDesigner.draft?.mode === 'create'
-    ) {
-        if (focusNewTableDesignerNameField()) {
-            pendingNewTableDesignerAutofocus = false;
-        }
-    } else if (modalChanged && state.modal && focusModalAutofocusElement()) {
-        // Modal content is inserted dynamically, so native autofocus is not reliable.
-    } else {
-        restoreFocusedInputState(focusedInput);
-    }
+    const modalFocused = modalChanged && modalFocus.render(modalMarkup);
+    if (!modalMarkup && !modalFocused) restoreWorkspaceFocus(state, focusedInput);
 
     lastRenderedRoutePath = state.route.path;
     lastRenderedRouteName = state.route.name;
@@ -4146,6 +4119,7 @@ document.addEventListener('click', event => {
         return;
     }
 
+    modalFocus.rememberTrigger(target);
     if (target.closest('[data-bind="data-sheet-value"]')) return;
 
     const copyColumnMenu = target.closest('[data-copy-column-menu]');
@@ -4225,6 +4199,7 @@ window.addEventListener('focus', refreshTransactionStatus);
 window.addEventListener('focus', refreshDatabaseStatus);
 
 document.addEventListener('focusin', event => {
+    modalFocus.rememberTrigger(event.target);
     rememberDocumentEditorInsertionRangeFromTarget(event.target);
 });
 
@@ -4304,9 +4279,35 @@ document.addEventListener('selectionchange', () => {
     rememberDocumentEditorInsertionRangeFromTarget(document.activeElement);
 });
 
+function handleModalKeydown(event, dialog) {
+    if (event.defaultPrevented || event.isComposing) return;
+    const target = event.target;
+    if (event.key === 'Tab') {
+        wrapModalTab(event, dialog);
+    } else if (event.key === 'Escape') {
+        event.preventDefault();
+        if (target instanceof HTMLInputElement && clearInputForEscape(target)) return;
+        closeModal();
+    } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault();
+    } else if (event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey &&
+        target instanceof HTMLInputElement && target.dataset.bind === 'edit-connection-tag-query') {
+        event.preventDefault();
+        if (!target.value.trim()) return;
+        const primaryTagAction = dialog.querySelector('[data-edit-connection-tag-primary]') ??
+            dialog.querySelector('[data-action="add-edit-connection-tag"]');
+        primaryTagAction?.click();
+    }
+}
+
 document.addEventListener('keydown', event => {
     const target = event.target;
-    if (shellRefs.sidebar.contains(target) && !shellRefs.modal.firstElementChild) {
+    const dialog = shellRefs.modal.querySelector('[data-modal-kind]');
+    if (dialog) {
+        handleModalKeydown(event, dialog);
+        return;
+    }
+    if (shellRefs.sidebar.contains(target)) {
         handleSidebarGroupKeydown(event);
         if (event.defaultPrevented) return;
     }
@@ -4335,7 +4336,7 @@ document.addEventListener('keydown', event => {
         state.route.name === 'documents'
     ) {
         event.preventDefault();
-        if (state.modal || shellRefs.view.inert) return;
+        if (shellRefs.view.inert) return;
         clearDocumentAutosaveTimer();
         void saveCurrentDocument();
         return;
@@ -4378,34 +4379,6 @@ document.addEventListener('keydown', event => {
         if (createButton && !(createButton instanceof HTMLButtonElement && createButton.disabled)) {
             createButton?.click();
         }
-        return;
-    }
-
-    if (
-        event.key === 'Enter' &&
-        !event.shiftKey &&
-        !event.altKey &&
-        !event.ctrlKey &&
-        !event.metaKey &&
-        !event.defaultPrevented &&
-        target instanceof HTMLElement &&
-        target.dataset.bind === 'edit-connection-tag-query'
-    ) {
-        event.preventDefault();
-        const tagQuery = target instanceof HTMLInputElement ? target.value.trim() : '';
-
-        if (!tagQuery) {
-            return;
-        }
-
-        const primaryTagAction =
-            document.querySelector('[data-edit-connection-tag-primary]') ??
-            document.querySelector('[data-action="add-edit-connection-tag"]');
-
-        if (primaryTagAction instanceof HTMLElement) {
-            primaryTagAction.click();
-        }
-
         return;
     }
 
@@ -4458,12 +4431,6 @@ document.addEventListener('keydown', event => {
 
     if (target instanceof HTMLInputElement && clearInputForEscape(target)) {
         event.preventDefault();
-        return;
-    }
-
-    if (state.modal) {
-        event.preventDefault();
-        closeModal();
         return;
     }
 
@@ -5115,6 +5082,7 @@ document.addEventListener('submit', async event => {
 
     event.preventDefault();
     const submitter = event.submitter instanceof HTMLElement ? event.submitter : null;
+    modalFocus.rememberTrigger(submitter);
     const formData = submitter ? new FormData(form, submitter) : new FormData(form);
 
     switch (form.dataset.form) {
