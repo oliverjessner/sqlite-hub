@@ -1,5 +1,6 @@
 # v4.0.0
 
+- Browse and Sheets show the table name, matching and total row counts, active filter and sort order. Clear the filter in either view. The Export dialog shows which rows Export and Duplicate include across all pages.
 - The SQL Editor restores your tabs and active draft for each database in this browser. Opening a table from Browse reuses an empty tab or creates a new one, keeping existing SQL intact.
 - Table Designer keeps unsaved changes for each database and table while you navigate in the same tab. Imported rows, column settings and the SQL preview stay available. Replacing or discarding a draft requires confirmation.
 - Documents saves pending edits before you switch documents, views or databases. If saving fails, the draft stays open so you can **Retry**, **Keep Editing** or **Discard Changes**.

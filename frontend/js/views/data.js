@@ -1,5 +1,6 @@
 import { renderEditableDataCell } from '../components/editableDataCell.js';
 import { renderDataGrid } from '../components/dataGrid.js';
+import { renderTableScope } from '../components/tableScope.js';
 import { renderRowEditorPanel } from '../components/rowEditorPanel.js';
 import { renderDataValueBadge, renderVirtualTableBadge } from '../components/badges.js';
 import { renderWorkspaceOpenDropdown } from '../components/workspaceOpenDropdown.js';
@@ -195,7 +196,8 @@ function renderBrowseActions(state, table) {
         }
         ${
             table
-                ? `<button class="standard-button" data-action="open-data-export-modal" type="button">
+                ? `<button class="standard-button" data-action="open-data-export-modal" type="button"
+                           ${state.dataBrowser.tableLoading || table.name !== state.dataBrowser.selectedTable ? 'disabled' : ''}>
                     <span class="material-symbols-outlined text-sm">download</span>
                     ${state.dataBrowser.exportLoading ? 'Exporting...' : 'Export'}
                   </button>`
@@ -233,6 +235,10 @@ function renderWorkspaceHeader(state) {
                   : ''
           }
         </div>
+        ${renderTableScope(table, {
+            busy: Boolean(state.dataBrowser.tableLoading || state.dataBrowser.savingCell ||
+                state.dataBrowser.sheetInsertingRow || state.dataBrowser.sheetSchemaChanging),
+        })}
         ${mode === 'browse' ? renderBrowseActions(state, table) : ''}
       </div>
     </header>
@@ -595,7 +601,7 @@ function renderTableSurface(state) {
     const fromRow = totalRows === 0 ? 0 : (table.offset ?? 0) + 1;
     const toRow = totalRows === 0 ? 0 : Math.min((table.offset ?? 0) + (table.rows?.length ?? 0), totalRows);
     const pageSizes = Object.freeze([25, 50, 100, 250]);
-    const hasActiveFilter = Boolean(String(state.dataBrowser.searchQuery ?? '').trim() && activeColumn);
+    const hasActiveFilter = Boolean(table.filter);
     const sheetTableWidth = sheetsMode
         ? 44 + (table.columns ?? []).reduce(
               (total, columnName) => total + Number(state.dataBrowser.sheetColumnWidths?.[columnName] ?? 192),
@@ -657,7 +663,10 @@ function renderTableSurface(state) {
     const addSheetRowMarkup = sheetsMode && !state.dataBrowser.sheetsHasMore
         ? [
               '<button class="data-sheet-add-row" data-action="insert-data-sheet-row" type="button" ',
-              sheetSchemaDisabled || state.dataBrowser.sheetInsertingRow ? 'disabled aria-disabled="true"' : '',
+              !table.filter && !table.sort?.column ? 'data-append-row ' : '',
+              sheetSchemaDisabled || state.dataBrowser.sheetInsertingRow || state.dataBrowser.loading ||
+                  state.dataBrowser.tableLoading || state.dataBrowser.savingCell || state.dataBrowser.selectedTable !== table.name
+                  ? 'disabled aria-disabled="true"' : '',
               '><span class="material-symbols-outlined text-base">add</span>',
               state.dataBrowser.sheetInsertingRow ? 'Adding row...' : 'Add row',
               '</button>',
@@ -706,7 +715,7 @@ function renderTableSurface(state) {
         '<div class="flex flex-1 min-h-0 flex-col bg-surface-container-lowest">',
         state.dataBrowser.mode === 'sheets' ? '' : renderTableFilterBar(table, state, activeColumn),
         '<div class="custom-scrollbar flex-1 overflow-auto" data-table-horizontal-scroll ',
-        sheetsMode ? 'data-sheets-infinite-scroll ' : '',
+        sheetsMode ? 'data-sheets-infinite-scroll tabindex="-1" ' : '',
         'data-table-scroll-key="data:',
         escapeHtml(table.name),
         '">',

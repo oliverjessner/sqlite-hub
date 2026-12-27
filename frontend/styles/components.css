@@ -200,6 +200,11 @@
     width: 100%;
 }
 
+.workspace-header .table-scope {
+    flex: 1 1 18rem;
+    min-width: 0;
+}
+
 .sidebar-footer {
     margin-top: auto;
     padding: 0 var(--spacing-6);

@@ -100,10 +100,10 @@ async function checkExportSource(page, selected) {
   }
 }
 
-async function downloadQueryCsv(page) {
+async function downloadCsv(page, source = "query") {
   const [download] = await Promise.all([
     page.waitForEvent("download"),
-    page.locator('[data-action="export-query-format"][data-export-format="csv"]').click(),
+    page.locator(`[data-action="export-${source}-format"][data-export-format="csv"]`).click(),
   ]);
   assert.match(download.suggestedFilename(), /\.csv$/i);
   const csv = fs.readFileSync(await download.path(), "utf8");
@@ -114,7 +114,7 @@ async function downloadQueryCsv(page) {
 async function downloadDraftCsv(page, draft) {
   const [response, csv] = await Promise.all([
     waitForSuccessfulPost(page, "/api/export/query.csv"),
-    downloadQueryCsv(page),
+    downloadCsv(page),
   ]);
   assert.equal(response.request().postDataJSON().sql, draft);
   return csv;
@@ -257,7 +257,7 @@ test("query export keeps displayed rows separate from a modified single-line SQL
   await openExport.click();
   await checkExportSource(page, "displayed");
   await page.locator("[data-query-export-modified]").waitFor();
-  assert.equal(await downloadQueryCsv(page), "wert\n1");
+  assert.equal(await downloadCsv(page), "wert\n1");
   assert.deepEqual(posts, []);
 
   await openExport.click();
@@ -273,7 +273,7 @@ test("query export keeps displayed rows separate from a modified single-line SQL
   await openExport.click();
   await checkExportSource(page, "displayed");
   assert.ok(await page.locator('[data-action="set-query-export-source"][data-source="run"]').isDisabled());
-  assert.equal(await downloadQueryCsv(page), "wert\n1");
+  assert.equal(await downloadCsv(page), "wert\n1");
   assert.deepEqual(posts, ["/api/export/query.csv"]);
 });
 
@@ -285,8 +285,59 @@ test("displayed query CSV follows the visible sort order without re-running unch
   await firstRow.getByRole("cell", { name: "1", exact: true }).waitFor();
   await page.locator('[data-action="open-query-export-modal"]').click();
   await checkExportSource(page, "displayed");
-  assert.equal(await downloadQueryCsv(page), "wert\n1\n2");
+  assert.equal(await downloadCsv(page), "wert\n1\n2");
   assert.deepEqual(posts, []);
+});
+
+test("Browse exports all filtered rows in order and Sheets shows and clears the same filter", async t => {
+  const { page, editor, connectionManager } = await openEditor(t);
+  connectionManager.getActiveDatabase().exec(`
+    WITH RECURSIVE seq(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM seq WHERE id < 51)
+    INSERT INTO notes (id, title) SELECT id, 'keep-' || id FROM seq;
+    INSERT INTO notes (title) VALUES ('outside');
+  `);
+  const scope = page.locator("[data-table-scope]");
+  async function checkFilter(locator) {
+    const text = (await locator.innerText()).replace(/\s+/g, " ");
+    assert.match(text, /\bnotes\b/i);
+    assert.match(text, /\b51 of 52 rows\b/i);
+    assert.match(text, /title contains keep/i);
+    assert.match(text, /id descending/i);
+  }
+
+  await editor.waitFor();
+  await page.locator('nav a[data-group="data"]').click();
+  await page.locator('[data-bind="data-search-column"]').selectOption("title");
+  await page.locator('[data-bind="data-search-query"]').fill("keep");
+  await scope.filter({ hasText: /51 of 52 rows/i }).waitFor();
+  const sort = page.locator('[data-action="sort-data-column"][data-column-name="id"]');
+  await sort.click();
+  await scope.filter({ hasText: /id ascending/i }).waitFor();
+  await sort.click();
+  const rows = page.locator('[data-action="select-data-row"]');
+  await rows.first().getByText("keep-51", { exact: true }).waitFor();
+  assert.equal(await rows.count(), 50);
+  await checkFilter(scope);
+
+  await page.locator('[data-action="open-data-export-modal"]').click();
+  await checkFilter(page.locator("[data-data-export-scope]"));
+  assert.match(await page.locator("[data-export-modal]").innerText(), /all matching rows across all pages/i);
+  const csv = await downloadCsv(page, "data");
+  const expected = Array.from({ length: 51 }, (_, i) => `${51 - i},keep-${51 - i}`);
+  assert.deepEqual(csv.split("\n"), ["id,title", ...expected]);
+
+  await page.locator('nav a[href="#/sheets"]').click();
+  const titles = page.locator('[data-sheet-cell][data-column-name="title"]');
+  await titles.first().getByText("keep-51", { exact: true }).waitFor();
+  assert.equal(await titles.count(), 51);
+  await checkFilter(scope);
+  await page.locator('[data-action="clear-data-filter"]').click();
+  await titles.first().getByText("outside", { exact: true }).waitFor();
+  assert.equal(await titles.count(), 52);
+  const cleared = await scope.innerText();
+  assert.match(cleared, /\b52 rows\b/i);
+  assert.doesNotMatch(cleared, /\bof 52 rows\b|keep/i);
+  assert.match(cleared, /id descending/i);
 });
 
 test("query export defaults to running the draft when there is no result set", async t => {
