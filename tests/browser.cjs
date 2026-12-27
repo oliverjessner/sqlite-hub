@@ -234,6 +234,64 @@ test("the SQL editor preserves drafts and history on reload and shows committed 
   assert.equal(await editor.inputValue(), draft);
 });
 
+test("the Workspace arrow toggles without navigation and its link reopens the last child", async t => {
+  const { page, editor } = await openEditor(t);
+  const draft = "SELECT title FROM notes;";
+  await editor.fill(draft);
+  const url = page.url();
+  const selector = 'nav button[data-action="toggle-sidebar-group"][data-group="workspace"]';
+  const toggle = page.locator(selector);
+  const controls = await toggle.getAttribute("aria-controls");
+  assert.ok(controls);
+  const submenu = page.locator(`[id="${controls}"]`);
+  async function checkToggle(expanded) {
+    await page.locator(`${selector}:focus[aria-expanded="${expanded}"]`).waitFor();
+    await submenu.waitFor({ state: expanded ? "visible" : "hidden" });
+    assert.equal(page.url(), url);
+    assert.equal(await editor.inputValue(), draft);
+  }
+
+  assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+  await toggle.click();
+  await checkToggle(true);
+  await page.keyboard.press("Enter");
+  await checkToggle(false);
+  await page.keyboard.press("Space");
+  await checkToggle(true);
+  await page.keyboard.press("Tab");
+  await submenu.locator('a[href="#/documents"]:focus').waitFor();
+  await page.keyboard.press("Escape");
+  await checkToggle(false);
+
+  await page.keyboard.press("ArrowRight");
+  await submenu.locator('a[href="#/documents"]:focus').waitFor();
+  await page.keyboard.press("ArrowLeft");
+  await checkToggle(false);
+
+  await toggle.click();
+  await submenu.locator('a[href="#/backups"]').click();
+  await page.waitForURL("**/#/backups");
+  const backups = page.locator('[data-action="refresh-backups"]');
+  await backups.waitFor();
+  await page.locator('nav a[href="#/editor"]').click();
+  assert.equal(await editor.inputValue(), draft);
+  await page.locator('nav a[data-group="workspace"]').click();
+  await page.waitForURL("**/#/backups");
+  await backups.waitFor();
+  await page.setViewportSize({ width: 1024, height: 480 });
+  await toggle.click();
+  await submenu.waitFor({ state: "hidden" });
+  assert.ok(page.url().endsWith("#/backups"));
+  await backups.waitFor();
+  for (const button of await page.locator('nav button[data-action="toggle-sidebar-group"]').all()) {
+    await button.click();
+  }
+  assert.equal(await page.locator('nav button[aria-expanded="true"]').count(), 5);
+  await page.locator('nav a[href="#/settings"]').focus();
+  assert.ok(await page.locator('nav.sidebar-links').evaluate(nav => nav.scrollTop > 0));
+  assert.ok(await page.locator(".sidebar-footer-card").evaluate(card => card.getBoundingClientRect().bottom <= innerHeight));
+});
+
 async function openNotesInSqlEditor(page) {
   const executions = [];
   page.on("request", request => {

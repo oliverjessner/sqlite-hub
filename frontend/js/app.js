@@ -4,7 +4,7 @@ import { downloadTextFile } from './utils/download.js';
 import { renderModal } from './components/modal.js';
 import { renderQueryHistoryDetail } from './components/queryHistoryDetail.js';
 import { renderQueryHistoryListItem } from './components/queryHistoryPanel.js';
-import { renderSidebar } from './components/sidebar.js';
+import { handleSidebarGroupKeydown, renderSidebar, toggleSidebarGroup } from './components/sidebar.js';
 import { renderStatusBar } from './components/statusBar.js';
 import {
     renderTableDesignerFeedback,
@@ -390,10 +390,6 @@ function syncDocumentTitle(state) {
     if (document.title !== nextTitle) {
         document.title = nextTitle;
     }
-}
-
-function isMediaTaggingRouteName(routeName) {
-    return routeName === 'mediaTaggingSetup' || routeName === 'mediaTaggingQueue';
 }
 
 function resetStructureGraphForDatabaseChange() {
@@ -1693,27 +1689,40 @@ function focusModalAutofocusElement() {
     return true;
 }
 
-function syncSidebarActiveRoute(routeName) {
-    if (!isMediaTaggingRouteName(routeName)) {
-        return false;
+function updateSidebar(markup) {
+    const sidebar = shellRefs.sidebar;
+    const nav = sidebar.querySelector('.sidebar-links');
+    if (!nav) {
+        replaceChildrenFromRenderedMarkup(sidebar, markup);
+        return;
     }
 
-    const mediaTaggingLink = shellRefs.sidebar.querySelector('a.sidebar-link[data-group="mediaTagging"]');
-    const setupLink = shellRefs.sidebar.querySelector('a.sidebar-sublink[href="#/media-tagging"]');
-    const queueLink = shellRefs.sidebar.querySelector('a.sidebar-sublink[href="#/media-tagging/queue"]');
+    // Updating the database picker must not reset open groups, scroll or keyboard focus.
+    const next = document.createElement('div');
+    replaceChildrenFromRenderedMarkup(next, markup);
+    sidebar.querySelector('.sidebar-footer').replaceWith(next.querySelector('.sidebar-footer'));
 
-    if (
-        !(mediaTaggingLink instanceof HTMLAnchorElement) ||
-        !(setupLink instanceof HTMLAnchorElement) ||
-        !(queueLink instanceof HTMLAnchorElement)
-    ) {
-        return false;
+    const nextNav = next.querySelector('.sidebar-links');
+    const page = nav.querySelector('[aria-current="page"]');
+    const nextPage = nextNav.querySelector('[aria-current="page"]');
+    for (const link of nextNav.querySelectorAll('a')) {
+        const current = link.dataset.group
+            ? nav.querySelector(`a[data-group="${link.dataset.group}"]`)
+            : nav.querySelector(`a:not([data-group])[href="${link.getAttribute('href')}"]`);
+        if (!current) {
+            nav.replaceWith(nextNav);
+            return;
+        }
+        current.className = link.className;
+        if (link.dataset.group) current.setAttribute('href', link.getAttribute('href'));
+        if (link === nextPage) current.setAttribute('aria-current', 'page');
+        else current.removeAttribute('aria-current');
     }
 
-    mediaTaggingLink.classList.add('is-active');
-    setupLink.classList.toggle('is-active', routeName === 'mediaTaggingSetup');
-    queueLink.classList.toggle('is-active', routeName === 'mediaTaggingQueue');
-    return true;
+    if (page !== nav.querySelector('[aria-current="page"]')) {
+        const activeToggle = nav.querySelector('.sidebar-group-row .sidebar-link.is-active + button');
+        if (activeToggle) toggleSidebarGroup(activeToggle, true);
+    }
 }
 
 async function applyMediaTaggingAndFocusSearch() {
@@ -1947,14 +1956,7 @@ function renderApp(state) {
     }
 
     if (sidebarChanged) {
-        const sidebarSynced =
-            isMediaTaggingRouteName(previousRouteName) &&
-            isMediaTaggingRouteName(state.route.name) &&
-            syncSidebarActiveRoute(state.route.name);
-
-        if (!sidebarSynced) {
-            replaceChildrenFromRenderedMarkup(shellRefs.sidebar, sidebarMarkup);
-        }
+        updateSidebar(sidebarMarkup);
     }
 
     if (statusBarChanged) {
@@ -3012,6 +3014,9 @@ async function handleAction(actionNode) {
     const { action } = actionNode.dataset;
 
     switch (action) {
+        case 'toggle-sidebar-group':
+            toggleSidebarGroup(actionNode);
+            return;
         case 'navigate':
             router.navigate(actionNode.dataset.to ?? '/');
             return;
@@ -4212,6 +4217,10 @@ document.addEventListener('selectionchange', () => {
 
 document.addEventListener('keydown', event => {
     const target = event.target;
+    if (shellRefs.sidebar.contains(target) && !shellRefs.modal.firstElementChild) {
+        handleSidebarGroupKeydown(event);
+        if (event.defaultPrevented) return;
+    }
     if (target?.matches?.('[data-bind="data-sheet-value"]') && ['Enter', 'Escape', 'Tab'].includes(event.key)) {
         void handleDataCellKeydown(event, {
             commit: commitDataCellEdit,
