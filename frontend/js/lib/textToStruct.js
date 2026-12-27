@@ -6,6 +6,22 @@ export function getTextToStructFieldNames(fields = []) {
     return fields.map(field => String(field?.name ?? '').trim()).filter(Boolean);
 }
 
+// Use the same guards for full renders, live edits and direct store actions.
+export function getTextToStructControls({ fields, input, converting, output, result }) {
+    const validation = validateTextToStructFields(fields);
+    const stale = Boolean(result.metadata && result.stale);
+    return {
+        validation,
+        stale,
+        convertLabel: converting ? 'Converting...' : 'Convert',
+        convertDisabled: converting || !input.trim() || !validation.valid,
+        clearDisabled: !input && !result.metadata && !converting,
+        canTransfer: Boolean(
+            !converting && !stale && output === 'sqlite' && result.metadata?.format === 'sqlite' && result.output.trim(),
+        ),
+    };
+}
+
 export function validateTextToStructFields(fields = []) {
     if (!Array.isArray(fields) || fields.length === 0) {
         return {

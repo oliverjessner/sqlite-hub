@@ -422,6 +422,20 @@
     margin: 0;
 }
 
+.text-to-struct-stale {
+    background: rgb(var(--rgb-primary) / 0.08);
+    border-bottom: 1px solid var(--border-subtle);
+    color: var(--color-on-surface);
+    flex: 0 0 auto;
+    font-size: 0.8125rem;
+    overflow-wrap: anywhere;
+    padding: var(--spacing-2) var(--spacing-4);
+}
+
+.text-to-struct-stale strong {
+    color: var(--color-primary-container);
+}
+
 .text-to-struct-request-error {
     align-items: flex-start;
     background: rgb(var(--rgb-error-container) / 0.12);

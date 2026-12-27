@@ -41,7 +41,7 @@ import {
     normalizeConnectionTagKey,
     normalizeConnectionTagName,
 } from './utils/connectionRegistry.js';
-import { getTextToStructFieldNames, validateTextToStructFields } from './lib/textToStruct.js';
+import { getTextToStructControls, getTextToStructFieldNames, validateTextToStructFields } from './lib/textToStruct.js';
 
 const listeners = new Set();
 const DEFAULT_SETTINGS = {
@@ -135,6 +135,8 @@ function createTextToStructField(overrides = {}) {
 function createEmptyTextToStructResult() {
     return {
         output: '',
+        table: '',
+        stale: false,
         records: [],
         errors: [],
         metadata: null,
@@ -9758,8 +9760,33 @@ export function showToast(message, tone = 'muted') {
     pushToast(message, tone);
 }
 
-function clearTextToStructError() {
-    state.textToStruct.error = null;
+// Keep the input separate so an edit never has to serialize the pasted text.
+// The source object also identifies the only response allowed to update the UI.
+let textToStructSource = null;
+
+function conversionSource({ input, ...settings }) {
+    return { input, settings: JSON.stringify(settings) };
+}
+
+function textToStructEdited() {
+    const workspace = state.textToStruct;
+    workspace.error = null;
+    if (!textToStructSource) return;
+
+    // Both input and change can fire for a single edit. Compare the effective
+    // request so repeated events and inactive options leave a valid result alone.
+    if (workspace.input === textToStructSource.input) {
+        const { payload } = buildCurrentTextToStructPayload();
+        if (payload && conversionSource(payload).settings === textToStructSource.settings) return;
+    }
+
+    textToStructSource = null;
+    workspace.converting = false;
+    workspace.result.stale = Boolean(workspace.result.metadata);
+}
+
+export function getCurrentTextToStructControls() {
+    return getTextToStructControls(state.textToStruct);
 }
 
 function syncTextToStructDeduplicateFields() {
@@ -9775,7 +9802,7 @@ function getTextToStructField(fieldId) {
 
 export function setTextToStructInput(input, options = {}) {
     state.textToStruct.input = String(input ?? '');
-    clearTextToStructError();
+    textToStructEdited();
 
     if (options.notify !== false) {
         emitChange();
@@ -9788,7 +9815,7 @@ export function setTextToStructParserType(type) {
     }
 
     state.textToStruct.parser.type = type;
-    clearTextToStructError();
+    textToStructEdited();
     emitChange();
     return true;
 }
@@ -9799,7 +9826,7 @@ export function updateTextToStructParser(field, value, options = {}) {
     }
 
     state.textToStruct.parser[field] = field === 'header' ? Boolean(value) : String(value ?? '');
-    clearTextToStructError();
+    textToStructEdited();
 
     if (options.notify !== false) {
         emitChange();
@@ -9810,7 +9837,7 @@ export function updateTextToStructParser(field, value, options = {}) {
 export function addTextToStructField() {
     const field = createTextToStructField();
     state.textToStruct.fields.push(field);
-    clearTextToStructError();
+    textToStructEdited();
     emitChange();
     return field.id;
 }
@@ -9845,7 +9872,7 @@ export function updateTextToStructField(fieldId, property, value, options = {}) 
     }
 
     syncTextToStructDeduplicateFields();
-    clearTextToStructError();
+    textToStructEdited();
 
     if (options.notify !== false) {
         emitChange();
@@ -9867,7 +9894,7 @@ export function removeTextToStructField(fieldId) {
     }
 
     syncTextToStructDeduplicateFields();
-    clearTextToStructError();
+    textToStructEdited();
     emitChange();
     return true;
 }
@@ -9877,7 +9904,7 @@ export function setTextToStructDeduplicate(enabled) {
     if (!state.textToStruct.deduplicate) {
         state.textToStruct.deduplicateFields = [];
     }
-    clearTextToStructError();
+    textToStructEdited();
     emitChange();
 }
 
@@ -9896,14 +9923,14 @@ export function toggleTextToStructDeduplicateField(fieldName, selected) {
         selection.delete(normalizedName);
     }
     state.textToStruct.deduplicateFields = [...selection];
-    clearTextToStructError();
+    textToStructEdited();
     emitChange();
     return true;
 }
 
 export function clearTextToStructDeduplicateFields() {
     state.textToStruct.deduplicateFields = [];
-    clearTextToStructError();
+    textToStructEdited();
     emitChange();
 }
 
@@ -9912,7 +9939,7 @@ export function setTextToStructErrorMode(mode) {
         return false;
     }
     state.textToStruct.errors = mode;
-    clearTextToStructError();
+    textToStructEdited();
     emitChange();
     return true;
 }
@@ -9921,11 +9948,8 @@ export function setTextToStructOutput(output) {
     if (!TEXT_TO_STRUCT_OUTPUTS.has(output)) {
         return false;
     }
-    if (state.textToStruct.output !== output) {
-        state.textToStruct.output = output;
-        state.textToStruct.result = createEmptyTextToStructResult();
-    }
-    clearTextToStructError();
+    state.textToStruct.output = output;
+    textToStructEdited();
     emitChange();
     return true;
 }
@@ -9936,7 +9960,7 @@ export function updateTextToStructOutputOptions(field, value, options = {}) {
     }
 
     state.textToStruct.outputOptions[field] = field === 'createTable' ? Boolean(value) : String(value ?? '');
-    clearTextToStructError();
+    textToStructEdited();
 
     if (options.notify !== false) {
         emitChange();
@@ -10024,29 +10048,39 @@ export async function convertCurrentTextToStruct() {
         return false;
     }
 
+    const source = conversionSource(request.payload);
+    textToStructSource = source;
     state.textToStruct.converting = true;
     state.textToStruct.error = null;
     emitChange();
 
     try {
         const response = await api.convertTextToStruct(request.payload);
+        if (textToStructSource !== source) return false;
         state.textToStruct.result = {
             output: String(response.data?.output ?? ''),
+            table: request.payload.outputOptions.table ?? '',
+            stale: false,
             records: response.data?.records ?? [],
             errors: response.data?.errors ?? [],
             metadata: response.metadata ?? null,
         };
         return true;
     } catch (error) {
+        if (textToStructSource !== source) return false;
         state.textToStruct.error = normalizeError(error);
         return false;
     } finally {
-        state.textToStruct.converting = false;
-        emitChange();
+        if (textToStructSource === source) {
+            state.textToStruct.converting = false;
+            emitChange();
+        }
     }
 }
 
 export function clearTextToStruct() {
+    textToStructSource = null;
+    state.textToStruct.converting = false;
     state.textToStruct.input = '';
     state.textToStruct.result = createEmptyTextToStructResult();
     state.textToStruct.error = null;
@@ -10054,15 +10088,12 @@ export function clearTextToStruct() {
 }
 
 export function transferTextToStructSqlToEditor() {
-    const output = String(state.textToStruct.result.output ?? '');
+    if (!getCurrentTextToStructControls().canTransfer) return false;
 
-    if (state.textToStruct.output !== 'sqlite' || !output.trim()) {
-        return false;
-    }
-
+    const { output, table } = state.textToStruct.result;
     setCurrentQuery(output, {
         origin: 'Generated by Text2Struct',
-        title: state.textToStruct.outputOptions.table || 'Text2Struct SQL',
+        title: table || 'Text2Struct SQL',
     });
     return true;
 }

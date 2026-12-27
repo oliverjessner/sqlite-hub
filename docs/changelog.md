@@ -1,5 +1,6 @@
 # v4.0.0
 
+- Text2Struct now marks outdated results and requires a fresh conversion before opening them in the SQL editor. SQL downloads and editor tabs use the table name from the conversion.
 - Fixed **Duplicate as table** in the SQL editor and Browse. Table Designer now shows source and target row counts and preserves SQLite values, including `NULL`, empty text and numeric-looking strings, without a CSV round trip.
 - Added **Query modified** and separate **Export displayed rows** and **Run and export all** options. The default uses the current grid order and preview whenever results are available.
 - Added **Transaction open** with Commit and Rollback controls, a decision before switching databases and export warnings for uncommitted changes.

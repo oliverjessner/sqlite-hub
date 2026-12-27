@@ -114,6 +114,36 @@ test("output is escaped and rendered as plain source text with collected errors"
   assert.match(main, /1 RECORDS \/\/ 1 ERRORS \/\/ JSON/);
 });
 
+test("stale SQL shows the original target, keeps copy and export, and blocks transfer", async () => {
+  const { renderTextToStructView } = await loadView();
+  const state = textToStructState({
+    output: "sqlite",
+    outputOptions: { table: "second_list", createTable: true },
+    result: {
+      output: 'CREATE TABLE "first_list" (name TEXT);',
+      records: [],
+      errors: [],
+      metadata: { format: "sqlite", recordCount: 0 },
+      table: "first_list",
+      stale: true,
+    },
+  });
+  const render = () => renderTextToStructView(state).main;
+  const stale = render();
+  assert.match(stale, /data-text-to-struct-stale role="status"\s*>\s*<strong>Output out of date/);
+  assert.match(stale, /targets <code>first_list<\/code>/);
+  assert.match(stale, /CREATE TABLE &quot;first_list&quot;/);
+  assert.match(stale, /open-text-to-struct-in-editor"[^>]*disabled/);
+  assert.doesNotMatch(stale, /(?:copy|export)-text-to-struct-output"[^>]*disabled/);
+
+  state.textToStruct.result.stale = false;
+  state.textToStruct.outputOptions.table = "first_list";
+  assert.match(render(), /data-text-to-struct-stale[^>]*hidden/);
+  assert.doesNotMatch(render(), /open-text-to-struct-in-editor"[^>]*disabled/);
+  state.textToStruct.converting = true;
+  assert.match(render(), /open-text-to-struct-in-editor"[^>]*disabled/);
+});
+
 test("generated SQLite SQL transfers to editor state without execution", async () => {
   const previousFetch = global.fetch;
   const previousWindow = global.window;
@@ -158,7 +188,7 @@ test("generated SQLite SQL transfers to editor state without execution", async (
   }
 });
 
-test("changing output format clears stale serialized output until the next conversion", async () => {
+test("changing format before the first conversion keeps the output empty", async () => {
   const previousWindow = global.window;
   global.window = { setTimeout() {} };
 

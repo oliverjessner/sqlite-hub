@@ -248,6 +248,7 @@ import {
     applyCurrentMediaTaggingSelection,
     removeCurrentTableDesignerColumn,
     setTextToStructInput,
+    getCurrentTextToStructControls,
     setTextToStructParserType,
     updateTextToStructParser,
     addTextToStructField,
@@ -277,7 +278,7 @@ import { renderSettingsView } from './views/settings.js';
 import { renderStructureView } from './views/structure.js';
 import { renderTableAdvisorView } from './views/tableAdvisor.js';
 import { renderTableDesignerView } from './views/tableDesigner.js';
-import { getInputStats, renderTextToStructView } from './views/textToStruct.js';
+import { getInputStats, renderDeduplicatePicker, renderTextToStructView } from './views/textToStruct.js';
 import { replaceChildrenFromRenderedMarkup, replaceElementFromRenderedMarkup } from './utils/dom.js';
 import { resolveDocumentTitle } from './utils/documentTitle.js';
 import {
@@ -311,7 +312,6 @@ import {
     formatTextCellCharacterCount,
     getTextCellCharacterCount,
 } from './utils/textCellStats.js';
-import { validateTextToStructFields } from './lib/textToStruct.js';
 import {
     captureTableHorizontalScrollState,
     restoreTableHorizontalScrollState,
@@ -2120,20 +2120,24 @@ function syncTextToStructInputStats(input) {
     statsNode.textContent = `${formatNumber(stats.lines)} LINES // ${formatNumber(stats.characters)} CHARS`;
 }
 
-function syncTextToStructValidationUi() {
-    const textToStruct = getState().textToStruct;
-    const validation = validateTextToStructFields(textToStruct.fields);
-    const validationNode = document.querySelector('[data-text-to-struct-validation]');
-    const convertButton = document.querySelector('[data-text-to-struct-convert]');
+function syncTextToStructControls() {
+    invalidateMainRenderCache();
+    const controls = getCurrentTextToStructControls();
+    const root = shellRefs.view;
+    const validationNode = root.querySelector('[data-text-to-struct-validation]');
+    const stale = root.querySelector('[data-text-to-struct-stale]');
+    const transfer = root.querySelector('[data-action="open-text-to-struct-in-editor"]');
 
     if (validationNode) {
-        validationNode.textContent = validation.message;
-        validationNode.classList.toggle('is-visible', !validation.valid);
+        validationNode.textContent = controls.validation.message;
+        validationNode.classList.toggle('is-visible', !controls.validation.valid);
     }
-
-    if (convertButton instanceof HTMLButtonElement) {
-        convertButton.disabled = textToStruct.converting || !textToStruct.input.trim() || !validation.valid;
-    }
+    if (stale) stale.hidden = !controls.stale;
+    if (transfer) transfer.disabled = !controls.canTransfer;
+    root.querySelector('[data-text-to-struct-convert]').disabled = controls.convertDisabled;
+    root.querySelector('[data-text-to-struct-convert-label]').textContent = controls.convertLabel;
+    root.querySelector('[data-action="clear-text-to-struct"]').disabled = controls.clearDisabled;
+    root.querySelector('.text-to-struct-request-error')?.remove();
 }
 
 async function copyTextToStructOutput() {
@@ -2167,7 +2171,7 @@ function exportTextToStructOutput() {
 
     const output = String(textToStruct.result.output ?? '');
     const exportConfig = buildTextToStructExport(textToStruct.result.metadata.format ?? textToStruct.output, {
-        table: textToStruct.outputOptions.table,
+        table: textToStruct.result.table,
     });
 
     try {
@@ -4354,7 +4358,7 @@ document.addEventListener('input', event => {
     if (bindNode.dataset.bind === 'text-to-struct-input') {
         setTextToStructInput(bindNode.value, { notify: false });
         syncTextToStructInputStats(bindNode.value);
-        syncTextToStructValidationUi();
+        syncTextToStructControls();
         return;
     }
 
@@ -4363,6 +4367,7 @@ document.addEventListener('input', event => {
             return;
         }
         updateTextToStructParser(bindNode.dataset.field, bindNode.value, { notify: false });
+        syncTextToStructControls();
         return;
     }
 
@@ -4374,7 +4379,7 @@ document.addEventListener('input', event => {
             return;
         }
         updateTextToStructField(bindNode.dataset.columnId, bindNode.dataset.field, bindNode.value, { notify: false });
-        syncTextToStructValidationUi();
+        syncTextToStructControls();
         return;
     }
 
@@ -4383,6 +4388,7 @@ document.addEventListener('input', event => {
             return;
         }
         updateTextToStructOutputOptions(bindNode.dataset.field, bindNode.value, { notify: false });
+        syncTextToStructControls();
         return;
     }
 
@@ -4611,6 +4617,17 @@ document.addEventListener('change', event => {
             key: bindNode.dataset.locationKey,
             selected: bindNode instanceof HTMLInputElement && bindNode.checked,
         });
+        return;
+    }
+
+    // Text fields already update on input. Replacing the whole view on blur
+    // would remove the Convert button between pointerdown and click.
+    if (bindNode instanceof HTMLInputElement && bindNode.type === 'text' &&
+        bindNode.dataset.bind.startsWith('text-to-struct-')) {
+        if (bindNode.dataset.field === 'name') {
+            const picker = shellRefs.view.querySelector('.text-to-struct-multipick');
+            if (picker) replaceElementFromRenderedMarkup(picker, renderDeduplicatePicker(getState().textToStruct));
+        }
         return;
     }
 

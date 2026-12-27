@@ -1,6 +1,6 @@
 import { escapeHtml, formatNumber } from '../utils/format.js';
 import { renderPageHeader } from '../components/pageHeader.js';
-import { TEXT_TO_STRUCT_FIELD_TYPES, validateTextToStructFields } from '../lib/textToStruct.js';
+import { TEXT_TO_STRUCT_FIELD_TYPES, getTextToStructControls } from '../lib/textToStruct.js';
 
 const PARSER_OPTIONS = [
     ['delimiter', 'Delimiter'],
@@ -138,7 +138,7 @@ function renderSchemaField(field, index, sqliteOutput) {
     `;
 }
 
-function renderDeduplicatePicker(textToStruct) {
+export function renderDeduplicatePicker(textToStruct) {
     const availableFields = textToStruct.fields.map(field => String(field.name ?? '').trim()).filter(Boolean);
     const selected = new Set(textToStruct.deduplicateFields ?? []);
     const selectedLabel = selected.size ? `BY: ${[...selected].join(', ')}` : 'ALL FIELDS';
@@ -219,9 +219,8 @@ function renderParserOptions(textToStruct) {
     return '';
 }
 
-function renderConfiguration(textToStruct) {
+function renderConfiguration(textToStruct, validation) {
     const sqliteOutput = textToStruct.output === 'sqlite';
-    const validation = validateTextToStructFields(textToStruct.fields);
 
     return `
       <aside class="text-to-struct-config custom-scrollbar">
@@ -298,7 +297,7 @@ function getInputStats(input) {
     };
 }
 
-function renderInputPanel(textToStruct) {
+function renderInputPanel(textToStruct, controls) {
     const stats = getInputStats(textToStruct.input);
 
     return `
@@ -307,7 +306,7 @@ function renderInputPanel(textToStruct) {
           <h2>Input</h2>
           <div class="text-to-struct-panel__actions">
             <span class="text-to-struct-stats" data-text-to-struct-input-stats>${escapeHtml(formatNumber(stats.lines))} LINES // ${escapeHtml(formatNumber(stats.characters))} CHARS</span>
-            <button class="standard-button" data-action="clear-text-to-struct" type="button" ${textToStruct.input ? '' : 'disabled'}>
+            <button class="standard-button" data-action="clear-text-to-struct" type="button" ${controls.clearDisabled ? 'disabled' : ''}>
               <span class="material-symbols-outlined" aria-hidden="true">clear</span>
               Clear
             </button>
@@ -363,7 +362,7 @@ function renderResultStatus(textToStruct) {
     return `<div class="text-to-struct-result-status">${escapeHtml(parts.join(' // '))}</div>`;
 }
 
-function renderOutputPanel(textToStruct) {
+function renderOutputPanel(textToStruct, controls) {
     const hasResult = Boolean(textToStruct.result.metadata);
     const output = String(textToStruct.result.output ?? '');
 
@@ -388,7 +387,7 @@ function renderOutputPanel(textToStruct) {
             </button>
             ${
                 textToStruct.output === 'sqlite'
-                    ? `<button class="standard-button" data-action="open-text-to-struct-in-editor" type="button" ${hasResult && output.trim() ? '' : 'disabled'}>
+                    ? `<button class="standard-button" data-action="open-text-to-struct-in-editor" type="button" ${controls.canTransfer ? '' : 'disabled'}>
                         <span class="material-symbols-outlined" aria-hidden="true">terminal</span>
                         Open in SQL Editor
                       </button>`
@@ -406,7 +405,12 @@ function renderOutputPanel(textToStruct) {
         }
         ${
             hasResult
-                ? `<pre class="text-to-struct-output custom-scrollbar" tabindex="0"><code>${escapeHtml(output)}</code></pre>
+                ? `<div class="text-to-struct-stale" data-text-to-struct-stale role="status" ${controls.stale ? '' : 'hidden'}>
+                     <strong>Output out of date.</strong>
+                     ${textToStruct.result.table ? `The SQL below targets <code>${escapeHtml(textToStruct.result.table)}</code>.` : ''}
+                     Convert again to update it.
+                   </div>
+                   <pre class="text-to-struct-output custom-scrollbar" tabindex="0"><code>${escapeHtml(output)}</code></pre>
                    ${renderResultStatus(textToStruct)}
                    ${renderCollectedErrors(textToStruct.result.errors)}`
                 : `<div class="text-to-struct-empty">
@@ -421,18 +425,17 @@ function renderOutputPanel(textToStruct) {
 
 export function renderTextToStructView(state) {
     const textToStruct = state.textToStruct;
-    const validation = validateTextToStructFields(textToStruct.fields);
-    const convertDisabled = textToStruct.converting || !textToStruct.input.trim() || !validation.valid;
+    const controls = getTextToStructControls(textToStruct);
     const actions = `
       <button
         class="signature-button"
         data-action="convert-text-to-struct"
         data-text-to-struct-convert
         type="button"
-        ${convertDisabled ? 'disabled' : ''}
+        ${controls.convertDisabled ? 'disabled' : ''}
       >
         <span class="material-symbols-outlined" aria-hidden="true">data_object</span>
-        ${textToStruct.converting ? 'Converting...' : 'Convert'}
+        <span data-text-to-struct-convert-label>${controls.convertLabel}</span>
       </button>
     `;
 
@@ -443,10 +446,10 @@ export function renderTextToStructView(state) {
               ${renderPageHeader({ eyebrow: 'Workspace', title: 'Text2Struct', actions })}
             </div>
             <div class="text-to-struct-layout">
-              ${renderConfiguration(textToStruct)}
+              ${renderConfiguration(textToStruct, controls.validation)}
               <main class="text-to-struct-workspace">
-                ${renderInputPanel(textToStruct)}
-                ${renderOutputPanel(textToStruct)}
+                ${renderInputPanel(textToStruct, controls)}
+                ${renderOutputPanel(textToStruct, controls)}
               </main>
             </div>
           </section>
