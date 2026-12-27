@@ -291,7 +291,8 @@ import {
 import { renderChartsDetail, renderChartsView } from './views/charts.js';
 import { renderBackupsView } from './views/backups.js';
 import { renderConnectionsView } from './views/connections.js';
-import { buildDataSidebarSignature, renderDataRowEditorPanel, renderDataView } from './views/data.js';
+import { browsePagination, buildDataSidebarSignature, renderDataRowEditorPanel, renderDataView } from './views/data.js';
+import { describeTableCount } from './components/tableScope.js';
 import { renderDocumentsView } from './views/documents.js';
 import { renderEditorView } from './views/editor.js';
 import { renderLandingView } from './views/landing.js';
@@ -801,6 +802,24 @@ function renderDataMainIntoScratch(state) {
 
     replaceChildrenFromRenderedMarkup(scratch, renderDataView(state).main);
     return scratch;
+}
+
+// A late count must leave focused rows, unsaved edits and export filenames intact.
+function patchBrowseCounts(browser) {
+    const count = shellRefs.view.querySelector('[data-table-scope] [data-row-count-state]');
+    const rows = shellRefs.view.querySelector('[data-page-rows]');
+    const number = shellRefs.view.querySelector('.data-page-number');
+    if (!count || !rows || !number) return false;
+    const { countState, countLabel } = describeTableCount(browser.table);
+    const { pageText, rowsText } = browsePagination(browser);
+    for (const label of [count, shellRefs.modal.querySelector('[data-data-export-scope] [data-row-count-state]')]) {
+        if (!label) continue;
+        label.dataset.rowCountState = countState;
+        label.textContent = countLabel;
+    }
+    rows.textContent = rowsText;
+    number.textContent = pageText;
+    return true;
 }
 
 function patchDataMainUi(state, { tableHorizontalScrollState = null } = {}) {
@@ -1869,7 +1888,7 @@ async function handleDocumentMarkdownImport(fileInput) {
     }
 }
 
-function renderApp(state) {
+function renderApp(state, change) {
     modalFocus.updateContext(state);
     if (state.modal || state.route.path !== lastRenderedRoutePath) mobileNavigation.close();
     syncDocumentTitle(state);
@@ -1979,8 +1998,9 @@ function renderApp(state) {
         if (progress) mainPatched = replaceElementFromRenderedMarkup(progress, renderAdvisorProgress(state.tableAdvisor));
     }
 
+    const countsPatched = canPatchDataMain && change === 'browse-counts' && patchBrowseCounts(state.dataBrowser);
     if (canPatchDataMain) {
-        mainPatched = patchDataMainUi(state, { tableHorizontalScrollState });
+        mainPatched = countsPatched || patchDataMainUi(state, { tableHorizontalScrollState });
     }
 
     if (canPatchChartsMain) {
@@ -2095,7 +2115,7 @@ function renderApp(state) {
             ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
 
-    const modalFocused = modalChanged && modalFocus.render(modalMarkup);
+    const modalFocused = modalChanged && !countsPatched && modalFocus.render(modalMarkup);
     if (!modalMarkup && !modalFocused) {
         restoreWorkspaceFocus(state, focusedInput);
         restoreBrowseFocus(shellRefs.view, browseFocus, browsePage === lastRenderedBrowsePage);
@@ -4321,6 +4341,12 @@ document.addEventListener('keydown', event => {
         if (event.defaultPrevented) return;
     }
     if (mobileNavigation.isOpen() && event.key !== 'Escape') return;
+    if (target?.dataset?.bind === 'data-search-query' && event.key === 'Enter' &&
+        !event.isComposing && !event.defaultPrevented) {
+        event.preventDefault();
+        void setDataSearchQuery(target.value);
+        return;
+    }
     if (handleBrowseRowKeydown(event, handleAction)) return;
     if (target?.matches?.('[data-bind="data-sheet-value"]') && ['Enter', 'Escape', 'Tab'].includes(event.key)) {
         void handleDataCellKeydown(event, {
@@ -4644,7 +4670,7 @@ document.addEventListener('input', event => {
     }
 
     if (bindNode.dataset.bind === 'data-search-query') {
-        void setDataSearchQuery(bindNode.value);
+        if (!event.isComposing) void setDataSearchQuery(bindNode.value, { debounce: true });
         return;
     }
 
@@ -5301,9 +5327,9 @@ document.addEventListener('submit', async event => {
     }
 });
 
-subscribe(state => {
+subscribe((state, change) => {
     router.syncDataRoute(state.route);
-    renderApp(state);
+    renderApp(state, change);
 });
 renderApp(getState());
 initializeApp().then(() => {

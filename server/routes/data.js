@@ -2,7 +2,27 @@ const express = require("express");
 const { errorResponse, route, successResponse } = require("../utils/errors");
 const { recordUserAction } = require("../utils/userActionLog");
 
-function createDataRouter({ dataBrowserService, tableAdvisorJobs, appStateStore = null, connectionManager = null }) {
+// Closing the HTTP stream cancels only this request's reader, including during a COUNT.
+async function streamRead(res, run) {
+  const controller = new AbortController();
+  res.once("close", () => controller.abort());
+  function send(message) {
+    if (res.destroyed) return;
+    if (!res.headersSent) res.set({ "Content-Type": "application/x-ndjson", "Cache-Control": "no-store" });
+    res.write(JSON.stringify(message) + "\n");
+  }
+  try {
+    const data = await run(controller.signal, send);
+    send(successResponse({ data, readOnly: true }));
+  } catch (error) {
+    if (res.destroyed) return;
+    if (!res.headersSent) throw error;
+    send(errorResponse(error));
+  }
+  res.end();
+}
+
+function createDataRouter({ dataBrowserService, browseJobs, tableAdvisorJobs, appStateStore = null, connectionManager = null }) {
   const router = express.Router();
 
   router.get(
@@ -31,35 +51,17 @@ function createDataRouter({ dataBrowserService, tableAdvisorJobs, appStateStore 
 
   router.post(
     "/:tableName/advisor",
-    route(async (req, res) => {
-      // One stream owns one job. Closing it cancels that job without polling or
-      // giving another tab a way to interrupt the user's analysis by ID.
-      const controller = new AbortController();
-      res.once("close", () => controller.abort());
-      function send(message) {
-        if (res.destroyed) return;
-        if (!res.headersSent) res.set({ "Content-Type": "application/x-ndjson", "Cache-Control": "no-store" });
-        res.write(JSON.stringify(message) + "\n");
-      }
-      try {
-        const data = await tableAdvisorJobs.run(req.params.tableName, req.body ?? {}, {
-          signal: controller.signal,
-          onProgress: progress => send({ progress }),
-        });
-        send(successResponse({ data, readOnly: true }));
-      } catch (error) {
-        if (res.destroyed) return;
-        if (!res.headersSent) throw error;
-        send(errorResponse(error));
-      }
-      res.end();
-    })
+    route((req, res) => streamRead(res, (signal, send) =>
+      tableAdvisorJobs.run(req.params.tableName, req.body ?? {}, {
+        signal, onProgress: progress => send({ progress }),
+      })
+    ))
   );
 
   router.get(
     "/:tableName",
     route((req, res) => {
-      const data = dataBrowserService.getTableData(req.params.tableName, {
+      const options = {
         limit: req.query.limit,
         offset: req.query.offset,
         sortColumn: req.query.sortColumn,
@@ -67,7 +69,13 @@ function createDataRouter({ dataBrowserService, tableAdvisorJobs, appStateStore 
         filterColumn: req.query.filterColumn,
         filterOperator: req.query.filterOperator,
         filterValue: req.query.filterValue,
-      });
+      };
+      if (req.query.stream === "1") {
+        return streamRead(res, (signal, send) => browseJobs.run(req.params.tableName, options, {
+          signal, onPage: page => send({ page }),
+        }));
+      }
+      const data = dataBrowserService.getTableData(req.params.tableName, options);
 
       res.json(
         successResponse({

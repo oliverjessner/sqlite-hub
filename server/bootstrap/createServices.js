@@ -5,6 +5,7 @@ const { DatabaseCommandService } = require("../services/databaseCommandService")
 const { NativeFileDialogService } = require("../services/nativeFileDialogService");
 const { TextToStructService } = require("../services/textToStructService");
 const { BackupService } = require("../services/sqlite/backupService");
+const { BrowseJobs } = require("../services/sqlite/browseJobs");
 const { DataBrowserService } = require("../services/sqlite/dataBrowserService");
 const { DatabaseDiscoveryService } = require("../services/sqlite/databaseDiscoveryService");
 const { ImportService } = require("../services/sqlite/importService");
@@ -19,6 +20,7 @@ function createServices({ appStateStore, connectionManager }) {
   const queryWorker = new QueryWorker({ connectionManager, appStateStore });
   const overviewService = new OverviewService({ connectionManager });
   const tableAdvisorJobs = new TableAdvisorJobs({ connectionManager, appStateStore });
+  const browseJobs = new BrowseJobs({ connectionManager });
 
   return {
     appStateStore,
@@ -26,7 +28,10 @@ function createServices({ appStateStore, connectionManager }) {
     queryWorker,
     sqlExecutor: queryWorker,
     apiTokenService: new ApiTokenService({ appStateStore }),
-    backupService: new BackupService({ connectionManager, appStateStore, queryWorker, readers: [overviewService, tableAdvisorJobs] }),
+    backupService: new BackupService({
+      connectionManager, appStateStore, queryWorker, readers: [overviewService, tableAdvisorJobs, browseJobs],
+    }),
+    browseJobs,
     chartImageService: new ChartImageService(path.join(appStateStore.stateDirectory, "public")),
     databaseCommandService: new DatabaseCommandService({ appStateStore }),
     databaseDiscoveryService: new DatabaseDiscoveryService({ connectionManager }),

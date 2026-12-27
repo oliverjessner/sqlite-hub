@@ -1063,6 +1063,61 @@ test("Browse moves one tab stop between rows and restores it when the Row Editor
   await checkFocus(29);
 });
 
+test("Browse debounces typing for 200 ms, applies Enter immediately once and restores all rows on Clear", async t => {
+  const { page, editor, sample } = await openEditor(t, {
+    beforeOpen(page, db) {
+      db.exec("CREATE TABLE tasks (title TEXT PRIMARY KEY); INSERT INTO tasks VALUES ('alpha'), ('alpine'), ('beta')");
+      return page.clock.install({ time: new Date("2026-01-01T10:00:00Z") });
+    },
+  });
+  const query = page.locator('[data-bind="data-search-query"]');
+  const scope = page.locator("[data-table-scope]");
+  const rows = page.locator('[data-action="select-data-row"]');
+  await editor.waitFor();
+  await page.goto(new URL(tableHash(sample, "tasks"), page.url()).href);
+  await rows.getByText("beta", { exact: true }).waitFor();
+  await page.clock.pauseAt(new Date("2026-01-01T10:05:00Z"));
+  const filters = [];
+  page.on("request", request => {
+    const { pathname, searchParams } = new URL(request.url());
+    if (request.method() === "GET" && pathname === "/api/data/tasks" && searchParams.has("filterValue")) {
+      filters.push(searchParams);
+    }
+  });
+  await query.fill("a");
+  await page.clock.runFor(100);
+  await query.fill("al");
+  await page.clock.runFor(199);
+  assert.deepEqual(filters, []);
+  await page.clock.runFor(1);
+  await scope.filter({ hasText: /2 of 3 rows/i }).waitFor();
+  assert.equal(filters.length, 1);
+  assert.equal(filters[0].get("filterValue"), "al");
+  assert.equal(await rows.count(), 2);
+  await rows.getByText("alpine", { exact: true }).waitFor();
+
+  await query.fill("alpha");
+  await query.press("Enter");
+  await scope.filter({ hasText: /1 of 3 rows/i }).waitFor();
+  assert.equal(await rows.count(), 1);
+  await rows.getByText("alpha", { exact: true }).waitFor();
+  await page.clock.runFor(400);
+  await page.clock.resume();
+  await scope.locator('[data-action="clear-data-filter"]').click();
+  await rows.getByText("beta", { exact: true }).waitFor();
+  await scope.getByText(/^3 rows$/i).waitFor();
+  assert.equal(await query.inputValue(), "");
+  assert.equal(await rows.count(), 3);
+  assert.deepEqual(filters.map(params => params.get("filterValue")), ["al", "alpha"]);
+  for (const params of filters) {
+    assert.equal(params.get("limit"), "50");
+    assert.equal(params.get("offset"), "0");
+    assert.equal(params.get("filterColumn"), "title");
+    assert.equal(params.get("filterOperator"), "=");
+    assert.equal(params.get("stream"), "1");
+  }
+});
+
 test("Browse exports all filtered rows in order and Sheets shows and clears the same filter", async t => {
   const { page, editor, connectionManager, sample } = await openEditor(t);
   connectionManager.getActiveDatabase().exec(`
@@ -1072,6 +1127,7 @@ test("Browse exports all filtered rows in order and Sheets shows and clears the 
   `);
   const scope = page.locator("[data-table-scope]");
   async function checkFilter(locator) {
+    await locator.filter({ hasText: /51 of 52 rows/i }).waitFor();
     const text = (await locator.innerText()).replace(/\s+/g, " ");
     assert.match(text, /\bnotes\b/i);
     assert.match(text, /\b51 of 52 rows\b/i);
@@ -1088,6 +1144,7 @@ test("Browse exports all filtered rows in order and Sheets shows and clears the 
   const idHeader = page.locator("th").filter({ has: sort });
   await sort.press("Enter");
   await scope.filter({ hasText: /id ascending/i }).waitFor();
+  await scope.filter({ hasText: /51 of 52 rows/i }).waitFor();
   assert.equal(await idHeader.getAttribute("aria-sort"), "ascending");
   assert.ok(await sort.evaluate(button => button.matches(":focus")));
   await sort.click();

@@ -5,7 +5,11 @@ function rowLabel(count) {
 }
 
 function describeRows({ filter, rowCount, totalRowCount }) {
-    if (!filter) return totalRowCount === null ? 'All rows' : rowLabel(totalRowCount ?? rowCount);
+    if (!filter) {
+        const count = totalRowCount === undefined ? rowCount : totalRowCount;
+        return count == null ? 'All rows' : rowLabel(count);
+    }
+    if (rowCount == null) return 'Matching rows';
     if (totalRowCount == null) return `${formatNumber(rowCount)} matching ${rowCount === 1 ? 'row' : 'rows'}`;
     return `${formatNumber(rowCount)} of ${rowLabel(totalRowCount)}`;
 }
@@ -16,6 +20,13 @@ function describeFilter(filter) {
     return `${filter.column} ${operator} ${filter.value}`;
 }
 
+export function describeTableCount(table) {
+    const countState = table.countsPending ? 'pending' : table.countsFailed ? 'failed' : 'ready';
+    const countLabel = countState === 'pending' ? 'Counting rows…'
+        : countState === 'failed' ? 'Row count unavailable' : describeRows(table);
+    return { countState, countLabel };
+}
+
 // Use the selection that produced the rows. The controls can already hold a newer request.
 export function renderTableScope(table, { forExport = false, busy = false } = {}) {
     if (!table) return '';
@@ -24,12 +35,13 @@ export function renderTableScope(table, { forExport = false, busy = false } = {}
         ? `${table.sort.column} ${table.sort.direction === 'desc' ? 'descending' : 'ascending'}`
         : '';
     const name = escapeHtml(table.name);
+    const { countState, countLabel } = describeTableCount(table);
 
     return `
       <div class="table-scope flex flex-wrap items-center gap-3 text-xs text-on-surface-variant"
            ${forExport ? 'data-data-export-scope' : 'data-table-scope'}>
         <strong class="max-w-full truncate font-mono text-on-surface" title="${name}">${name}</strong>
-        <span class="font-mono" aria-live="polite">${describeRows(table)}</span>
+        <span class="font-mono" aria-live="polite" data-row-count-state="${countState}">${countLabel}</span>
         ${filter ? `
           <div class="flex min-w-0 max-w-full items-center gap-2 text-primary-container">
             <span class="material-symbols-outlined text-base" aria-hidden="true">filter_alt</span>

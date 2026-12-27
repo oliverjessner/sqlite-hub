@@ -157,6 +157,8 @@ function createClosedTableDesignerConstraintsDrawer() {
 }
 
 let routeLoadVersion = 0;
+let browseController = null;
+let dataSearchTimer = null;
 let advisorController = null;
 let connectionsLoadVersion = 0;
 let databaseStatusVersion = 0;
@@ -718,8 +720,8 @@ const state = {
     },
 };
 
-function emitChange() {
-    listeners.forEach(listener => listener(getState()));
+function emitChange(change) {
+    listeners.forEach(listener => listener(getState(), change));
 }
 
 function clone(value) {
@@ -2669,7 +2671,37 @@ async function resolvePendingDataBrowserRow(version) {
     }
 }
 
+function stopBrowseRequest() {
+    clearTimeout(dataSearchTimer);
+    dataSearchTimer = null;
+    browseController?.abort();
+    browseController = null;
+}
+
+async function applyBrowseCounts(counts, table, controller) {
+    const current = () => controller === browseController && table === state.dataBrowser.table;
+    try {
+        const totals = await counts;
+        if (!current()) return;
+        Object.assign(table, totals);
+    } catch (error) {
+        if (!current()) return;
+        if (error.code === 'BROWSE_DATABASE_CHANGED') {
+            clearLinkedTable();
+            state.dataBrowser.error = normalizeError(error);
+            emitChange();
+            return;
+        }
+        // The page can still be browsed with the extra row fetched for Next.
+        table.countsFailed = true;
+    }
+    table.countsPending = false;
+    browseController = null;
+    emitChange('browse-counts');
+}
+
 async function loadDataTable(version, options = {}) {
+    stopBrowseRequest();
     state.dataBrowser.editingCell = null;
     const tableName = state.dataBrowser.selectedTable;
     const routeRowPrimaryKey = options.rowPrimaryKey ?? null;
@@ -2691,7 +2723,11 @@ async function loadDataTable(version, options = {}) {
         return;
     }
 
+    const controller = new AbortController();
+    let counts;
+    browseController = controller;
     state.dataBrowser.tableLoading = true;
+    state.dataBrowser.error = null;
     state.dataBrowser.sheetsLoadingMore = false;
     state.dataBrowser.sheetsHasMore = false;
     state.dataBrowser.saveError = null;
@@ -2707,9 +2743,11 @@ async function loadDataTable(version, options = {}) {
             filterOperator: state.dataBrowser.filterOperator,
             filterValue: state.dataBrowser.searchQuery,
         };
-        const response = await api.getDataTable(tableName, request);
+        const response = await api.getDataTable(tableName, {
+            ...request, signal: controller.signal, stream: !sheetsMode,
+        });
 
-        if (version !== routeLoadVersion) return;
+        if (version !== routeLoadVersion || controller.signal.aborted) return;
 
         // Refresh the previously loaded range before replacing the grid, so scroll and Tab stay on the same rows.
         if (sheetsMode && sheetRange > pageSize && response.data?.rows) {
@@ -2718,6 +2756,7 @@ async function loadDataTable(version, options = {}) {
             while (rows.length < end) {
                 const batch = await api.getDataTable(tableName, {
                     ...request,
+                    signal: controller.signal,
                     offset: rows.length,
                     limit: Math.min(MAX_DATA_REQUEST_SIZE, end - rows.length),
                 });
@@ -2728,6 +2767,8 @@ async function loadDataTable(version, options = {}) {
         }
 
         state.dataBrowser.table = applyDataSheetLayout(response.data ?? null);
+        counts = response.counts;
+        if (counts) state.dataBrowser.table.countsPending = true;
         state.dataBrowser.sheetsHasMore = sheetsMode &&
             (response.data?.rows?.length ?? 0) < (response.data?.rowCount ?? 0);
         if (!sheetsMode) {
@@ -2764,7 +2805,7 @@ async function loadDataTable(version, options = {}) {
         }
         await resolvePendingDataBrowserRow(version);
     } catch (error) {
-        if (version !== routeLoadVersion) {
+        if (version !== routeLoadVersion || controller.signal.aborted) {
             return;
         }
 
@@ -2772,14 +2813,18 @@ async function loadDataTable(version, options = {}) {
         clearDataBrowserRowSelectionState();
         state.dataBrowser.error = normalizeError(error);
     } finally {
-        if (version === routeLoadVersion) {
+        if (version === routeLoadVersion && !controller.signal.aborted) {
             state.dataBrowser.tableLoading = false;
+            const table = state.dataBrowser.table;
+            if (!counts || !table) browseController = null;
             emitChange();
+            if (counts && table) void applyBrowseCounts(counts, table, controller);
         }
     }
 }
 
 function clearLinkedTable() {
+    stopBrowseRequest();
     Object.assign(state.dataBrowser, {
         loading: false, tableLoading: false, sheetsLoadingMore: false, sheetsHasMore: false,
         tables: [], table: null, selectedTable: null, pendingOpenRow: null,
@@ -3374,6 +3419,7 @@ async function previewMediaTaggingDraft(options = {}) {
 }
 
 function invalidateDatabaseCaches(options = {}) {
+    stopBrowseRequest();
     resetTableAdvisor();
     const preserveDataBrowserState = options.preserveDataBrowserState === true;
 
@@ -3462,6 +3508,7 @@ function invalidateDatabaseCaches(options = {}) {
 }
 
 async function loadRouteData(route, options = {}) {
+    stopBrowseRequest();
     // The response stream owns the analysis. Navigation and refresh release its reader.
     if (advisorController) stopAdvisorRequest();
     // Even a cached view or a switch prompt supersedes any pending table selection.
@@ -9373,18 +9420,32 @@ export async function clearDataFilter() {
     return state.route.name === 'data' && browser.table?.name === tableName && !browser.table.filter;
 }
 
-export async function setDataSearchQuery(query) {
+export async function setDataSearchQuery(query, { debounce = false } = {}) {
     const nextQuery = String(query ?? '');
+    const browser = state.dataBrowser;
 
-    if (state.dataBrowser.searchQuery === nextQuery) {
+    if (browser.searchQuery === nextQuery && (debounce || dataSearchTimer === null)) {
         return;
     }
 
-    state.dataBrowser.searchQuery = nextQuery;
-    state.dataBrowser.page = 1;
+    const waiting = dataSearchTimer !== null;
+    stopBrowseRequest();
+    browser.searchQuery = nextQuery;
+    browser.page = 1;
     clearDataBrowserRowSelectionState();
-    state.dataBrowser.saveError = null;
-    emitChange();
+    browser.saveError = null;
+    if (debounce && nextQuery.trim() && state.route.name === 'data' && browser.mode === 'browse') {
+        // Invalidate even a response already queued by fetch during the typing pause.
+        const version = ++routeLoadVersion;
+        browser.loading = false;
+        browser.tableLoading = true;
+        dataSearchTimer = setTimeout(() => {
+            dataSearchTimer = null;
+            if (version === routeLoadVersion) void reloadDataTableForFilterChange();
+        }, 200);
+        if (!waiting) emitChange();
+        return;
+    }
     await reloadDataTableForFilterChange();
 }
 
@@ -9400,6 +9461,10 @@ export async function setDataSearchColumn(columnName) {
         state.dataBrowser.filterOperator,
         nextColumnName,
     );
+    if (!state.dataBrowser.searchQuery.trim() && !state.dataBrowser.table?.filter) {
+        emitChange();
+        return;
+    }
     state.dataBrowser.page = 1;
     clearDataBrowserRowSelectionState();
     state.dataBrowser.saveError = null;
@@ -9415,6 +9480,10 @@ export async function setDataFilterOperator(operator) {
     }
 
     state.dataBrowser.filterOperator = nextOperator;
+    if (!state.dataBrowser.searchQuery.trim() && !state.dataBrowser.table?.filter) {
+        emitChange();
+        return;
+    }
     state.dataBrowser.page = 1;
     clearDataBrowserRowSelectionState();
     state.dataBrowser.saveError = null;
