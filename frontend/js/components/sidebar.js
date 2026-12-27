@@ -213,6 +213,23 @@ function renderConnectionQuickPicker(state) {
     `;
 }
 
+function renderDatabaseShortcuts(state) {
+    if (!state.connections.active) return '';
+
+    function link(route, label) {
+        const active = state.route.name === route;
+        return `<a class="standard-button${active ? ' is-active' : ''}" href="#/${route}"
+                   ${active ? 'aria-current="page"' : ''}>${label}</a>`;
+    }
+
+    return `
+      <div class="sidebar-database-shortcuts" role="group" aria-label="Active database shortcuts">
+        ${link('overview', 'Overview')}
+        ${link('backups', 'Backups')}
+      </div>
+    `;
+}
+
 function renderSidebarGroup(item, state, active) {
     const activeChild = getActiveSidebarChild(item, state);
     const groupHref = getLastSidebarChildHref(item, activeChild);
@@ -264,6 +281,7 @@ export function renderSidebar(state) {
     </nav>
     <div class="sidebar-footer">
       ${renderConnectionQuickPicker(state)}
+      ${renderDatabaseShortcuts(state)}
     </div>
   `;
 }
