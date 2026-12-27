@@ -14,7 +14,7 @@ function profile({ filePath, fileId, tableName, schemaVersion, sample }) {
       }
       const result = analyzeTable(db, tableName, {
         sample,
-        onProgress: progress => process.send({ progress }),
+        onProgress: progress => process.send({ type: "advisor-progress", progress }),
       });
       if (!result.canAnalyze) throw new ValidationError("Only schema checks are available for this table.");
       // The view uses issue evidence. Do not send all the underlying column values over IPC or HTTP.
@@ -28,9 +28,9 @@ function profile({ filePath, fileId, tableName, schemaVersion, sample }) {
 
 process.once("message", request => {
   try {
-    process.send({ result: profile(request) });
+    process.send({ type: "advisor-reply", result: profile(request) });
   } catch (error) {
-    process.send({ error: errorResponse(error).error });
+    process.send({ type: "advisor-reply", error: errorResponse(error).error });
   } finally {
     process.disconnect();
   }

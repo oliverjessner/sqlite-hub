@@ -18,6 +18,7 @@ class QueryWorker {
     this.appStateStore = appStateStore;
     this.connectionManager = connectionManager;
     this.pending = [];
+    this.nextRequestId = 1;
     this.worker = null;
     this.closed = false;
     this.restoring = false;
@@ -56,10 +57,15 @@ class QueryWorker {
     });
     this.worker = worker;
 
-    worker.on("message", ({ result, error, transactionId }) => {
-      if (worker !== this.worker) return;
+    worker.on("message", message => {
+      // Node --watch reports module loads on this same channel. Only the
+      // current FIFO head can complete a request or change transaction state.
+      if (worker !== this.worker || message?.type !== "query-reply") return;
+      const job = this.pending[0];
+      if (!job || message.requestId !== job.requestId) return;
+      this.pending.shift();
+      const { result, error, transactionId } = message;
       this.transactionId = transactionId;
-      const job = this.pending.shift();
       if (!this.pending.length && !this.closed) worker.unref();
       if (error) {
         job.reject(new AppError(error.message, error.statusCode, error));
@@ -86,10 +92,11 @@ class QueryWorker {
     if (!this.worker) this.start();
     const worker = this.worker;
     return new Promise((resolve, reject) => {
-      worker.postMessage(message);
+      const requestId = this.nextRequestId++;
+      worker.postMessage({ ...message, requestId });
       worker.ref();
       this.pending.push({
-        resolve, reject, operation: message.operation,
+        requestId, resolve, reject, operation: message.operation,
         sql: message.operation === "execute" ? message.args[0] : null,
       });
     });

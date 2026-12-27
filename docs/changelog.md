@@ -1,5 +1,6 @@
 # v4.0.0
 
+- Fixed a server crash during SQL execution under `npm run dev`. Node's file watcher can no longer interfere with SQL requests, Overview checks or Table Advisor results.
 - **Table Advisor** shows schema findings immediately. Choose **Analyze data** for a full profile or sample up to 1,000 rows. Follow progress by column, cancel a running analysis and see when the table was last analyzed. Only a full profile earns a score.
 - **Overview** shows file information and object counts first, then loads table statistics and the schema map in the background. Use **Run integrity check** to check the file on demand. SQLite Hub remembers the last result and time for each database. Document Magic Snippets fetch metadata without scanning tables.
 - Escape closes one menu at a time and returns focus to its button, including column menus in **Sheets**. If a dialog or drawer contains unsaved multiline text, press Escape again to discard the changes.

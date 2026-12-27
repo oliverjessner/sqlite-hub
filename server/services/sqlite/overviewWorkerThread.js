@@ -20,7 +20,7 @@ function read({ filePath, fileId, operation }) {
 }
 
 try {
-  parentPort.postMessage({ result: read(workerData) });
+  parentPort.postMessage({ type: "overview-reply", result: read(workerData) });
 } catch (error) {
-  parentPort.postMessage({ error: errorResponse(error).error });
+  parentPort.postMessage({ type: "overview-reply", error: errorResponse(error).error });
 }

@@ -66,7 +66,7 @@ function reply(message, payload) {
     if (!connectionManager.current?.db.inTransaction) transactionId = null;
     else transactionId ??= randomUUID();
   }
-  parentPort.postMessage({ ...payload, transactionId });
+  parentPort.postMessage({ type: "query-reply", requestId: message.requestId, ...payload, transactionId });
 }
 
 async function handle(message) {
