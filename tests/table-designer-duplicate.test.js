@@ -72,6 +72,18 @@ test("duplicate maps renamed and reordered columns by source position, allowing 
   assert.deepEqual(db.prepare("SELECT typeof(ratio) FROM copy").pluck().all(), ["real", "real"]);
 });
 
+test("duplicate inserts and counts accept quotes and punctuation in table and column names", t => {
+  const { db, save } = fixture(t);
+  const tableName = 'review "notes".2026';
+  const name = 'line "number"';
+  save([["001"], [null]], {
+    tableName,
+    columns: [{ name, type: "TEXT", importedValueIndex: 0 }],
+  });
+  assert.deepEqual(db.prepare('SELECT * FROM main."review ""notes"".2026" ORDER BY rowid').all(),
+    [{ [name]: "001" }, { [name]: null }]);
+});
+
 test("a zero-row result or explicit Fill off creates only the requested schema", t => {
   const { db, save } = fixture(t);
   save([]);

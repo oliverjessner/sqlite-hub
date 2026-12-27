@@ -98,19 +98,24 @@ function buildAlterTableAddColumnSql(db, tableName, column) {
   ].join(" ") + ";";
 }
 
-function buildInsertRowsSql(db, tableName, columns) {
+function buildInsertRowsSql(db, tableName, columns, { duplicate = false } = {}) {
   const quote = identifierQuoter(db);
   const placeholders = columns.map(() => "?").join(", ");
-  return [
-    "INSERT INTO",
-    quote(tableName),
-    "(" + columns.map(quote).join(", ") + ")",
-    "VALUES",
-    "(" + placeholders + ");",
-  ].join(" ");
+  const names = columns.map(quote).join(", ");
+  const table = quote(tableName);
+  if (duplicate) {
+    return `INSERT OR ABORT INTO main.${table} (${names}) VALUES (${placeholders}) RETURNING ${names};`;
+  }
+  return `INSERT INTO ${table} (${names}) VALUES (${placeholders});`;
+}
+
+function buildCountRowsSql(db, tableName) {
+  const quote = identifierQuoter(db);
+  return `SELECT count(*) FROM main.${quote(tableName)}`;
 }
 
 module.exports = {
+  buildCountRowsSql,
   buildAlterTableAddColumnSql,
   buildAlterTableRenameSql,
   buildCreateTableSql,

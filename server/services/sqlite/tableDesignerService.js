@@ -1,5 +1,4 @@
 const { mapSqliteError, ValidationError } = require("../../utils/errors");
-const { quoteIdentifier } = require("../../utils/identifier");
 const { getTableDetail } = require("./introspection");
 const { withWriteTransaction } = require("./writeTransaction");
 const { analyzeTableDesignerChanges } = require("./tableDesigner/changeAnalysis");
@@ -13,7 +12,7 @@ const {
   normalizeDraftPayload,
   validateTableDesignerDraft,
 } = require("./tableDesigner/validation");
-const { buildCreateTableSql, buildInsertRowsSql } = require("./tableDesigner/sql");
+const { buildCountRowsSql, buildCreateTableSql, buildInsertRowsSql } = require("./tableDesigner/sql");
 
 function getImportedFillColumns(draft) {
   return draft.columns.filter(
@@ -107,16 +106,13 @@ function insertImportedRows(db, draft) {
 
 function insertDuplicateRows(db, draft) {
   const expected = draft.fillImportedRows ? draft.importSourceRowCount : 0;
-  const table = `main.${quoteIdentifier(draft.tableName)}`;
   if (expected) {
     const columns = getImportedFillColumns(draft);
-    const names = columns.map(column => quoteIdentifier(column.name)).join(", ");
-    const parameters = columns.map(() => "?").join(", ");
+    const names = columns.map(column => column.name);
     // Override schema-level IGNORE/REPLACE. RETURNING exposes SQLite's affinity
     // conversions, and safeIntegers keeps INTEGER distinct from integral REAL.
-    const insert = db.prepare(
-      `INSERT OR ABORT INTO ${table} (${names}) VALUES (${parameters}) RETURNING ${names}`
-    ).raw().safeIntegers();
+    const sql = buildInsertRowsSql(db, draft.tableName, names, { duplicate: true });
+    const insert = db.prepare(sql).raw().safeIntegers();
     draft.importRows.forEach((row, index) => {
       const values = columns.map(column => row[column.importedValueIndex]);
       const stored = insert.get(values);
@@ -135,7 +131,7 @@ function insertDuplicateRows(db, draft) {
       });
     });
   }
-  const written = db.prepare(`SELECT count(*) FROM ${table}`).pluck().get();
+  const written = db.prepare(buildCountRowsSql(db, draft.tableName)).pluck().get();
   if (Number(written) !== expected) {
     throw new ValidationError(`Expected ${expected} duplicate rows but found ${written}.`);
   }
