@@ -886,6 +886,45 @@ test('a mismatch blocks same-name mode changes and refreshes, even if the linked
   assert.equal(store.getState().dataBrowser.table.name, 'items');
 });
 
+test('a late table list cannot overwrite a cached destination or bind old tables to a new database', async t => {
+  const { store, requests } = await fixture(t);
+  const { parseHash } = await import(moduleUrl('router.js'));
+  const fetchFixture = global.fetch;
+  let gate = Promise.withResolvers();
+  const respond = data => Response.json({ success: true, data });
+  let mediaLoads = 0;
+  global.fetch = async (url, options) => {
+    if (url === '/api/media-tagging') {
+      mediaLoads++;
+      return respond({});
+    }
+    if (url === '/api/data') await gate.promise;
+    if (url === '/api/connections/select-active' || url === '/api/connections/active') {
+      return respond({ id: 'other' });
+    }
+    return fetchFixture(url, options);
+  };
+  await store.setRoute(parseHash('#/media-tagging'));
+  const before = requests.length;
+  const loading = store.setRoute(parseHash('#/browse'));
+  await store.setRoute(parseHash('#/media-tagging'));
+  assert.equal(mediaLoads, 1);
+  gate.resolve();
+  await loading;
+  assert.equal(store.getState().route.name, 'mediaTaggingSetup');
+  assert.deepEqual(requests.slice(before).map(r => r.url), ['/api/data']);
+
+  gate = Promise.withResolvers();
+  const pending = store.setRoute(parseHash('#/browse'));
+  await store.selectConnection('other');
+  gate.resolve();
+  await pending;
+  const state = store.getState();
+  assert.equal(state.connections.active.id, 'other');
+  assert.equal(state.route.path, '/browse');
+  assert.equal(state.dataBrowser.table, null);
+});
+
 test('a missing linked table never opens a row in another table and can be replaced manually', async t => {
   const { store, requests } = await fixture(t);
   const { parseHash } = await import(moduleUrl('router.js'));

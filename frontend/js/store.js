@@ -1812,6 +1812,10 @@ async function refreshConnectionsState() {
         // A failed sidebar request must not leave the previous database's drafts active.
         const connectionChanged = !sameDatabase(state.connections.active, activeResponse.data);
         if (connectionChanged) {
+            if (state.route.name === 'data') {
+                ++routeLoadVersion;
+                clearLinkedTable();
+            }
             invalidateDatabaseStatus();
             state.databaseStatus = null;
             state.overview.data = null;
@@ -2699,6 +2703,14 @@ async function loadDataTable(version, options = {}) {
     }
 }
 
+function clearLinkedTable() {
+    Object.assign(state.dataBrowser, {
+        loading: false, tableLoading: false, sheetsLoadingMore: false, sheetsHasMore: false,
+        tables: [], table: null, selectedTable: null, pendingOpenRow: null,
+    });
+    clearDataBrowserRowSelectionState();
+}
+
 function rememberDataTable(tableName) {
     const { mode } = state.dataBrowser;
     const connectionId = state.connections.active?.id ?? null;
@@ -3331,16 +3343,12 @@ function invalidateDatabaseCaches(options = {}) {
 }
 
 async function loadRouteData(route, options = {}) {
+    // Even a cached view or a switch prompt supersedes any pending table selection.
+    const version = ++routeLoadVersion;
     clearRouteSlices();
 
     if (dataConnectionMismatch(route, state.connections.active)) {
-        // Stop in-flight reads before showing the switch prompt, even for identically named tables.
-        ++routeLoadVersion;
-        Object.assign(state.dataBrowser, {
-            loading: false, tableLoading: false, sheetsLoadingMore: false, sheetsHasMore: false,
-            tables: [], table: null, selectedTable: null, pendingOpenRow: null,
-        });
-        clearDataBrowserRowSelectionState();
+        clearLinkedTable();
         emitChange();
         return;
     }
@@ -3354,8 +3362,6 @@ async function loadRouteData(route, options = {}) {
     if (!options.force && isMediaTaggingRouteName(route.name) && hasLoadedMediaTaggingForActiveConnection()) {
         return;
     }
-
-    const version = ++routeLoadVersion;
 
     if (route.name === 'landing' || route.name === 'connections') {
         await refreshConnectionsState();

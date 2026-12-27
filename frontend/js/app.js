@@ -3391,7 +3391,7 @@ async function handleAction(actionNode) {
             if (!await selectConnection(id)) return;
             resetStructureGraphForDatabaseChange();
             const current = getState();
-            if (current.route.path === route.path && current.connections.active?.id === id) {
+            if (current.route.name === 'data' && current.connections.active?.id === id) {
                 await refreshCurrentRoute();
             }
             return;

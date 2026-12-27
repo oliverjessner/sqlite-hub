@@ -343,6 +343,28 @@ test("a Sheets link to another connection waits for confirmation before reading 
   assert.ok(reads.length && reads.every(id => id === other.id));
 });
 
+test("the latest table link wins while a confirmed database switch is pending", async t => {
+  const { page, editor, other } = await openEditor(t, { withSecondConnection: true });
+  await editor.waitFor();
+  const pending = Promise.withResolvers();
+  const switchUrl = "**/api/connections/select-active";
+  await page.route(switchUrl, async route => {
+    await pending.promise;
+    await route.continue();
+  });
+  await page.goto(new URL(tableHash(other, "notes", "sheets"), page.url()).href);
+  const confirm = page.locator('[data-action="switch-data-connection"]');
+  try {
+    await Promise.all([page.waitForRequest(switchUrl), confirm.click()]);
+    await page.goto(new URL(tableHash(other), page.url()).href);
+    await page.getByText(/open “notes” in Browse/).waitFor();
+  } finally {
+    pending.resolve();
+  }
+  await page.locator('[data-action="select-data-row"]').getByText("Other database", { exact: true }).waitFor();
+  await waitForTableUrl(page, other);
+});
+
 test("the SQL editor preserves drafts and history on reload and shows committed rows in Browse", async t => {
   const { page, editor, results, execute, sample } = await openEditor(t);
   await execute("INSERT INTO notes (title) VALUES ('Morning walk'); SELECT title FROM notes;");
