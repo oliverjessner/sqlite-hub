@@ -23,7 +23,7 @@ import {
 } from './components/queryChartRenderer.js';
 import { renderToasts } from './components/toast.js';
 import { renderTopNav } from './components/topNav.js';
-import { createRouter } from './router.js';
+import { createRouter, dataConnectionMismatch, dataTablePath } from './router.js';
 import {
     createActiveConnectionBackup,
     downloadBackup,
@@ -3383,6 +3383,19 @@ async function handleAction(actionNode) {
         case 'resolve-transaction-switch':
             await resolveEditorTransaction(actionNode.dataset.resolution, action === 'resolve-transaction-switch');
             return;
+        case 'switch-data-connection': {
+            const { route, connections } = getState();
+            const id = route.params?.connectionId;
+            if (connections.loading || !dataConnectionMismatch(route, connections.active) ||
+                !connections.recent.some(item => item.id === id)) return;
+            if (!await selectConnection(id)) return;
+            resetStructureGraphForDatabaseChange();
+            const current = getState();
+            if (current.route.name === 'data' && current.connections.active?.id === id) {
+                await refreshCurrentRoute();
+            }
+            return;
+        }
         case 'select-connection': {
             closeSidebarDatabasePickers();
             const next = await selectConnection(actionNode.dataset.connectionId);
@@ -3885,7 +3898,7 @@ async function handleAction(actionNode) {
                 return;
             }
 
-            router.navigate(`/data/${encodeURIComponent(mediaTableName)}`);
+            router.navigate(dataTablePath('browse', mediaTableName, currentState.connections.active?.id));
             return;
         }
         case 'open-media-tagging-current-in-structure': {
@@ -5223,7 +5236,10 @@ document.addEventListener('submit', async event => {
     }
 });
 
-subscribe(renderApp);
+subscribe(state => {
+    router.syncDataRoute(state.route);
+    renderApp(state);
+});
 renderApp(getState());
 initializeApp().then(() => {
     router.start();

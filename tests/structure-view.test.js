@@ -17,6 +17,7 @@ function loadStructureViewModule() {
 
 function buildStructureState() {
   return {
+    connections: { active: { id: "conn_demo" } },
     structure: {
       data: {
         grouped: {
@@ -47,7 +48,7 @@ test("structure toolbar groups graph format actions in a dropdown", async () => 
 
   assert.match(main, /data-dropdown-button/);
   assert.match(main, /Open companies/);
-  assert.match(main, /data-to="\/data\/companies"/);
+  assert.match(main, /data-to="\/browse\/companies\?connection=conn_demo"/);
   assert.match(main, /data-to="\/table-designer\/companies"/);
   assert.match(main, /data-to="\/table-advisor\/companies"/);
   assert.match(main, /Table Advisor/);

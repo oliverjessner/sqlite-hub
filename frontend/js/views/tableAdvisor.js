@@ -6,6 +6,7 @@ import {
 } from '../utils/format.js';
 import { renderVirtualTableBadge } from '../components/badges.js';
 import { renderWorkspaceOpenDropdown } from '../components/workspaceOpenDropdown.js';
+import { dataTablePath } from '../router.js';
 
 const CATEGORY_LABELS = {
     schema: 'Schema',
@@ -366,7 +367,7 @@ function renderToolbar(state) {
                       icon: 'table_rows',
                       key: 'data',
                       label: 'Tables',
-                      target: name => `/data/${encodeURIComponent(name)}`,
+                      target: name => dataTablePath('browse', name, state.connections?.active?.id),
                   },
                   {
                       icon: 'account_tree',

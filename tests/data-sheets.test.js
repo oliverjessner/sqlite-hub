@@ -839,16 +839,111 @@ test('Sheets appends 100-row batches until every row is loaded and renders no pa
   assert.equal(requests.length, count);
 });
 
-test('table selection changes local Data Browser state without putting the table in the mode URL', async t => {
-  const { store } = await fixture(t);
+test('table selection keeps the route, refresh and mode changes on the same table', async t => {
+  const { store, requests } = await fixture(t);
   const { parseHash } = await import(moduleUrl('router.js'));
   await store.setRoute(parseHash('#/sheets'));
+  assert.equal(store.getState().route.path, '/sheets/items?connection=test');
+  const before = requests.length;
   assert.equal(await store.selectDataTable('other_items'), true);
   const state = store.getState();
-  assert.equal(state.route.path, '/sheets');
+  assert.equal(requests.length, before + 1);
+  assert.equal(state.route.path, '/sheets/other_items?connection=test');
   assert.equal(state.dataBrowser.mode, 'sheets');
   assert.equal(state.dataBrowser.selectedTable, 'other_items');
   assert.equal(state.dataBrowser.table.name, 'other_items');
+  await store.refreshCurrentRoute();
+  assert.equal(store.getState().dataBrowser.table.name, 'other_items');
+  await store.setRoute(parseHash('#/browse'));
+  assert.equal(store.getState().route.path, '/browse/other_items?connection=test');
+});
+
+test('a mismatch blocks same-name mode changes and refreshes, even if the linked database is unavailable', async t => {
+  const { store, requests } = await fixture(t);
+  const { parseHash } = await import(moduleUrl('router.js'));
+  const { renderDataView } = await import(moduleUrl('views/data.js'));
+  store.selectDataRow(0);
+  const before = requests.length;
+  await store.setRoute(parseHash('#/sheets/items?connection=other'));
+  await store.refreshCurrentRoute();
+  assert.equal(requests.length, before);
+  const state = store.getState();
+  assert.equal(state.connections.active.id, 'test');
+  assert.equal(state.dataBrowser.table, null);
+  assert.equal(state.dataBrowser.selectedRowIndex, null);
+  assert.deepEqual(state.dataBrowser.tables, []);
+  const unavailable = renderDataView(state);
+  assert.match(unavailable.main, /Database unavailable/);
+  assert.doesNotMatch(unavailable.main, /switch-data-connection|Alpha|data-sheet-grid/);
+  assert.equal(unavailable.panel, '');
+  state.connections.active = null;
+  state.connections.recent = [{ id: 'other', label: '<Other>', path: '/local/private.db' }];
+  const available = renderDataView(state).main;
+  assert.match(available, /switch-data-connection/);
+  assert.match(available, /&lt;Other&gt;/);
+  assert.doesNotMatch(available, /<Other>/);
+  await store.setRoute(parseHash('#/browse/items?connection=test'));
+  assert.equal(store.getState().dataBrowser.table.name, 'items');
+});
+
+test('a late table list cannot overwrite a cached destination or bind old tables to a new database', async t => {
+  const { store, requests } = await fixture(t);
+  const { parseHash } = await import(moduleUrl('router.js'));
+  const fetchFixture = global.fetch;
+  let gate = Promise.withResolvers();
+  const respond = data => Response.json({ success: true, data });
+  let mediaLoads = 0;
+  global.fetch = async (url, options) => {
+    if (url === '/api/media-tagging') {
+      mediaLoads++;
+      return respond({});
+    }
+    if (url === '/api/data') await gate.promise;
+    if (url === '/api/connections/select-active' || url === '/api/connections/active') {
+      return respond({ id: 'other' });
+    }
+    return fetchFixture(url, options);
+  };
+  await store.setRoute(parseHash('#/media-tagging'));
+  const before = requests.length;
+  const loading = store.setRoute(parseHash('#/browse'));
+  await store.setRoute(parseHash('#/media-tagging'));
+  assert.equal(mediaLoads, 1);
+  gate.resolve();
+  await loading;
+  assert.equal(store.getState().route.name, 'mediaTaggingSetup');
+  assert.deepEqual(requests.slice(before).map(r => r.url), ['/api/data']);
+
+  gate = Promise.withResolvers();
+  const pending = store.setRoute(parseHash('#/browse'));
+  await store.selectConnection('other');
+  gate.resolve();
+  await pending;
+  const state = store.getState();
+  assert.equal(state.connections.active.id, 'other');
+  assert.equal(state.route.path, '/browse');
+  assert.equal(state.dataBrowser.table, null);
+});
+
+test('a missing linked table never opens a row in another table and can be replaced manually', async t => {
+  const { store, requests } = await fixture(t);
+  const { parseHash } = await import(moduleUrl('router.js'));
+  const before = requests.length;
+  await store.setRoute(parseHash('#/data/removed#1'));
+  assert.deepEqual(requests.slice(before).map(r => r.url), ['/api/data']);
+  const browser = store.getState().dataBrowser;
+  assert.equal(browser.selectedTable, null);
+  assert.equal(browser.table, null);
+  assert.equal(browser.pendingOpenRow, null);
+  assert.equal(browser.error.code, 'TABLE_NOT_FOUND');
+  assert.equal(browser.tablesVisible, true);
+  assert.equal(await store.selectDataTable('items'), true);
+  assert.equal(store.getState().dataBrowser.error, null);
+  assert.equal(store.getState().dataBrowser.selectedRowIndex, null);
+  assert.equal(store.getState().route.path, '/browse/items?connection=test');
+  await store.setRoute(parseHash('#/data/items#1'));
+  assert.equal(store.getState().dataBrowser.selectedRowIndex, 0);
+  assert.equal(store.getState().route.params.rowPrimaryKey, null);
 });
 
 test('Sheets persists bounded column widths and applies column settings operations', async t => {

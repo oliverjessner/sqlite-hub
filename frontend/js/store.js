@@ -1,5 +1,6 @@
 import { getDataCellReadonlyReason, getAdjacentDataCell, isNullableDataColumn } from './components/editableDataCell.js';
 import * as api from './api.js';
+import { dataConnectionMismatch, dataTablePath } from './router.js';
 import { formatBytes, formatCellValue, formatNumber, inferStatusTone, truncateMiddle } from './utils/format.js';
 import {
     addTableDesignerColumn,
@@ -1811,6 +1812,10 @@ async function refreshConnectionsState() {
         // A failed sidebar request must not leave the previous database's drafts active.
         const connectionChanged = !sameDatabase(state.connections.active, activeResponse.data);
         if (connectionChanged) {
+            if (state.route.name === 'data') {
+                ++routeLoadVersion;
+                clearLinkedTable();
+            }
             invalidateDatabaseStatus();
             state.databaseStatus = null;
             state.overview.data = null;
@@ -2698,6 +2703,26 @@ async function loadDataTable(version, options = {}) {
     }
 }
 
+function clearLinkedTable() {
+    Object.assign(state.dataBrowser, {
+        loading: false, tableLoading: false, sheetsLoadingMore: false, sheetsHasMore: false,
+        tables: [], table: null, selectedTable: null, pendingOpenRow: null,
+    });
+    clearDataBrowserRowSelectionState();
+}
+
+function rememberDataTable(tableName) {
+    const { mode } = state.dataBrowser;
+    const connectionId = state.connections.active?.id ?? null;
+    if (state.dataBrowser.table?.name !== tableName) state.dataBrowser.table = null;
+    state.dataBrowser.selectedTable = tableName;
+    state.route = {
+        name: 'data',
+        path: dataTablePath(mode, tableName, connectionId),
+        params: { mode, tableName, connectionId, rowPrimaryKey: null },
+    };
+}
+
 async function loadData(version, route) {
     state.dataBrowser.loading = true;
     state.dataBrowser.error = null;
@@ -2716,31 +2741,34 @@ async function loadData(version, route) {
         state.dataBrowser.tables = tables;
         state.dataBrowser.error = null;
 
-        if (requestedTableName && tables.some(table => table.name === requestedTableName)) {
-            if (requestedTableName !== state.dataBrowser.selectedTable) {
-                state.dataBrowser.page = 1;
-                resetDataBrowserSort();
-                resetDataBrowserSearch();
-            }
-            state.dataBrowser.selectedTable = requestedTableName;
-        } else if (
-            !state.dataBrowser.selectedTable ||
-            !tables.some(table => table.name === state.dataBrowser.selectedTable)
-        ) {
-            state.dataBrowser.selectedTable = tables[0]?.name ?? null;
+        const preferred = requestedTableName ?? state.dataBrowser.selectedTable;
+        const selected = tables.find(table => table.name === preferred)?.name ??
+            (requestedTableName ? null : tables[0]?.name ?? null);
+        if (selected !== state.dataBrowser.selectedTable) {
             state.dataBrowser.page = 1;
             resetDataBrowserSort();
             resetDataBrowserSearch();
         }
 
-        if (!state.dataBrowser.selectedTable) {
+        if (!selected) {
+            state.dataBrowser.selectedTable = null;
             state.dataBrowser.table = null;
+            state.dataBrowser.tableLoading = false;
             resetDataBrowserSearch();
             clearDataBrowserRowSelectionState();
             state.dataBrowser.pendingOpenRow = null;
+            if (requestedTableName) {
+                state.dataBrowser.tablesVisible = true;
+                resetDataBrowserTableSearch();
+                state.dataBrowser.error = {
+                    code: 'TABLE_NOT_FOUND',
+                    message: `Table “${requestedTableName}” was not found in this database. Select another table.`,
+                };
+            }
             return;
         }
 
+        rememberDataTable(selected);
         await loadDataTable(version, {
             rowPrimaryKey: route.params?.rowPrimaryKey ?? null,
         });
@@ -3246,6 +3274,7 @@ function invalidateDatabaseCaches(options = {}) {
     if (!preserveDataBrowserState) {
         state.dataBrowser.page = 1;
         resetDataBrowserTableSearch();
+        resetDataBrowserSort();
         resetDataBrowserSearch();
     }
     clearDataBrowserRowSelectionState();
@@ -3314,7 +3343,15 @@ function invalidateDatabaseCaches(options = {}) {
 }
 
 async function loadRouteData(route, options = {}) {
+    // Even a cached view or a switch prompt supersedes any pending table selection.
+    const version = ++routeLoadVersion;
     clearRouteSlices();
+
+    if (dataConnectionMismatch(route, state.connections.active)) {
+        clearLinkedTable();
+        emitChange();
+        return;
+    }
 
     if (requiresActiveDatabase(route.name) && !state.connections.active) {
         setMissingDatabaseState();
@@ -3325,8 +3362,6 @@ async function loadRouteData(route, options = {}) {
     if (!options.force && isMediaTaggingRouteName(route.name) && hasLoadedMediaTaggingForActiveConnection()) {
         return;
     }
-
-    const version = ++routeLoadVersion;
 
     if (route.name === 'landing' || route.name === 'connections') {
         await refreshConnectionsState();
@@ -3556,18 +3591,21 @@ export async function setRoute(route) {
     const browser = state.dataBrowser;
     const isDataRoute = route.name === 'data';
     const nextMode = route.params?.rowPrimaryKey != null ? 'browse' : (route.params?.mode === 'sheets' ? 'sheets' : 'browse');
-    const sameLoadedTable = isDataRoute && state.route.name === 'data' && browser.table &&
+    const sameLoadedTable = isDataRoute && !dataConnectionMismatch(route, state.connections.active) &&
+        state.route.name === 'data' && browser.table && browser.table.name === browser.selectedTable &&
         !browser.loading && !browser.tableLoading && route.params?.rowPrimaryKey == null &&
         (route.params?.tableName ?? browser.selectedTable) === browser.selectedTable;
-    const modeNavigation = sameLoadedTable && route.path !== state.route.path;
+    const modeNavigation = sameLoadedTable && nextMode !== browser.mode;
 
     browser.editingCell = null;
     if (isDataRoute) {
         browser.mode = nextMode;
         browser.tablesVisible = browser.tablesVisibleByMode[nextMode] !== false;
+        if (route.params?.tableName && route.params.tableName !== browser.selectedTable) browser.table = null;
     }
     state.route = route;
     if (modeNavigation) {
+        rememberDataTable(browser.selectedTable);
         clearDataBrowserRowSelectionState();
         browser.saveError = null;
         browser.table = null;
@@ -8932,18 +8970,20 @@ export function setDataMode(mode) {
 }
 
 export async function selectDataTable(tableName) {
-    const normalizedTableName = String(tableName ?? '').trim();
     const browser = state.dataBrowser;
 
-    if (!normalizedTableName || !browser.tables.some(table => table.name === normalizedTableName)) {
+    if (!tableName || !browser.tables.some(table => table.name === tableName)) {
         return false;
     }
 
-    if (browser.selectedTable === normalizedTableName && browser.table?.name === normalizedTableName) {
+    if (browser.selectedTable === tableName && browser.table?.name === tableName) {
         return true;
     }
 
-    browser.selectedTable = normalizedTableName;
+    rememberDataTable(tableName);
+    browser.error = null;
+    browser.loading = false;
+    browser.pendingOpenRow = null;
     browser.page = 1;
     browser.editingCell = null;
     resetDataBrowserSort();
@@ -8952,7 +8992,7 @@ export async function selectDataTable(tableName) {
     browser.saveError = null;
     emitChange();
     await loadDataTable(++routeLoadVersion);
-    return browser.table?.name === normalizedTableName;
+    return browser.table?.name === tableName;
 }
 
 function createDataCellDraft(row, rowIndex, columnName) {
