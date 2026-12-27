@@ -3,9 +3,28 @@ const path = require("path");
 const { execFile } = require("child_process");
 const { promisify } = require("util");
 const { AppError, DatabaseRequiredError } = require("../../utils/errors");
+const { getFileMetadata } = require("../../utils/fileValidation");
 const { listSchema } = require("./introspection");
 
 const execFileAsync = promisify(execFile);
+
+function readDatabaseFile(filePath) {
+  try {
+    return getFileMetadata(filePath);
+  } catch {
+    // The open handle can outlive the file at this path.
+    return { path: filePath ?? null, sizeBytes: null, createdAt: null, lastModifiedAt: null };
+  }
+}
+
+function readWalSize(filePath, journalMode) {
+  if (!filePath || journalMode !== "wal") return null;
+  try {
+    return fs.statSync(`${filePath}-wal`).size;
+  } catch (error) {
+    return error.code === "ENOENT" ? 0 : null;
+  }
+}
 
 class OverviewService {
   constructor({ connectionManager }) {
@@ -80,8 +99,42 @@ class OverviewService {
   }
 
   safePragmaValue(db, pragmaName) {
-    const row = db.prepare(`PRAGMA ${pragmaName}`).get();
-    return row ? Object.values(row)[0] : null;
+    try {
+      return db.pragma(pragmaName, { simple: true }) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  getStorageInfo(db, active, { noWait = false } = {}) {
+    const timeout = noWait ? this.safePragmaValue(db, "busy_timeout") : null;
+    let sqlite;
+    try {
+      // Status runs synchronously on the shared foreground connection.
+      if (timeout > 0) this.safePragmaValue(db, "busy_timeout = 0");
+      sqlite = {
+        journalMode: this.safePragmaValue(db, "journal_mode"),
+        pageSize: this.safePragmaValue(db, "page_size"),
+        pageCount: this.safePragmaValue(db, "page_count"),
+      };
+    } finally {
+      if (timeout > 0) this.safePragmaValue(db, `busy_timeout = ${timeout}`);
+    }
+
+    const metadata = readDatabaseFile(active.path);
+    const { pageSize, pageCount } = sqlite;
+    return {
+      connection: { ...active, ...metadata },
+      file: {
+        ...metadata,
+        filename: active.path ? path.basename(active.path) : null,
+        walSizeBytes: readWalSize(active.path, sqlite.journalMode),
+      },
+      sqlite,
+      estimatedSizeBytes: Number.isFinite(pageSize) && Number.isFinite(pageCount)
+        ? pageSize * pageCount
+        : null,
+    };
   }
 
   getDbStatSizes(db) {
@@ -103,12 +156,12 @@ class OverviewService {
   }
 
   getOverview() {
-    const connection = this.connectionManager.getActiveConnection();
+    const active = this.connectionManager.getActiveConnection();
     const db = this.connectionManager.getActiveDatabase();
     const schema = listSchema(db);
-    const pageSize = this.safePragmaValue(db, "page_size");
-    const pageCount = this.safePragmaValue(db, "page_count");
+    const storage = this.getStorageInfo(db, active);
     const freelistCount = this.safePragmaValue(db, "freelist_count");
+    const foreignKeys = this.safePragmaValue(db, "foreign_keys");
     const warnings = [];
 
     const dbStatSizes = this.getDbStatSizes(db);
@@ -118,21 +171,12 @@ class OverviewService {
     }
 
     return {
-      connection,
-      file: {
-        filename: connection.label,
-        path: connection.path,
-        sizeBytes: connection.sizeBytes,
-        createdAt: connection.createdAt,
-        lastModifiedAt: connection.lastModifiedAt,
-      },
+      ...storage,
       sqlite: {
+        ...storage.sqlite,
         version: db.prepare("SELECT sqlite_version() AS version").get().version,
-        pageSize,
-        pageCount,
         freelistCount,
-        journalMode: this.safePragmaValue(db, "journal_mode"),
-        foreignKeys: Boolean(this.safePragmaValue(db, "foreign_keys")),
+        foreignKeys: foreignKeys === null ? null : Boolean(foreignKeys),
         autoVacuum: this.safePragmaValue(db, "auto_vacuum"),
         encoding: this.safePragmaValue(db, "encoding"),
         userVersion: this.safePragmaValue(db, "user_version"),
@@ -161,21 +205,21 @@ class OverviewService {
             sizeBytes: row.sizeBytes,
           }))
         : [],
-      estimatedSizeBytes:
-        typeof pageSize === "number" && typeof pageCount === "number"
-          ? pageSize * pageCount
-          : null,
       warnings,
     };
   }
 
   getStatus() {
     const active = this.connectionManager.getActiveConnection();
+    if (!active) return { connected: false, activeConnection: null, readOnly: false };
 
+    const db = this.connectionManager.getActiveDatabase();
+    const { connection, ...storage } = this.getStorageInfo(db, active, { noWait: true });
     return {
-      connected: Boolean(active),
-      activeConnection: active,
-      readOnly: active?.readOnly ?? false,
+      connected: true,
+      activeConnection: connection,
+      readOnly: active.readOnly ?? false,
+      ...storage,
     };
   }
 

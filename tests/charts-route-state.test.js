@@ -59,6 +59,10 @@ function createChartsFetchMock() {
       return jsonResponse({ data: { items: [], total: 0, hasMore: false } });
     }
 
+    if (method === "GET" && url === "/api/db/status") {
+      return jsonResponse({ data: { connected: true, activeConnection } });
+    }
+
     if (method === "GET" && url === "/api/db/overview") {
       return jsonResponse({ data: { tables: [] } });
     }

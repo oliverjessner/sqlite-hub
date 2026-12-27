@@ -14,7 +14,7 @@ test.before(async () => {
 });
 test.after(() => browser?.close());
 
-async function openEditor(t, { withSecondConnection = false } = {}) {
+async function openEditor(t, { withSecondConnection = false, beforeOpen } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "sqlite-hub-browser-"));
   const errors = [];
   let runtime, server, page;
@@ -41,6 +41,7 @@ async function openEditor(t, { withSecondConnection = false } = {}) {
   server = listening.server;
   page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   page.on("pageerror", error => errors.push(error.message));
+  await beforeOpen?.(page, connectionManager.getActiveDatabase());
   await page.goto(`${listening.url}/#/editor`);
 
   const editor = page.locator('textarea[data-bind="current-query"]');
@@ -141,6 +142,77 @@ async function resolveTransaction({ page, queryWorker }, resolution) {
   await page.locator("[data-transaction-status]").waitFor({ state: "detached" });
   await page.locator('[data-action="execute-query"]:enabled').waitFor();
   assert.equal(queryWorker.transactionId, null);
+}
+
+for (const mode of ["DELETE", "WAL"]) {
+  test(`the editor shows live database sizes without loading Overview (${mode})`, async t => {
+    const { formatBytes } = await import("../frontend/js/utils/format.js");
+    let overviewRequests = 0;
+    const { page, editor, execute, sample, connectionManager } = await openEditor(t, {
+      beforeOpen(page, db) {
+        assert.equal(db.pragma(`journal_mode = ${mode}`, { simple: true }).toUpperCase(), mode);
+        page.on("request", request => {
+          if (new URL(request.url()).pathname === "/api/db/overview") overviewRequests++;
+        });
+      },
+    });
+    const db = connectionManager.getActiveDatabase();
+    const status = page.locator("#status-bar");
+    const storage = page.locator("[data-overview-storage]");
+    async function checkSize(area, kind, bytes) {
+      await area.locator(`[data-db-${kind}-size][data-size-bytes="${bytes}"]`)
+        .filter({ hasText: formatBytes(bytes) }).waitFor();
+    }
+
+    await editor.waitFor();
+    const initial = fs.statSync(sample.path).size;
+    const journal = status.locator("[data-db-journal]").filter({ hasText: mode });
+    await journal.waitFor();
+    await checkSize(status, "main", initial);
+    assert.equal(overviewRequests, 0);
+
+    await Promise.all([
+      waitForSuccessfulPost(page, "/api/sql/execute"),
+      execute("INSERT INTO notes (title) VALUES (hex(zeroblob(65536)));"),
+    ]);
+    await page.locator('[data-action="execute-query"]:enabled').waitFor();
+    const main = fs.statSync(sample.path).size;
+    const logical = db.pragma("page_size", { simple: true }) * db.pragma("page_count", { simple: true });
+    assert.ok(logical > initial);
+    if (mode === "DELETE") assert.ok(main > initial);
+    await checkSize(status, "main", main);
+    if (mode === "WAL") {
+      await checkSize(status, "logical", logical);
+      await checkSize(status, "wal", fs.statSync(`${sample.path}-wal`).size);
+    }
+    await journal.waitFor();
+    assert.equal(overviewRequests, 0);
+
+    await page.goto(new URL("#/overview", page.url()).href);
+    await checkSize(storage, "main", main);
+    await checkSize(storage, "logical", logical);
+    if (mode === "WAL") {
+      const wal = fs.statSync(`${sample.path}-wal`, { throwIfNoEntry: false })?.size ?? 0;
+      await checkSize(storage, "wal", wal);
+    }
+    assert.ok(overviewRequests > 0);
+
+    // A write outside the editor must be visible without repeating the full Overview.
+    const previousRequests = overviewRequests;
+    db.exec("INSERT INTO notes (title) VALUES (hex(zeroblob(131072)))");
+    const updated = db.pragma("page_size", { simple: true }) * db.pragma("page_count", { simple: true });
+    assert.ok(updated > logical);
+    await page.getByRole("button", { name: "Refresh sizes" }).click();
+    await checkSize(storage, "logical", updated);
+    await checkSize(storage, "main", fs.statSync(sample.path).size);
+    if (mode === "WAL") {
+      await checkSize(status, "logical", updated);
+      await checkSize(storage, "wal", fs.statSync(`${sample.path}-wal`).size);
+    } else {
+      await checkSize(status, "main", updated);
+    }
+    assert.equal(overviewRequests, previousRequests);
+  });
 }
 
 test("the SQL editor preserves drafts and history on reload and shows committed rows in Browse", async t => {
