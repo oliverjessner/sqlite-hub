@@ -1794,56 +1794,98 @@ function renderChartEditorForm(modal, state) {
   `;
 }
 
+function renderDeletionImpact({ impact, error }) {
+    if (!impact) {
+        return error ? '' : '<p class="text-sm text-on-surface-variant" role="status">Checking charts and linked documents...</p>';
+    }
+
+    const { chartCount } = impact;
+    const documents = [...new Map(impact.documents.map(document => [document.id, document])).values()];
+    const chartsLabel = `<strong data-impact-chart-count>${formatNumber(chartCount)} chart${chartCount === 1 ? '' : 's'}</strong>`;
+    const documentsLabel = `<strong data-impact-document-count>${formatNumber(documents.length)} document${documents.length === 1 ? '' : 's'}</strong>`;
+
+    if (!chartCount && !documents.length) {
+        return `<p class="text-sm text-on-surface-variant" data-deletion-impact role="status">${chartsLabel} and ${documentsLabel} are affected.</p>`;
+    }
+
+    return `
+      <div class="space-y-3 text-sm leading-6 text-on-surface" data-deletion-impact>
+        <p role="status">
+          ${chartsLabel} will be deleted along with any published PNG${chartCount === 1 ? '' : 's'}.
+          ${documents.length ? '' : `${documentsLabel} are affected.`}
+        </p>
+        ${documents.length ? `
+          <div class="space-y-2 border border-primary-container/25 bg-primary-container/10 px-4 py-3">
+            <p class="text-primary-container" role="status">
+              Chart links in ${documentsLabel} will break. You can relink the images in Documents.
+            </p>
+            <ul class="custom-scrollbar max-h-44 overflow-auto" data-impact-documents aria-label="Affected documents" tabindex="0">
+              ${documents.map(document => `
+                <li data-impact-document><span class="whitespace-pre-wrap break-all font-mono text-xs">${escapeHtml(document.filename)}</span></li>
+              `).join('')}
+            </ul>
+          </div>
+        ` : ''}
+      </div>
+    `;
+}
+
+function renderHistoryDeletionForm(modal, { form, question, target, description, submit, pending = 'Deleting...' }) {
+    const disabled = !modal.impact?.token || modal.submitting;
+
+    return `
+      <form class="space-y-5" data-form="${form}">
+        <div class="space-y-3">
+          <p class="break-words text-sm leading-7 text-on-surface">
+            ${question} <strong class="text-primary-container">${escapeHtml(target)}</strong>?
+          </p>
+          <p class="text-sm leading-6 text-on-surface-variant">${description}</p>
+        </div>
+        ${renderDeletionImpact(modal)}
+        ${renderError(modal.error)}
+        <div class="flex flex-wrap items-center justify-between gap-3 pt-2">
+          <button class="standard-button" data-action="close-modal" type="button" autofocus>Cancel</button>
+          <button class="delete-button" type="submit" ${disabled ? 'disabled' : ''}>
+            <span class="material-symbols-outlined text-sm" aria-hidden="true">delete</span>
+            ${modal.submitting ? pending : submit}
+          </button>
+        </div>
+      </form>
+    `;
+}
+
 function renderDeleteChartForm(modal) {
-    return [
-        '<form class="space-y-5" data-form="delete-query-chart"><div class="space-y-3">',
-        '<p class="text-sm leading-7 text-on-surface">Delete chart <span class="font-bold text-primary-container">',
-        escapeHtml(modal.chartName ?? 'Chart'),
-        '</span>?</p>',
-        '<p class="text-sm leading-7 text-on-surface-variant/65">The linked query-history entry stays intact. Only this chart definition is removed.</p>',
-        '</div>',
-        renderError(modal.error),
-        '<div class="flex items-center justify-between gap-3 pt-2">',
-        '<button class="standard-button" data-action="close-modal" type="button">Cancel</button>',
-        '<button class="delete-button" type="submit">',
-        modal.submitting ? 'Deleting...' : 'Delete Chart',
-        '</button></div></form>',
-    ].join('');
+    if (modal.kind !== 'delete-chart') return '';
+    return renderHistoryDeletionForm(modal, {
+        form: 'delete-query-chart',
+        question: 'Delete chart',
+        target: modal.chartName ?? 'Chart',
+        description: 'The linked query and its recorded runs are kept.',
+        submit: 'Delete Chart',
+    });
 }
 
 function renderDeleteQueryHistoryForm(modal) {
-    return [
-        '<form class="space-y-5" data-form="delete-query-history-confirm"><div class="space-y-3">',
-        '<p class="text-sm leading-7 text-on-surface">Delete query <span class="font-bold text-primary-container">',
-        escapeHtml(modal.queryTitle ?? 'SQL query'),
-        '</span>?</p>',
-        '<p class="text-sm leading-7 text-on-surface-variant/65">This removes the query-history entry and all recorded runs linked to it.</p>',
-        '</div>',
-        renderError(modal.error),
-        '<div class="flex items-center justify-between gap-3 pt-2">',
-        '<button class="standard-button" data-action="close-modal" type="button">Cancel</button>',
-        '<button class="delete-button" type="submit">',
-        modal.submitting ? 'Deleting...' : 'Delete Query',
-        '</button></div></form>',
-    ].join('');
+    if (modal.kind !== 'delete-query-history') return '';
+    return renderHistoryDeletionForm(modal, {
+        form: 'delete-query-history-confirm',
+        question: 'Delete query',
+        target: modal.queryTitle ?? 'SQL query',
+        description: 'This permanently deletes the query-history entry and all its recorded runs.',
+        submit: 'Delete Query',
+    });
 }
 
 function renderClearQueryHistoryForm(modal) {
-    return [
-        '<form class="space-y-5" data-form="clear-query-history-confirm"><div class="space-y-3">',
-        '<p class="text-sm leading-7 text-on-surface">Clear recent query history for <span class="font-bold text-primary-container">',
-        escapeHtml(modal.databaseLabel ?? 'the active database'),
-        '</span>?</p>',
-        '<p class="text-sm leading-7 text-on-surface-variant/65">This permanently deletes all non-saved query-history entries and their recorded runs and chart definitions.</p>',
-        '<div class="border border-primary-container/20 bg-primary-container/10 px-4 py-3 font-mono text-[10px] uppercase tracking-[0.18em] text-primary-container">Saved queries and their linked data are kept.</div>',
-        '</div>',
-        renderError(modal.error),
-        '<div class="flex items-center justify-between gap-3 pt-2">',
-        '<button class="standard-button" data-action="close-modal" type="button">Cancel</button>',
-        '<button class="delete-button" type="submit">',
-        modal.submitting ? 'Clearing...' : 'Clear Recent',
-        '</button></div></form>',
-    ].join('');
+    if (modal.kind !== 'clear-query-history') return '';
+    return renderHistoryDeletionForm(modal, {
+        form: 'clear-query-history-confirm',
+        question: 'Clear recent query history for',
+        target: modal.databaseLabel ?? 'the active database',
+        description: 'This permanently deletes all non-saved query-history entries and their recorded runs. Saved queries and their linked data are kept, including their charts.',
+        submit: 'Clear Recent',
+        pending: 'Clearing...',
+    });
 }
 
 function renderDeleteDocumentForm(modal) {

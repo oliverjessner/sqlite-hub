@@ -267,11 +267,9 @@ for (const source of ["displayed", "run"]) {
   });
 }
 
-test("linked charts in Documents survive a port change and can be relinked after deletion", async t => {
-  const { page, sample, root, services, changePort } = await openEditor(t);
+async function seedLinkedCharts({ page, sample, root, services }) {
   const { appStateStore, chartImageService } = services;
   assert.equal(chartImageService.publicRoot, path.resolve(root, "public"));
-  const doc = appStateStore.createDatabaseDocument(sample.id, { filename: "report.md", content: "" });
   const { query } = appStateStore.createStoredQuery({
     databaseKey: sample.id, title: "Totals", rawSql: "SELECT 'Notes' AS category, 2 AS total",
   });
@@ -290,6 +288,15 @@ test("linked charts in Documents survive a port change and can be relinked after
     chartImageService.saveChartImage(sample.id, chart.id, png);
     return chart;
   });
+  return { query, first, replacement, makePng };
+}
+
+test("linked charts in Documents survive a port change and can be relinked after deletion", async t => {
+  const session = await openEditor(t);
+  const { page, sample, services, changePort } = session;
+  const { appStateStore, chartImageService } = services;
+  const { first, replacement, makePng } = await seedLinkedCharts(session);
+  const doc = appStateStore.createDatabaseDocument(sample.id, { filename: "report.md", content: "" });
 
   const content = page.locator('textarea[data-bind="document-field"][data-field="content"]');
   const preview = page.locator("[data-document-preview]");
@@ -346,6 +353,75 @@ test("linked charts in Documents survive a port change and can be relinked after
   await chooseChart(replacement);
   await page.reload();
   await checkChart(replacement);
+});
+
+test("chart and history deletion previews list affected documents before clearing recent queries", async t => {
+  const session = await openEditor(t);
+  const { page, sample, services } = session;
+  const { appStateStore, chartImageService } = services;
+  const { query, first, replacement } = await seedLinkedCharts(session);
+  appStateStore.toggleSaved(query.id, false, sample.id);
+  const link = chart => `![${chart.name}](/${sample.id}/chart/${chart.id}.png)`;
+  const documents = [
+    { filename: "both.md", content: `${link(first)}\n\n${link(replacement)}` },
+    { filename: "second.md", content: link(replacement) },
+    { filename: "unrelated.md", content: "No linked charts" },
+  ].map(doc => appStateStore.createDatabaseDocument(sample.id, doc));
+  const images = [first, replacement].map(chart => chartImageService.getChartImagePath(sample.id, chart.id));
+  const deletes = [];
+  page.on("request", request => {
+    if (request.method() === "DELETE") deletes.push(new URL(request.url()).pathname);
+  });
+
+  async function checkImpact(kind, chartCount, filenames) {
+    const form = page.locator(`[data-form="${kind}"]`);
+    const warning = form.locator("[data-deletion-impact]");
+    await warning.waitFor();
+    assert.match(await warning.innerText(), /published PNGs?[\s\S]*relink/i);
+    assert.equal(parseInt(await form.locator("[data-impact-chart-count]").textContent(), 10), chartCount);
+    assert.equal(parseInt(await form.locator("[data-impact-document-count]").textContent(), 10), filenames.length);
+    const items = form.locator("[data-impact-document]");
+    assert.equal(await items.count(), filenames.length);
+    for (const name of filenames) await items.getByText(name, { exact: true }).waitFor();
+    assert.deepEqual(deletes, []);
+    return form;
+  }
+  async function cancel(form) {
+    await form.locator('[data-action="close-modal"]').click();
+    await form.waitFor({ state: "detached" });
+    assert.deepEqual(deletes, []);
+    assert.equal(appStateStore.getQueryHistoryChartsForDatabase(sample.id).length, 2);
+    assert.ok(images.every(filename => fs.existsSync(filename)));
+  }
+
+  await session.editor.waitFor();
+  await page.goto(new URL(`#/charts/${query.id}`, page.url()).href);
+  await page.locator(`[data-action="open-delete-query-chart-modal"][data-chart-id="${first.id}"]`).click();
+  await cancel(await checkImpact("delete-query-chart", 1, ["both.md"]));
+
+  await page.locator('nav a[href="#/editor"]').click();
+  await page.waitForURL("**/#/editor");
+  await page.reload();
+  await page.locator(`.query-history-item-hit[data-history-id="${query.id}"]`).click();
+  await page.locator('[data-action="open-delete-query-history-modal"]').click();
+  await cancel(await checkImpact("delete-query-history-confirm", 2, ["both.md", "second.md"]));
+  await page.locator('[data-action="clear-query-history-selection"]').click();
+
+  await page.locator('summary[aria-label="Query history actions"]').click();
+  await page.locator('[data-action="open-clear-query-history-modal"]').click();
+  const clear = await checkImpact("clear-query-history-confirm", 2, ["both.md", "second.md"]);
+  const [response] = await Promise.all([
+    page.waitForResponse(r => r.request().method() === "DELETE" && r.url().endsWith("/api/sql/history")),
+    clear.locator('button[type="submit"]').click(),
+  ]);
+  assert.equal(response.status(), 200);
+  assert.ok(response.request().headers()["if-match"]);
+  assert.equal((await response.json()).data.deletedCount, 1);
+  await clear.waitFor({ state: "detached" });
+  assert.deepEqual(deletes, ["/api/sql/history"]);
+  assert.deepEqual(appStateStore.getQueryHistoryChartsForDatabase(sample.id), []);
+  assert.ok(images.every(filename => !fs.existsSync(filename)));
+  for (const doc of documents) assert.equal(appStateStore.getDatabaseDocument(sample.id, doc.id).content, doc.content);
 });
 
 test("Text2Struct blocks stale SQLite output before blur and transfers only reconverted SQL", async t => {

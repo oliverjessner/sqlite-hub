@@ -1,5 +1,6 @@
 const express = require("express");
 const { DatabaseRequiredError, route, successResponse } = require("../utils/errors");
+const { registerChartDeletion } = require("./chartDeletion");
 
 function parseBooleanFlag(value) {
   if (typeof value === "boolean") {
@@ -117,30 +118,23 @@ function createSqlRouter({ appStateStore, chartImageService, connectionManager, 
     })
   );
 
-  router.delete(
-    "/history",
-    route((req, res) => {
-      const databaseKey = requireActiveDatabaseKey(connectionManager);
-      const charts = appStateStore.getQueryHistoryChartsForDatabase(databaseKey, { onlyUnsaved: true });
+  registerChartDeletion(router, "/history", {
+    appStateStore,
+    connectionManager,
+    getCharts: databaseKey => appStateStore.getQueryHistoryChartsForDatabase(databaseKey, { onlyUnsaved: true }),
+    remove(databaseKey, charts) {
       const deletedCount = appStateStore.clearRecentQueryHistoryForDatabase(databaseKey);
 
       charts.forEach((chart) => chartImageService?.deleteChartImage(databaseKey, chart.id));
 
-      res.json(
-        successResponse({
-          message: deletedCount
-            ? "Recent query history cleared for the active database. Saved queries were kept."
-            : "No non-saved query history was found for the active database.",
-          data: {
-            deletedCount,
-          },
-          metadata: {
-            databaseKey,
-          },
-        })
-      );
-    })
-  );
+      return {
+        message: deletedCount
+          ? "Recent query history cleared for the active database. Saved queries were kept."
+          : "No non-saved query history was found for the active database.",
+        data: { deletedCount },
+      };
+    },
+  });
 
   router.get(
     "/history/:historyId/runs",
@@ -217,25 +211,19 @@ function createSqlRouter({ appStateStore, chartImageService, connectionManager, 
     })
   );
 
-  router.delete(
-    "/history/:historyId",
-    route((req, res) => {
-      const databaseKey = requireActiveDatabaseKey(connectionManager);
-      const query = appStateStore.getQueryHistoryItemById(req.params.historyId, databaseKey);
-      const charts = appStateStore.getQueryHistoryChartsByHistoryId(query.id);
-      appStateStore.deleteQueryHistoryItem(req.params.historyId, databaseKey);
+  registerChartDeletion(router, "/history/:historyId", {
+    appStateStore,
+    connectionManager,
+    getCharts(databaseKey, { historyId }) {
+      const query = appStateStore.getQueryHistoryItemById(historyId, databaseKey);
+      return appStateStore.getQueryHistoryChartsByHistoryId(query.id);
+    },
+    remove(databaseKey, charts, { historyId }) {
+      appStateStore.deleteQueryHistoryItem(historyId, databaseKey);
       charts.forEach((chart) => chartImageService?.deleteChartImage(databaseKey, chart.id));
-      res.json(
-        successResponse({
-          message: "Query history item deleted.",
-          data: {
-            id: Number(req.params.historyId),
-          },
-          metadata: { databaseKey },
-        })
-      );
-    })
-  );
+      return { message: "Query history item deleted.", data: { id: Number(historyId) } };
+    },
+  });
 
   router.get(
     "/history/:historyId",

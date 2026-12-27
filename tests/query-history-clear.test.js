@@ -4,8 +4,12 @@ const os = require("node:os");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const test = require("node:test");
+const express = require("express");
 
+const { listen } = require("../server/bootstrap/listen");
+const { createSqlRouter } = require("../server/routes/sql");
 const { AppStateStore } = require("../server/services/storage/appStateStore");
+const { errorMiddleware } = require("../server/utils/errors");
 
 function createStore(t) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "sqlite-hub-clear-history-"));
@@ -123,4 +127,93 @@ test("Clear Recent action and confirmation are wired through the app", () => {
 
   assert.match(source, /case 'open-clear-query-history-modal':[\s\S]{0,100}?openClearQueryHistoryModal\(\);/);
   assert.match(source, /case 'clear-query-history-confirm':[\s\S]{0,100}?submitClearQueryHistoryConfirmation\(\);/);
+});
+
+async function openHistory(t, request) {
+  const previousWindow = global.window;
+  global.window = { setTimeout() {}, clearTimeout() {} };
+  t.after(() => { global.window = previousWindow; });
+  t.mock.method(globalThis, "fetch", (url, options) => {
+    if (url.startsWith("/api/connections/")) {
+      const data = url.endsWith("/active") ? { id: "one" } : [];
+      return Response.json({ success: true, data });
+    }
+    return request(url, options);
+  });
+  const store = await import(`../frontend/js/store.js?deletion=${encodeURIComponent(t.name)}`);
+  await store.setRoute({ name: "connections", path: "/connections", params: {} });
+  return store;
+}
+
+test("Clear Recent rechecks links on the server and requires another confirmation after changes", async t => {
+  const db = createStore(t);
+  const recent = db.recordQueryExecution({ databaseKey: "one", rawSql: "SELECT a, b FROM reports", status: "success" });
+  const saved = db.createStoredQuery({ databaseKey: "one", rawSql: "SELECT a, b FROM notes", title: "Notes" }).query;
+  const [chart, kept] = [recent, saved.id].map(queryHistoryId => db.createQueryHistoryChart({
+    databaseKey: "one", queryHistoryId, name: "Totals", chartType: "bar", config: { x_column: "a", y_column: "b" },
+  }));
+  const link = item => `![Totals](/one/chart/${item.id}.png)`;
+  db.createDatabaseDocument("one", { filename: "saved.md", content: link(kept) });
+  const deletedImages = [];
+  const app = express();
+  app.use("/api/sql", createSqlRouter({
+    appStateStore: db,
+    connectionManager: { getActiveConnection: () => ({ id: "one" }) },
+    chartImageService: { deleteChartImage: (key, id) => deletedImages.push([key, id]) },
+  }));
+  app.use(errorMiddleware);
+  const { server, url } = await listen(app, 0);
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const send = globalThis.fetch;
+  const store = await openHistory(t, (path, options) => send(url + path, options));
+  await store.openClearQueryHistoryModal();
+  const initial = store.getState().modal.impact;
+  assert.equal(initial.chartCount, 1);
+  assert.deepEqual(initial.documents, []);
+  const differentTarget = await fetch(`/api/sql/history/${recent}`, {
+    method: "DELETE", headers: { "If-Match": `"${initial.token}"` },
+  });
+  assert.equal(differentTarget.status, 412);
+
+  db.createDatabaseDocument("one", { filename: "new.md", content: link(chart) });
+  assert.equal(await store.submitClearQueryHistoryConfirmation(), false);
+  const { modal } = store.getState();
+  assert.equal(modal.error.code, "CHART_IMPACT_CHANGED");
+  assert.deepEqual(modal.impact.documents.map(doc => doc.filename), ["new.md"]);
+  assert.notEqual(modal.impact.token, initial.token);
+  assert.deepEqual(deletedImages, []);
+  assert.equal(db.getQueryHistoryItemById(recent, "one").id, recent);
+
+  const confirmed = store.submitClearQueryHistoryConfirmation();
+  assert.equal(await store.submitClearQueryHistoryConfirmation(), false);
+  assert.equal(await confirmed, true);
+  assert.equal(store.getState().modal, null);
+  assert.deepEqual(deletedImages, [["one", chart.id]]);
+  assert.deepEqual(db.getQueryHistoryChartsForDatabase("one").map(item => item.id), [kept.id]);
+});
+
+test("pending, cancelled, failed and wrong-database checks never authorize a deletion", async t => {
+  const pending = Promise.withResolvers();
+  const methods = [];
+  const preview = databaseKey => Response.json({
+    success: true, metadata: { databaseKey }, data: { chartCount: 0, documents: [], token: "review" },
+  });
+  const store = await openHistory(t, (url, options) => {
+    methods.push(options.method);
+    if (methods.length === 1) return pending.promise;
+    if (methods.length === 2) throw new Error("offline");
+    return preview("two");
+  });
+  const cancelled = store.openClearQueryHistoryModal();
+  assert.equal(await store.submitClearQueryHistoryConfirmation(), false);
+  store.closeModal();
+  await store.openClearQueryHistoryModal();
+  pending.resolve(preview("one"));
+  await cancelled;
+  assert.equal(store.getState().modal.error.code, "NETWORK_ERROR");
+  assert.equal(await store.submitClearQueryHistoryConfirmation(), false);
+  await store.openClearQueryHistoryModal();
+  assert.match(store.getState().modal.error.message, /active database changed/);
+  assert.equal(await store.submitClearQueryHistoryConfirmation(), false);
+  assert.deepEqual(methods, ["GET", "GET", "GET"]);
 });

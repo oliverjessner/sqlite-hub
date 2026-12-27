@@ -5,6 +5,7 @@ const {
   successResponse,
 } = require("../utils/errors");
 const { recordUserAction } = require("../utils/userActionLog");
+const { registerChartDeletion } = require("./chartDeletion");
 
 function getActiveDatabaseKey(connectionManager) {
   return connectionManager.getActiveConnection()?.id ?? null;
@@ -185,12 +186,12 @@ function createChartsRouter({ appStateStore, chartImageService, connectionManage
     })
   );
 
-  router.delete(
-    "/:chartId",
-    route((req, res) => {
-      const databaseKey = requireActiveDatabaseKey(connectionManager);
-      const chart = appStateStore.getQueryHistoryChartForDatabase(req.params.chartId, databaseKey);
-      appStateStore.deleteQueryHistoryChart(req.params.chartId, databaseKey);
+  registerChartDeletion(router, "/:chartId", {
+    appStateStore,
+    connectionManager,
+    getCharts: (databaseKey, { chartId }) => [appStateStore.getQueryHistoryChartForDatabase(chartId, databaseKey)],
+    remove(databaseKey, [chart]) {
+      appStateStore.deleteQueryHistoryChart(chart.id, databaseKey);
       chartImageService.deleteChartImage(databaseKey, chart.id);
       recordUserAction({
         appStateStore,
@@ -198,25 +199,17 @@ function createChartsRouter({ appStateStore, chartImageService, connectionManage
         action: "chart.delete",
         databaseKey,
         targetType: "chart",
-        targetName: chart.name ?? req.params.chartId,
+        targetName: chart.name ?? chart.id,
         metadata: {
-          chartId: Number(req.params.chartId),
+          chartId: chart.id,
           chartType: chart.chartType ?? null,
           queryHistoryId: chart.queryHistoryId ?? null,
         },
       });
 
-      res.json(
-        successResponse({
-          message: "Chart deleted.",
-          data: {
-            id: Number(req.params.chartId),
-          },
-          metadata: { databaseKey },
-        })
-      );
-    })
-  );
+      return { message: "Chart deleted.", data: { id: chart.id } };
+    },
+  });
 
   return router;
 }

@@ -5739,6 +5739,40 @@ export function openEditQueryChartModal(chartId) {
     emitChange();
 }
 
+function chartDeletionTarget(modal) {
+    switch (modal.kind) {
+        case 'delete-chart': return api.chartDeletion(modal.chartId);
+        case 'delete-query-history': return api.queryHistoryDeletion(modal.historyId);
+        case 'clear-query-history': return api.recentHistoryDeletion;
+    }
+}
+
+async function loadChartDeletionImpact(modal, change = null) {
+    modal.impact = null;
+    modal.error = null;
+    modal.submitting = false;
+    emitChange();
+
+    try {
+        const { data, metadata } = await chartDeletionTarget(modal).preview();
+        if (state.modal !== modal) return;
+        if (!modal.databaseKey || metadata?.databaseKey !== modal.databaseKey ||
+            state.connections.active?.id !== modal.databaseKey) {
+            throw new Error('The active database changed. Reload the page before deleting.');
+        }
+        modal.impact = data;
+        modal.error = normalizeError(change);
+        emitChange();
+    } catch (error) {
+        if (state.modal === modal) withModalError(error);
+    }
+}
+
+function openChartDeletionModal(options) {
+    state.modal = { ...options, databaseKey: state.connections.active?.id };
+    return loadChartDeletionImpact(state.modal);
+}
+
 export function openDeleteQueryChartModal(chartId) {
     const chart = state.charts.detail?.charts?.find(entry => entry.id === Number(chartId)) ?? null;
 
@@ -5747,14 +5781,11 @@ export function openDeleteQueryChartModal(chartId) {
         return;
     }
 
-    state.modal = {
+    return openChartDeletionModal({
         kind: 'delete-chart',
         chartId: chart.id,
         chartName: chart.name,
-        error: null,
-        submitting: false,
-    };
-    emitChange();
+    });
 }
 
 export function openDeleteQueryHistoryModal(historyId) {
@@ -5765,14 +5796,11 @@ export function openDeleteQueryHistoryModal(historyId) {
         return;
     }
 
-    state.modal = {
+    return openChartDeletionModal({
         kind: 'delete-query-history',
         historyId: queryItem.id,
         queryTitle: queryItem.displayTitle,
-        error: null,
-        submitting: false,
-    };
-    emitChange();
+    });
 }
 
 export function openClearQueryHistoryModal() {
@@ -5781,13 +5809,10 @@ export function openClearQueryHistoryModal() {
         return;
     }
 
-    state.modal = {
+    return openChartDeletionModal({
         kind: 'clear-query-history',
         databaseLabel: state.connections.active.label || state.connections.active.name || state.connections.active.id,
-        error: null,
-        submitting: false,
-    };
-    emitChange();
+    });
 }
 
 export function openDeleteDocumentModal() {
@@ -7242,43 +7267,6 @@ export async function executeCurrentQuery(options = {}) {
     }
 }
 
-export async function clearQueryHistoryStateAndData(options = {}) {
-    state.editor.historyLoading = true;
-    emitChange();
-
-    try {
-        const response = await api.clearQueryHistory();
-        resetQueryHistoryState({ preserveSearch: false });
-        resetChartsState();
-        await refreshQueryHistoryState();
-        if (state.modal?.kind === 'clear-query-history') {
-            closeModalInternal();
-        }
-        pushToast(response.message || 'Query history cleared.', 'muted');
-        return true;
-    } catch (error) {
-        if (options.reportErrorToModal && state.modal?.kind === 'clear-query-history') {
-            withModalError(error);
-        } else {
-            state.editor.historyError = normalizeError(error);
-            emitChange();
-        }
-        return false;
-    } finally {
-        state.editor.historyLoading = false;
-        emitChange();
-    }
-}
-
-export async function submitClearQueryHistoryConfirmation() {
-    if (state.modal?.kind !== 'clear-query-history') {
-        return false;
-    }
-
-    startModalSubmission();
-    return clearQueryHistoryStateAndData({ reportErrorToModal: true });
-}
-
 export async function setQueryHistoryTab(tab) {
     const normalizedTab = normalizeQueryHistoryTab(
         String(tab ?? '')
@@ -7445,31 +7433,6 @@ export async function saveQueryHistoryNotes(historyId, notes) {
         state.editor.historyDetailError = normalizeError(error);
         emitChange();
         return null;
-    }
-}
-
-export async function deleteQueryHistoryStateItem(historyId, options = {}) {
-    const reportErrorToModal = Boolean(options.reportErrorToModal);
-
-    try {
-        const response = await api.deleteQueryHistoryItem(historyId);
-        if (state.editor.historyActiveId === Number(historyId)) {
-            state.editor.historyActiveId = null;
-        }
-        if (state.editor.historySelectedId === Number(historyId)) {
-            clearQueryHistorySelection();
-        }
-        pushToast(response.message || 'Query history item deleted.', 'muted');
-        await refreshQueryHistoryState();
-        return true;
-    } catch (error) {
-        if (reportErrorToModal) {
-            withModalError(error);
-        } else {
-            state.editor.historyDetailError = normalizeError(error);
-            emitChange();
-        }
-        return false;
     }
 }
 
@@ -9498,44 +9461,59 @@ export async function toggleQueryChartTableVisibility(chartId) {
     }
 }
 
-export async function deleteQueryChart(chartId) {
+async function submitChartDeletion(kind) {
+    const modal = state.modal;
+    if (modal?.kind !== kind || modal.submitting || !modal.impact?.token) return false;
+    if (state.connections.active?.id !== modal.databaseKey) {
+        modal.impact = null;
+        withModalError(new Error('The active database changed. Reload the page before deleting.'));
+        return false;
+    }
+
+    startModalSubmission();
     try {
-        const response = await api.deleteQueryHistoryChart(chartId);
-        removeChartDetailItem(chartId);
-        closeModalInternal();
-        pushToast(response.message || 'Chart deleted.', 'muted');
-        emitChange();
+        const response = await chartDeletionTarget(modal).remove(modal.impact.token);
+        if (state.connections.active?.id !== modal.databaseKey) return true;
+
+        if (kind === 'delete-chart') {
+            removeChartDetailItem(modal.chartId);
+        } else {
+            if (kind === 'clear-query-history') {
+                resetQueryHistoryState({ preserveSearch: false });
+                resetChartsState();
+            } else {
+                const id = Number(modal.historyId);
+                if (state.editor.historyActiveId === id) state.editor.historyActiveId = null;
+                if (state.editor.historySelectedId === id) clearQueryHistoryDetailState();
+                if (state.charts.selectedHistoryId === id) resetChartsState();
+                else state.charts.queries = state.charts.queries.filter(query => query.id !== id);
+            }
+            await refreshQueryHistoryState();
+        }
+        if (state.modal === modal) closeModalInternal();
+        pushToast(response.message || 'Deletion complete.', 'muted');
         return true;
     } catch (error) {
-        withModalError(error);
+        if (state.modal !== modal) return false;
+        if (error.code === 'CHART_IMPACT_CHANGED') {
+            await loadChartDeletionImpact(modal, error);
+        } else {
+            withModalError(error);
+        }
         return false;
     }
 }
 
-export async function submitDeleteChartConfirmation() {
-    if (state.modal?.kind !== 'delete-chart') {
-        return false;
-    }
-
-    startModalSubmission();
-    return deleteQueryChart(state.modal.chartId);
+export function submitDeleteChartConfirmation() {
+    return submitChartDeletion('delete-chart');
 }
 
-export async function submitDeleteQueryHistoryConfirmation() {
-    if (state.modal?.kind !== 'delete-query-history') {
-        return false;
-    }
+export function submitDeleteQueryHistoryConfirmation() {
+    return submitChartDeletion('delete-query-history');
+}
 
-    startModalSubmission();
-    const deleted = await deleteQueryHistoryStateItem(state.modal.historyId, {
-        reportErrorToModal: true,
-    });
-
-    if (deleted) {
-        closeModalInternal();
-    }
-
-    return deleted;
+export function submitClearQueryHistoryConfirmation() {
+    return submitChartDeletion('clear-query-history');
 }
 
 function beginCurrentQueryExport(format, filename) {

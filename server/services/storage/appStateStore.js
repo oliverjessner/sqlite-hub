@@ -3,6 +3,7 @@ const crypto = require('node:crypto');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const Database = require('better-sqlite3');
+const { resolveLinkedChartUrl } = require('../../../frontend/js/lib/linkedChartUrl.mjs');
 const { withWriteTransaction } = require('../sqlite/writeTransaction');
 const { ConflictError, NotFoundError, ValidationError } = require('../../utils/errors');
 const { resolvePathInsideDirectory, resolveUserPath } = require('../../utils/fileValidation');
@@ -64,6 +65,18 @@ function normalizeDocumentDatabaseKey(databaseKey) {
     }
 
     return normalizedDatabaseKey;
+}
+
+function findLinkedChartIds(content, databaseKey, chartIds) {
+    // Load the Markdown parser only for candidate documents, never during startup.
+    const { marked } = require('marked');
+    const linked = new Set();
+    marked.walkTokens(marked.lexer(content), token => {
+        if (token.type !== 'image') return;
+        const chart = resolveLinkedChartUrl(token.href);
+        if (chart?.databaseId === databaseKey && chartIds.has(chart.id)) linked.add(chart.id);
+    });
+    return [...linked].sort((a, b) => a - b);
 }
 
 function normalizeDocumentId(documentId) {
@@ -2104,6 +2117,34 @@ class AppStateStore {
                         buildAutoTitle(row.query_raw_sql, { queryType, tablesDetected }),
                 };
             });
+    }
+
+    getChartDeletionImpact(databaseKey, charts, target = '') {
+        const key = normalizeDocumentDatabaseKey(databaseKey);
+        const chartIds = new Set(charts.map(chart => Number(chart.id)));
+        const documents = [];
+        const hash = crypto.createHash('sha256');
+        hash.update(JSON.stringify([key, target, [...chartIds].sort((a, b) => a - b)]));
+
+        if (chartIds.size) {
+            // Stream candidate documents once for the whole deletion. The database/filename
+            // index gives us a stable order even if unrelated document text is edited.
+            const candidates = this.db.prepare(`
+                SELECT id, filename, title, content
+                FROM database_documents
+                WHERE database_key = ? AND instr(content, '![') AND instr(content, 'chart')
+                ORDER BY filename
+            `);
+            for (const { id, filename, title, content } of candidates.iterate(key)) {
+                const linkedIds = findLinkedChartIds(content, key, chartIds);
+                if (!linkedIds.length) continue;
+
+                documents.push({ id, filename, title });
+                hash.update(JSON.stringify([id, filename, title, linkedIds]));
+            }
+        }
+
+        return { chartCount: chartIds.size, documents, token: hash.digest('base64url') };
     }
 
     getQueryHistoryChartById(chartId) {
