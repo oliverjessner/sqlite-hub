@@ -196,9 +196,18 @@ function profileSource(tableDetail, projection = "1") {
   const table = `main.${quoteIdentifier(tableDetail.name)}`;
   if (tableDetail.scope !== "sample") return table;
 
-  // Use the same table scan for every column, even when a covering index exists.
-  // Limit before filtering or grouping and retain the column's SQLite collation.
-  return `(SELECT ${projection} FROM ${table} NOT INDEXED LIMIT ${SAMPLE_ROW_LIMIT} OFFSET 0)`;
+  // NOT INDEXED pins a rowid scan. WITHOUT ROWID can still plan a different
+  // covering index per projection, so order by the complete storage key.
+  let order = "";
+  if (tableDetail.withoutRowId) {
+    const primary = tableDetail.indexes.find(index => index.origin === "pk");
+    const terms = primary.columns.map(({ name, collation, descending }) => {
+      const collate = collation ? ` COLLATE ${quoteIdentifier(collation)}` : "";
+      return `${quoteIdentifier(name)}${collate} ${descending ? "DESC" : "ASC"}`;
+    });
+    order = ` ORDER BY ${terms.join(", ")}`;
+  }
+  return `(SELECT ${projection} FROM ${table} NOT INDEXED${order} LIMIT ${SAMPLE_ROW_LIMIT} OFFSET 0)`;
 }
 
 function countRows(db, source, whereClause = "") {

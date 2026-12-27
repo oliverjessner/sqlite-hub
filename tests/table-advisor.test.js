@@ -123,6 +123,32 @@ test("sample profiles the same first 1000 rows with native collation and no data
   assert.ok(getIssue(full, "constraints:username:nullable-required"));
 });
 
+test("WITHOUT ROWID samples use the same composite key order across covering and unindexed columns", () => {
+  withDatabase(db => {
+    db.exec(`
+      CREATE TABLE contacts (
+        "org""name" TEXT, id INTEGER, email TEXT, note TEXT,
+        PRIMARY KEY ("org""name" COLLATE NOCASE, id DESC)
+      ) WITHOUT ROWID;
+      CREATE INDEX by_email ON contacts(email ASC);
+      WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n + 1 FROM seq WHERE n < 1001)
+      INSERT INTO contacts SELECT
+        CASE n % 2 WHEN 1 THEN 'A' ELSE 'a' END, n,
+        CASE WHEN n > 1 THEN printf('%04d', n) END,
+        CASE WHEN n > 1 THEN 'present' END
+      FROM seq;
+    `);
+    const sample = analyzeTable(db, "contacts", { sample: true });
+    const [, id, email, note] = sample.columnProfiles;
+    // The primary key orders 1001 down to 2. The secondary index starts with the excluded NULL.
+    assert.equal(sample.rowCount, 1000);
+    assert.equal(id.minValue, 2);
+    assert.equal(id.maxValue, 1001);
+    assert.equal(email.nullCount, 0);
+    assert.equal(note.nullCount, 0);
+  });
+});
+
 test("short samples count only available rows and full analysis reports completed columns", () => {
   withDatabase(db => {
     db.exec(`
