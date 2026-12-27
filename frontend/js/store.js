@@ -30,7 +30,7 @@ import { buildTextExportFilename } from './utils/exportFilenames.js';
 import { trackResultNumbers, trackEditedNumbers } from './utils/tableDuplicate.js';
 import { downloadTextFile } from './utils/download.js';
 import { displayedParquetPayload, displayedTextExport, hasDisplayedRows, isQueryModified } from './utils/queryExport.js';
-import { toggleMarkdownTodoLine } from './utils/markdownDocuments.js';
+import { getLinkedChartRange, toggleMarkdownTodoLine } from './utils/markdownDocuments.js';
 import { buildRiskySqlBackupContext, detectRiskySqlOperations } from './utils/riskySql.js';
 import {
     buildSyntheticDataMappings,
@@ -4765,7 +4765,7 @@ export async function openDocumentInsertNoteModal(insertionRange = null) {
     await openDocumentInsertModal('document-insert-note', insertionRange);
 }
 
-export async function openDocumentInsertChartModal(insertionRange = null) {
+export async function openDocumentInsertChartModal(insertionRange = null, repair = null) {
     if (!state.documents.selectedId) {
         pushToast('Select a document before inserting a chart.', 'alert');
         return;
@@ -4778,43 +4778,48 @@ export async function openDocumentInsertChartModal(insertionRange = null) {
         return;
     }
 
-    state.modal = {
+    const range = repair
+        ? getLinkedChartRange(state.documents.draftContent, repair.lineIndex)
+        : normalizeDocumentInsertionRange(insertionRange);
+    if (repair && (!range || range.path !== repair.path)) {
+        pushToast('The chart link changed. Try again from the current preview.', 'alert');
+        return;
+    }
+
+    const modal = {
         kind: 'document-insert-chart',
         documentId: state.documents.selectedId,
         databaseId,
-        insertionRange: normalizeDocumentInsertionRange(insertionRange),
+        insertionRange: range,
+        relink: Boolean(repair),
+        lineIndex: repair?.lineIndex,
         charts: [],
         selectedChartId: '',
         loading: true,
         error: null,
         submitting: false,
     };
+    state.modal = modal;
     emitChange();
 
     try {
         const response = await api.getQueryHistoryCharts();
-        const charts = (response.data ?? []).map(chart => ({
+        if (state.modal !== modal) return;
+        if (state.connections.active?.id !== databaseId || response.metadata?.databaseKey !== databaseId) {
+            throw new Error('The active database changed. Reopen the chart picker.');
+        }
+        modal.charts = (response.data ?? []).map(chart => ({
             ...chart,
             publicUrl: buildChartPublicUrl(chart, databaseId),
         }));
-
-        if (state.modal?.kind !== 'document-insert-chart') {
-            return;
-        }
-
-        state.modal.charts = charts;
-        state.modal.selectedChartId = String(charts[0]?.id ?? '');
-        state.modal.loading = false;
-        state.modal.error = null;
-        emitChange();
+        modal.selectedChartId = String(modal.charts[0]?.id ?? '');
     } catch (error) {
-        if (state.modal?.kind !== 'document-insert-chart') {
-            return;
+        if (state.modal === modal) modal.error = normalizeError(error);
+    } finally {
+        if (state.modal === modal) {
+            modal.loading = false;
+            emitChange();
         }
-
-        state.modal.loading = false;
-        state.modal.error = normalizeError(error);
-        emitChange();
     }
 }
 
@@ -5017,6 +5022,11 @@ export function submitDocumentInsertChart() {
         return false;
     }
 
+    if (modal.loading || modal.submitting) return false;
+    if (state.connections.active?.id !== modal.databaseId) {
+        setDocumentInsertModalError('The active database changed. Reopen the chart picker.');
+        return false;
+    }
     const chart = getSelectedDocumentInsertChart(modal);
     const markdown = buildChartMarkdownImage(chart, modal.databaseId);
 
@@ -5025,14 +5035,26 @@ export function submitDocumentInsertChart() {
         return false;
     }
 
-    startModalSubmission();
-    const inserted = insertMarkdownIntoCurrentDocumentDraft(markdown, modal.insertionRange);
-
-    closeModalInternal();
-    if (inserted) {
-        pushToast(`Inserted chart "${chart.name}".`, 'success');
+    if (modal.relink) {
+        const content = state.documents.draftContent;
+        const range = getLinkedChartRange(content, modal.lineIndex);
+        if (!range || range.source !== modal.insertionRange.source || range.start !== modal.insertionRange.start) {
+            setDocumentInsertModalError('The chart link changed. Try again from the current preview.');
+            return false;
+        }
+        if (range.source === markdown) {
+            setDocumentInsertModalError('Choose a different chart to replace this link.');
+            return false;
+        }
+        // A repair replaces just the selected image, including its alt text.
+        // Normal insertions add paragraph breaks that would alter the document.
+        updateCurrentDocumentDraftField('content', content.slice(0, range.start) + markdown + content.slice(range.end));
+    } else if (!insertMarkdownIntoCurrentDocumentDraft(markdown, modal.insertionRange)) {
+        return false;
     }
-    return inserted;
+    closeModalInternal();
+    pushToast(`${modal.relink ? 'Relinked' : 'Inserted'} chart "${chart.name}".`, 'success');
+    return true;
 }
 
 export async function insertCurrentDocumentDatabaseInfo(insertionRange = null) {

@@ -951,6 +951,22 @@
     margin-top: var(--spacing-4);
 }
 
+.document-markdown-preview [data-linked-chart-image] {
+    height: auto;
+    max-width: 100%;
+}
+
+.document-chart-missing:not([hidden]) {
+    align-items: start;
+    background: var(--color-surface-low);
+    border: 1px solid var(--border-medium);
+    display: grid;
+    gap: var(--spacing-2);
+    justify-items: start;
+    overflow-wrap: anywhere;
+    padding: var(--spacing-4);
+}
+
 .document-markdown-preview h1,
 .document-markdown-preview h2,
 .document-markdown-preview h3 {

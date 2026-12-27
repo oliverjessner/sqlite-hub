@@ -3117,6 +3117,12 @@ async function handleAction(actionNode) {
         case 'open-document-insert-chart-modal':
             await openDocumentInsertChartModal(getCurrentDocumentEditorInsertionRange());
             return;
+        case 'relink-document-chart':
+            await openDocumentInsertChartModal(null, {
+                lineIndex: actionNode.dataset.lineIndex,
+                path: actionNode.dataset.chartPath,
+            });
+            return;
         case 'open-document-insert-note-modal':
             await openDocumentInsertNoteModal(getCurrentDocumentEditorInsertionRange());
             return;
@@ -3951,6 +3957,17 @@ function isEditableShortcutTarget(target) {
     const role = String(target.getAttribute('role') ?? '').trim().toLowerCase();
     return role === 'textbox' || role === 'searchbox' || role === 'combobox';
 }
+
+// Image errors do not bubble. Both the document and chart picker use the
+// browser's existing image request to detect an unavailable publication.
+document.addEventListener('error', event => {
+    const image = event.target;
+    if (!(image instanceof HTMLImageElement) || !image.hasAttribute('data-linked-chart-image')) return;
+    const fallback = image.closest('[data-linked-chart]')?.querySelector('[data-linked-chart-missing]');
+    if (!fallback) return;
+    image.hidden = true;
+    fallback.hidden = false;
+}, true);
 
 document.addEventListener('click', event => {
     const target = event.target instanceof Element ? event.target : null;

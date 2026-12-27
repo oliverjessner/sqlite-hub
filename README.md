@@ -199,8 +199,11 @@ Documents are local Markdown notes scoped to the active database. SQLite Hub cre
 The preview supports regular Markdown, ordered and unordered lists, tables, code blocks, links, and clickable task-list checkboxes. Documents can also pull context from saved SQL Editor queries:
 
 - Insert Table opens a saved-query picker and inserts that query's result using the same Markdown table export logic as the SQL Editor.
+- **Insert Chart** adds a linked chart. The document shows the latest PNG published by Charts. Opening the document does not run SQL. The Markdown stores a path such as `![Revenue](/conn_example/chart/42.png)` that works across SQLite Hub port changes. The preview also recognizes older SQLite Hub loopback URLs without rewriting your notes.
 - Insert Note opens saved queries that have notes and inserts the selected note directly into the document.
 - Markdown Todo column exports from query results can create a new document without embedding the original SQL query.
+
+If an image is unavailable, open the source in Charts to publish it again. If the chart was deleted, use **Relink chart** in the preview to replace that image with another chart from the active database. Keep the image on its own line for this action. Markdown exports contain the link and require access to the original SQLite Hub publication.
 
 Documents also support Magic Snippets from the Insert menu:
 

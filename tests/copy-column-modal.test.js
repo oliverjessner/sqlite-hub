@@ -371,10 +371,8 @@ test("document table definition modal filters shadow tables and renders options"
   assert.match(html, /<option value="10" selected>/);
 });
 
-test("document chart modal renders the published PNG preview and selector", async () => {
-  const { renderModal } = await loadModalModule();
-  const publicUrl = "http://127.0.0.1:4173/db-one/chart/1844.png";
-  const html = renderModal({
+function documentChartState() {
+  return {
     modal: {
       kind: "document-insert-chart",
       documentId: "doc-one",
@@ -385,7 +383,7 @@ test("document chart modal renders the published PNG preview and selector", asyn
           name: "AI vs REAL",
           chartType: "pie",
           queryTitle: "Game totals",
-          publicUrl,
+          publicUrl: "http://127.0.0.1:4173/db-one/chart/1844.png",
         },
       ],
       selectedChartId: "1844",
@@ -399,14 +397,61 @@ test("document chart modal renders the published PNG preview and selector", asyn
     editor: { result: null },
     mediaTagging: { config: null },
     tableDesigner: { draft: null },
-  });
+  };
+}
 
+test("the linked chart dialog explains the link and uses the current URL only for the PNG preview", async () => {
+  const { renderModal } = await loadModalModule();
+  const state = documentChartState();
+  const html = renderModal(state);
+  const { publicUrl } = state.modal.charts[0];
+
+  assert.match(html, /Documents \/\/ Linked chart/);
+  assert.match(html, /latest published PNG/);
+  assert.match(html, /different port/);
+  assert.match(html, /source chart is deleted, relink/);
   assert.match(html, /data-form="document-insert-chart"/);
   assert.match(html, /data-bind="document-insert-chart-select"/);
   assert.match(html, /AI vs REAL \(Pie\) — Game totals/);
   assert.match(html, /Published PNG Preview/);
-  assert.match(html, new RegExp(publicUrl.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
-  assert.match(html, />\s*Insert Chart\s*</);
+  assert.match(html, /data-linked-chart>\s*<img[^>]*data-linked-chart-image[^>]*>\s*<p[^>]*data-linked-chart-missing[^>]*hidden/);
+  assert.ok(html.includes(`src="${publicUrl}"`));
+  assert.equal(html.split(publicUrl).length - 1, 1);
+  assert.match(html, /type="submit"[^>]*>\s*Insert Chart\s*</);
+});
+
+test("relink uses the same chart selector and a distinct action for the replacement", async () => {
+  const { renderModal } = await loadModalModule();
+  const state = documentChartState();
+  state.modal.relink = true;
+  state.modal.charts[0].name = 'Sales <A> & "B"';
+  const html = renderModal(state);
+  assert.match(html, /data-form="document-insert-chart"/);
+  assert.match(html, /data-bind="document-insert-chart-select"/);
+  assert.match(html, /Replacement chart/);
+  assert.match(html, /alt="Sales &lt;A&gt; &amp; &quot;B&quot;"/);
+  assert.match(html, /<h2[^>]*>\s*Relink chart\s*</);
+  assert.match(html, /type="submit"[^>]*>\s*Relink chart\s*</);
+  assert.doesNotMatch(html, /Insert Chart/);
+
+  state.modal.submitting = true;
+  assert.match(renderModal(state), /type="submit"[^>]*disabled[^>]*>\s*Relinking\.\.\./);
+});
+
+test("a missing PNG has an actionable fallback and no empty image or broken link", async () => {
+  const { renderModal } = await loadModalModule();
+  const state = documentChartState();
+  state.modal.charts[0].publicUrl = "";
+  const html = renderModal(state);
+  assert.match(html, /data-linked-chart-missing[^>]*>\s*Published PNG unavailable/);
+  assert.match(html, /choose another chart/);
+  assert.doesNotMatch(html, /data-linked-chart-missing[^>]*hidden|<img\b|<a\b/);
+
+  state.modal.charts = [];
+  const empty = renderModal(state);
+  assert.match(empty, /No charts are available/);
+  assert.match(empty, /type="submit"[^>]*disabled/);
+  assert.doesNotMatch(empty, /data-linked-chart-missing/);
 });
 
 test("document folder creation modal renders name input", async () => {
