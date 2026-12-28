@@ -1,6 +1,21 @@
 export const SHEET_BATCH_SIZE = 100;
 export const SHEET_CACHE_SIZE = 5 * SHEET_BATCH_SIZE;
 
+export function sheetRowActions({ dataBrowser: browser, connections }) {
+    const table = browser.table;
+    const active = connections?.active;
+    const latest = browser.newSheetRow;
+    const identity = latest && latest.tableName === table?.name && latest.connectionId === active?.id
+        ? latest.identity : null;
+    const busy = !table || browser.selectedTable !== table.name || browser.loading || browser.tableLoading ||
+        browser.savingCell || browser.sheetInsertingRow || browser.sheetOpeningRow || browser.sheetSchemaChanging ||
+        browser.deleting || browser.selectedRow;
+    const insertReason = active?.readOnly || table?.readOnly || table?.isShadow
+        ? 'This database or table is read-only.'
+        : table?.defaultInsertBlockedReason;
+    return { identity, busy: Boolean(busy), insertReason };
+}
+
 export function sheetPageStart(index) {
     return Math.max(0, Math.floor(index / SHEET_BATCH_SIZE) * SHEET_BATCH_SIZE);
 }

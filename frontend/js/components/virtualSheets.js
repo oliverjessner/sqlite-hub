@@ -34,16 +34,18 @@ export function sheetViewport(count, scrollTop, available) {
     };
 }
 
+export function sheetScrollKey(state) {
+    const table = state.dataBrowser.table;
+    return JSON.stringify([state.connections.active?.id, table.name, table.filter, table.sort]);
+}
+
 export function mountVirtualSheets(scroll, state, loadPage, previous) {
     const table = scroll.querySelector('table');
     const body = table.tBodies[0];
-    const add = scroll.querySelector('[data-action="insert-data-sheet-row"]');
-    const disabled = add.disabled;
     const status = scroll.querySelector('[data-sheet-status]');
     const retry = status.querySelector('button');
     const label = status.querySelector('span');
-    const initial = state.dataBrowser.table;
-    const key = JSON.stringify([state.connections.active?.id, initial.name, initial.filter, initial.sort]);
+    const key = sheetScrollKey(state);
     let browser;
     let grid;
     let lastRange;
@@ -130,8 +132,6 @@ export function mountVirtualSheets(scroll, state, loadPage, previous) {
         const editingChanged = draft?.rowIndex !== prior?.rowIndex || draft?.columnName !== prior?.columnName ||
             Boolean(old?.savingCell) !== Boolean(browser.savingCell);
         const dataChanged = old?.sheetRevision !== browser.sheetRevision;
-        add.hidden = browser.sheetsHasMore;
-        add.disabled = disabled || Boolean(browser.savingCell);
         scroll.setAttribute('aria-busy', String(browser.sheetsLoadingMore));
         if (dataChanged || editingChanged || !old) {
             const extending = old && (old.table.offset !== browser.table.offset ||

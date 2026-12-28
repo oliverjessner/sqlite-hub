@@ -1,5 +1,7 @@
 # v4.0.0
 
+- **Sheets** keeps **Add row** in the table header at every scroll position. Use **Show new row** to edit the latest addition even when a filter hides it. If the table requires values or is read-only, the header explains why adding a row is unavailable.
+- Table reads and row changes check the active database so switching databases in another tab cannot redirect a row edit. **Add row** stops on a uniqueness conflict even if the table specifies `ON CONFLICT REPLACE`.
 - **Sheets** now jumps directly to distant rows, renders the visible area and keeps up to five 100-row pages in memory. Scrolling away from an edit preserves the draft and its row identity. Filtered and sorted sheets use the same scrolling behavior.
 - The **SQL Editor** renders large results as you scroll. Sort, copy a column or export displayed rows across the entire loaded result. Use ↑, ↓, Home and End to navigate, Enter to edit an editable row and Escape to return to it.
 - **Browse** searches after a 200 ms pause or immediately on Enter. Changing the search stops the previous SQLite read. Matching rows appear first, with totals following in the background.

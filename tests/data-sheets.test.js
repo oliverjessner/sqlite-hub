@@ -7,6 +7,7 @@ const { DataBrowserService } = require('../server/services/sqlite/dataBrowserSer
 const moduleUrl = name => pathToFileURL(path.resolve(__dirname, '../frontend/js', name)).href;
 
 async function fixture(t, options = {}) {
+  const { readOnly = false } = options;
   const db = new Database(':memory:');
   db.exec(`CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE,
     score INTEGER CHECK(score >= 0), derived TEXT GENERATED ALWAYS AS (upper(name)), payload BLOB) STRICT;
@@ -27,11 +28,12 @@ async function fixture(t, options = {}) {
     requests.push({ url, ...options });
     try {
       let data;
-      if (url === '/api/connections/active') data = { id: 'test', readOnly: false };
+      if (url === '/api/connections/active') data = { id: 'test', readOnly };
       else if (url.startsWith('/api/connections/')) data = [];
       else if (url === '/api/data') data = { tables: service.listTables() };
-      else if (url === '/api/data/items/row' && options.method === 'POST') {
-        data = service.getTableRow('items', JSON.parse(options.body));
+      else if (options.method === 'POST' && /\/row$/.test(url)) {
+        const tableName = decodeURIComponent(new URL(url, 'http://test').pathname.split('/').at(-2));
+        data = service.getTableRow(tableName, JSON.parse(options.body));
       } else if (url === '/api/data/items/rows/preview-update' && options.method === 'POST') {
         data = service.previewTableRowUpdate('items', JSON.parse(options.body));
       } else if (options.method === 'PATCH' && url === '/api/data/items/rows') {
@@ -417,7 +419,9 @@ test('filtered Sheets counts new rows outside the filter and follows renamed or 
   assert.equal(afterInsert.dataBrowser.table.rowCount, 1);
   assert.equal(afterInsert.dataBrowser.table.totalRowCount, 2);
   assert.equal(afterInsert.dataBrowser.table.rows.length, 1);
-  assert.match(afterInsert.toasts.at(-1).message, /Clear the filter/);
+  assert.doesNotMatch(afterInsert.toasts.at(-1)?.message ?? '', /Clear the filter/i);
+  const { renderDataView } = await import(moduleUrl('views/data.js'));
+  assert.match(renderDataView(afterInsert).main, /data-action="show-new-sheet-row"/);
   store.openRenameDataSheetColumnModal('label');
   assert.equal(await store.submitRenameDataSheetColumn('title'), true);
   const renamed = store.getState().dataBrowser.table;
@@ -498,7 +502,7 @@ test('Browse applies the reviewed values only once for a targeted row outside th
   assert.equal(store.getState().modal, null);
   const patches = requests.filter(request => request.method === 'PATCH');
   assert.equal(patches.length, 1);
-  assert.deepEqual(JSON.parse(patches[0].body), { identity, values: { name: 'Reviewed', score: '12' } });
+  assert.deepEqual(JSON.parse(patches[0].body), { connectionId: 'test', identity, values: { name: 'Reviewed', score: '12' } });
   assert.deepEqual(db.prepare('SELECT name, score FROM items ORDER BY id').raw().all(), [['Alpha', 5], ['Reviewed', 12]]);
 });
 
@@ -716,7 +720,7 @@ test('Browse and Sheets persist table-panel visibility independently', async t =
   assert.equal(store.getState().dataBrowser.tablesVisible, false);
 });
 
-test('Enter PATCHes only the changed column and identity; returned generated values update locally without GETs', async t => {
+test('Enter targets the active database and row with just the changed column and refreshes generated values without GETs', async t => {
   const { store, requests, db } = await fixture(t);
   store.setDataMode('sheets');
   const before = store.getState().dataBrowser;
@@ -727,7 +731,7 @@ test('Enter PATCHes only the changed column and identity; returned generated val
   assert.equal(requests.length, count + 1);
   assert.equal(requests.at(-1).method, 'PATCH');
   assert.equal(requests.at(-1).url, '/api/data/items/rows');
-  assert.deepEqual(JSON.parse(requests.at(-1).body), { identity: before.table.rows[0].__identity, values: { name: 'Changed' } });
+  assert.deepEqual(JSON.parse(requests.at(-1).body), { connectionId: 'test', identity: before.table.rows[0].__identity, values: { name: 'Changed' } });
   const after = store.getState().dataBrowser;
   assert.equal(after.table.rows[0].name, 'Changed');
   assert.equal(after.table.rows[0].derived, 'CHANGED');
@@ -1182,6 +1186,8 @@ test('Sheets cancels an older read before inserting on the last page', async t =
   };
   let errors = 0;
   const pending = store.loadMoreDataSheets(299, { onError: () => { errors++; } });
+  // Only delay the pre-insert read. The new contents must load before it resolves.
+  global.fetch = fetch;
   assert.equal(await store.insertDataSheetRow(), true);
   gate.resolve();
   assert.equal(await pending, false);
@@ -1376,7 +1382,167 @@ test('Sheets persists bounded column widths and applies column settings operatio
   assert.ok(!db.prepare('PRAGMA table_info(items)').all().some(column => column.name === 'notes'));
 });
 
-test('Sheets adds a default row only after the table has been fully loaded', async t => {
+function sheetHeaderAction(html, action) {
+  const headers = html.match(/<header\b[^>]*>[\s\S]*?<\/header>/g) ?? [];
+  const buttons = headers.join('').match(/<button\b[^>]*>[\s\S]*?<\/button>/g) ?? [];
+  return buttons.find(button => button.includes(`data-action="${action}"`));
+}
+
+test('Sheets adds from both headers and refreshes the same full cache in SQLite order', async t => {
+  const { db, store, requests } = await fixture(t);
+  const { renderDataView } = await import(moduleUrl('views/data.js'));
+  db.exec(`WITH RECURSIVE seq(id) AS (SELECT 2 UNION ALL SELECT id + 1 FROM seq WHERE id < 1403)
+    INSERT INTO other_items(id, label) SELECT id, 'Item ' || id FROM seq`);
+  await store.setRoute({ name: 'data', path: '/sheets', params: { tableName: 'other_items', mode: 'sheets' } });
+  await store.sortDataTableByColumn('id');
+  await store.sortDataTableByColumn('id');
+  for (const index of [300, 400, 500, 600, 700]) assert.equal(await store.loadMoreDataSheets(index), true);
+  const before = store.getState().dataBrowser;
+  assert.equal(before.table.offset, 300);
+  assert.equal(before.table.rows.length, 500);
+  assert.equal(before.sheetsHasMore, true);
+
+  function checkHeaders(inserted) {
+    for (const compact of [false, true]) {
+      store.setDataBrowserCompact(compact);
+      const { main } = renderDataView(store.getState());
+      const add = sheetHeaderAction(main, 'insert-data-sheet-row');
+      assert.match(add, /Add row/i);
+      assert.doesNotMatch(add, /\sdisabled[\s=>]/);
+      const show = sheetHeaderAction(main, 'show-new-sheet-row');
+      if (inserted) {
+        assert.match(show, /Show new row/i);
+        assert.doesNotMatch(show, /\sdisabled[\s=>]/);
+      } else assert.equal(show, undefined);
+    }
+  }
+  checkHeaders(false);
+  const count = requests.length;
+  assert.equal(await store.insertDataSheetRow(), true);
+  const { table, sheetsHasMore } = store.getState().dataBrowser;
+  assert.equal(table.offset, before.table.offset);
+  assert.equal(table.rowCount, 1404);
+  assert.equal(table.totalRowCount, 1404);
+  assert.equal(sheetsHasMore, true);
+  assert.notEqual(table.rows[0].id, before.table.rows[0].id);
+  const expected = db.prepare('SELECT id FROM other_items ORDER BY id DESC LIMIT 500 OFFSET 300').pluck().all();
+  assert.deepEqual(table.rows.map(row => row.id), expected);
+  const writes = requests.slice(count).filter(request => request.method === 'POST');
+  assert.deepEqual(writes.map(request => request.url), ['/api/data/other_items/rows']);
+  assert.equal(JSON.parse(writes[0].body).connectionId, 'test');
+  for (const { url } of requests.slice(count).filter(request => request.url.startsWith('/api/data/other_items?'))) {
+    assert.equal(new URL(url, 'http://test').searchParams.get('connectionId'), 'test');
+  }
+  checkHeaders(true);
+});
+
+test('Show new row opens the latest inserted identity without clearing the filter or replacing a draft', async t => {
+  const { store, db, requests } = await fixture(t);
+  const { renderDataView } = await import(moduleUrl('views/data.js'));
+  const { escapeHtml } = await import(moduleUrl('utils/format.js'));
+  await store.selectDataTable('other_items');
+  await store.setDataSearchColumn('label');
+  await store.setDataSearchQuery('Other');
+  await store.setRoute({ name: 'data', path: '/sheets', params: { mode: 'sheets' } });
+  assert.equal(await store.insertDataSheetRow(), true);
+  assert.equal(await store.insertDataSheetRow(), true);
+  db.exec("UPDATE other_items SET label = 'Fresh <value>' WHERE id = 3");
+
+  assert.equal(store.startDataCellEdit(0, 'label'), true);
+  store.updateDataCellDraft('Still editing');
+  const count = requests.length;
+  assert.equal(await store.showNewSheetRow(), false);
+  assert.equal(await store.insertDataSheetRow(), false);
+  assert.equal(requests.length, count);
+  assert.equal(store.getState().dataBrowser.editingCell.value, 'Still editing');
+  store.cancelDataCellEdit();
+
+  assert.equal(await store.showNewSheetRow(), true);
+  const state = store.getState();
+  const { table, mode, selectedRowIndex, selectedRow } = state.dataBrowser;
+  assert.equal(mode, 'sheets');
+  assert.equal(selectedRowIndex, null);
+  assert.equal(selectedRow.id, 3);
+  assert.equal(selectedRow.label, 'Fresh <value>');
+  assert.equal(table.filter.value, 'Other');
+  assert.deepEqual(table.rows.map(row => row.id), [1]);
+  const targeted = requests.slice(count).filter(request => request.url === '/api/data/other_items/row');
+  assert.equal(targeted.length, 1);
+  assert.equal(targeted[0].method, 'POST');
+  assert.deepEqual(JSON.parse(targeted[0].body), { connectionId: 'test', identity: selectedRow.__identity });
+  const { main, panel } = renderDataView(state);
+  assert.match(sheetHeaderAction(main, 'show-new-sheet-row'), /aria-expanded="true"/);
+  assert.match(panel, /data-form="save-data-row"/);
+  assert.match(panel, /name="rowIdentity"/);
+  assert.ok(panel.includes(escapeHtml(JSON.stringify(selectedRow.__identity))));
+  assert.doesNotMatch(panel, /name="rowIndex"/);
+});
+
+test('switching tables or routes drops the new-row shortcut and a late lookup cannot open a Browse drawer', async t => {
+  const { store } = await fixture(t);
+  const { renderDataView } = await import(moduleUrl('views/data.js'));
+  const { parseHash } = await import(moduleUrl('router.js'));
+  const render = () => renderDataView(store.getState()).main;
+  await store.setRoute(parseHash('#/sheets/other_items'));
+  assert.equal(await store.insertDataSheetRow(), true);
+  await store.selectDataTable('items');
+  assert.doesNotMatch(render(), /show-new-sheet-row/);
+  assert.equal(await store.showNewSheetRow(), false);
+  await store.selectDataTable('other_items');
+  assert.doesNotMatch(render(), /show-new-sheet-row/);
+  assert.equal(await store.insertDataSheetRow(), true);
+  const gate = Promise.withResolvers();
+  const fetch = global.fetch;
+  global.fetch = async (url, init) => {
+    const response = await fetch(url, init);
+    if (url === '/api/data/other_items/row') await gate.promise;
+    return response;
+  };
+  const opening = store.showNewSheetRow();
+  await store.setRoute(parseHash('#/browse'));
+  gate.resolve();
+  assert.equal(await opening, false);
+  assert.equal(store.getState().dataBrowser.selectedRow, null);
+  const browse = render();
+  assert.match(browse, /data-action="select-data-row"/);
+  assert.match(browse, /data-action="open-data-export-modal"/);
+  assert.doesNotMatch(browse, /insert-data-sheet-row|show-new-sheet-row/);
+  assert.equal(await store.insertDataSheetRow(), false);
+  assert.equal(await store.showNewSheetRow(), false);
+  await store.setRoute(parseHash('#/sheets'));
+  assert.doesNotMatch(render(), /show-new-sheet-row/);
+});
+
+for (const { reason, tableName, readOnly, shadow } of [
+  { reason: 'read-only connection', tableName: 'other_items', readOnly: true },
+  { reason: 'shadow table', tableName: 'docs_content', shadow: true },
+  { reason: 'required column without a default', tableName: 'items' },
+]) {
+  test(`Sheets blocks inserts for a ${reason} before sending a POST`, async t => {
+    const { store, db, requests } = await fixture(t, { readOnly });
+    const { renderDataView } = await import(moduleUrl('views/data.js'));
+    if (shadow) {
+      if (!db.pragma('module_list').some(row => row.name === 'fts5')) return t.skip('FTS5 not available');
+      db.exec('CREATE VIRTUAL TABLE docs USING fts5(title)');
+    }
+    await store.setRoute({ name: 'data', path: '/sheets', params: { tableName, mode: 'sheets' } });
+    const state = store.getState();
+    assert.equal(state.dataBrowser.table.name, tableName);
+    if (shadow) assert.equal(state.dataBrowser.table.isShadow, true);
+    const { main } = renderDataView(state);
+    const add = sheetHeaderAction(main, 'insert-data-sheet-row');
+    assert.match(add, /\sdisabled[\s=>]/);
+    assert.match(add, /aria-describedby="sheet-insert-reason"/);
+    assert.match(main, tableName === 'items'
+      ? /id="sheet-insert-reason"[^>]*>[^<]*\bname\b/i
+      : /id="sheet-insert-reason"[^>]*>[^<]*read-only/i);
+    const count = requests.length;
+    assert.equal(await store.insertDataSheetRow(), false);
+    assert.equal(requests.slice(count).some(request => request.method === 'POST'), false);
+  });
+}
+
+test('Sheets adds a row with SQLite defaults to an empty table', async t => {
   const { store, db } = await fixture(t);
   db.exec(`CREATE TABLE defaults_table (
     id INTEGER PRIMARY KEY,

@@ -627,11 +627,9 @@ export function getDataTable(tableName, options = {}) {
     params.set("filterColumn", filterColumn);
     params.set("filterOperator", String(options.filterOperator ?? "="));
     params.set("filterValue", filterValue);
-    if (options.stream) {
-      params.set("stream", "1");
-      if (options.connectionId) params.set("connectionId", options.connectionId);
-    }
+    if (options.stream) params.set("stream", "1");
   }
+  if (options.connectionId) params.set("connectionId", options.connectionId);
 
   const query = params.toString();
   const path = `/api/data/${encodeURIComponent(tableName)}${query ? `?${query}` : ""}`;

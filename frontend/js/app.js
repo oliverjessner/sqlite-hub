@@ -10,7 +10,7 @@ import { protectDraftOnEscape } from './components/draftEscape.js';
 import { renderQueryHistoryDetail } from './components/queryHistoryDetail.js';
 import { renderQueryHistoryListItem } from './components/queryHistoryPanel.js';
 import { mountVirtualResults } from './components/virtualResults.js';
-import { mountVirtualSheets } from './components/virtualSheets.js';
+import { mountVirtualSheets, sheetScrollKey } from './components/virtualSheets.js';
 import { handleSidebarGroupKeydown, renderSidebar, toggleSidebarGroup } from './components/sidebar.js';
 import { renderStatusBar } from './components/statusBar.js';
 import {
@@ -199,6 +199,7 @@ import {
     sortDataTableByColumn,
     insertDataSheetColumn,
     insertDataSheetRow,
+    showNewSheetRow,
     openRenameDataSheetColumnModal,
     openDeleteDataSheetColumnModal,
     setDataSheetColumnWidth,
@@ -761,6 +762,11 @@ function syncDataRowSelectionUi(selectedRowIndex = null) {
 }
 
 function closeBrowseRowEditor() {
+    if (shellRefs.view.querySelector('[data-action="show-new-sheet-row"]')) {
+        clearDataRowSelection();
+        shellRefs.view.querySelector('[data-action="show-new-sheet-row"]')?.focus({ preventScroll: true });
+        return;
+    }
     clearDataRowSelection({ notify: false });
     syncDataRowSelectionUi(null);
 }
@@ -1940,7 +1946,12 @@ function renderApp(state, change) {
     const mainChanged = main !== lastRenderedMainMarkup;
     if (!mainChanged) virtualResults?.select(state.editor.selectedRowIndex);
     if (!mainChanged) virtualSheets?.sync(state);
-    const sheetPosition = mainChanged ? virtualSheets?.destroy() : null;
+    let sheetPosition = mainChanged ? virtualSheets?.destroy() : null;
+    // The first insert beyond one page turns a static sheet into a virtual grid.
+    if (mainChanged && !sheetPosition && state.dataBrowser.sheetInsertingRow && state.dataBrowser.table) {
+        const sheet = shellRefs.view.querySelector('[data-sheets-infinite-scroll]');
+        if (sheet) sheetPosition = { key: sheetScrollKey(state), top: sheet.scrollTop };
+    }
     if (mainChanged) virtualSheets = null;
     if (!state.editor.result) resultPosition = null;
     const panelChanged = panel !== lastRenderedPanelMarkup;
@@ -4119,11 +4130,14 @@ async function handleAction(actionNode) {
             return;
         case 'insert-data-sheet-row': {
             const inserted = await insertDataSheetRow();
-            if (inserted && actionNode.hasAttribute('data-append-row')) {
-                window.requestAnimationFrame(() => {
-                    const scrollNode = shellRefs.view.querySelector('[data-sheets-infinite-scroll]');
-                    if (scrollNode) scrollNode.scrollTop = scrollNode.scrollHeight;
-                });
+            if (inserted) {
+                shellRefs.view.querySelector('[data-action="show-new-sheet-row"]')?.focus({ preventScroll: true });
+            }
+            return;
+        }
+        case 'show-new-sheet-row': {
+            if (await showNewSheetRow()) {
+                shellRefs.panel.querySelector('[data-action="clear-data-row-selection"]')?.focus({ preventScroll: true });
             }
             return;
         }
@@ -5304,7 +5318,9 @@ document.addEventListener('submit', async event => {
             return;
         }
         case 'apply-row-update-preview':
-            await submitRowUpdatePreviewConfirmation();
+            if (await submitRowUpdatePreviewConfirmation()) {
+                shellRefs.view.querySelector('[data-action="show-new-sheet-row"]')?.focus({ preventScroll: true });
+            }
             return;
         case 'generate-data':
             await submitGenerateDataRows();
