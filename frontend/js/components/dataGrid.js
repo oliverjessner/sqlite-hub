@@ -1,16 +1,30 @@
+export function renderDataGridRow({ columns, getRowClass, getRowAttrs }, row, index) {
+  return `
+    <tr class="${getRowClass?.(row, index) ?? ""}" ${getRowAttrs?.(row, index) ?? ""}>
+      ${columns.map(column => `
+        <td class="${column.cellClassName ?? ""}" ${column.getCellAttrs?.(row, index) ?? ""}>
+          ${column.render ? column.render(row, index) : row[column.key]}
+        </td>
+      `).join("")}
+    </tr>
+  `;
+}
+
 export function renderDataGrid({
   columns,
   rows,
   tableClass = "",
   tableStyle = "",
+  rowCount = null,
   theadClass = "",
   headerRowClass = "",
   tbodyClass = "",
   getRowClass = () => "",
   getRowAttrs = () => "",
 }) {
+  const grid = { columns, getRowClass, getRowAttrs };
   return `
-    <table class="${tableClass}" ${tableStyle ? `style="${tableStyle}"` : ""}>
+    <table class="${tableClass}" ${tableStyle ? `style="${tableStyle}"` : ""}${rowCount == null ? "" : ` aria-rowcount="${rowCount}"`}>
       ${columns.some((column) => column.colStyle || column.colAttrs) ? `
       <colgroup>
         ${columns.map((column) => `<col ${column.colAttrs ?? ""} ${column.colStyle ? `style="${column.colStyle}"` : ""}>`).join("")}
@@ -29,23 +43,7 @@ export function renderDataGrid({
         </tr>
       </thead>
       <tbody class="${tbodyClass}">
-        ${rows
-          .map(
-            (row, index) => `
-              <tr class="${getRowClass(row, index)}" ${getRowAttrs(row, index)}>
-                ${columns
-                  .map(
-                    (column) => `
-                      <td class="${column.cellClassName ?? ""}" ${column.getCellAttrs ? column.getCellAttrs(row, index) : ""}>
-                        ${column.render ? column.render(row, index) : row[column.key]}
-                      </td>
-                    `
-                  )
-                  .join("")}
-              </tr>
-            `
-          )
-          .join("")}
+        ${rows.map((row, index) => renderDataGridRow(grid, row, index)).join("")}
       </tbody>
     </table>
   `;

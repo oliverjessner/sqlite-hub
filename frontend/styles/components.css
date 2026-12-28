@@ -867,6 +867,38 @@
     line-height: 1;
 }
 
+[data-virtual-results] {
+    overflow-anchor: none;
+    scrollbar-gutter: stable;
+}
+
+[data-virtual-results] .data-table {
+    border-collapse: separate;
+    border-spacing: 0;
+    table-layout: fixed;
+    width: 100%;
+}
+
+[data-result-row] td {
+    border-bottom: 1px solid color-mix(in srgb, var(--color-outline-variant) 5%, transparent);
+    overflow-wrap: anywhere;
+}
+
+[data-result-spacer] td {
+    border: 0;
+    line-height: 0;
+    padding: 0;
+}
+
+[data-result-row][aria-current="true"] {
+    background: var(--color-surface-bright);
+}
+
+[data-result-row]:focus-visible {
+    outline: 2px solid var(--color-primary-container);
+    outline-offset: -2px;
+}
+
 .query-result-header-cell {
     min-width: 10rem;
     position: relative;

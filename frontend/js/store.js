@@ -581,6 +581,7 @@ const state = {
         activeTab: readStoredEditorActiveTab(),
         executing: false,
         result: null,
+        resultRevision: 0,
         lastExecutedSql: '',
         resultSortColumn: null,
         resultSortDirection: null,
@@ -7724,6 +7725,7 @@ export async function executeCurrentQuery(options = {}) {
         }
         if (!isCurrent()) return false;
         state.editor.result = response.data;
+        state.editor.resultRevision++;
         trackResultNumbers(state.editor.result);
         resetEditorResultSort();
         state.editor.error = null;
@@ -9896,6 +9898,7 @@ export async function submitEditorRowDelete(rowIndex, options = {}) {
         const nextRows = [...(result.rows ?? [])];
 
         nextRows.splice(numericIndex, 1);
+        state.editor.resultRevision++;
         state.editor.result = {
             ...result,
             rows: nextRows,
@@ -9951,6 +9954,7 @@ function applyReviewedEditorRow(rowIndex, updatedRow) {
     const { result, resultSortColumn, resultSortDirection } = state.editor;
     const rows = [...result.rows];
     rows[rowIndex] = buildUpdatedEditorResultRow(rows[rowIndex], updatedRow, result.editing.columns ?? []);
+    state.editor.resultRevision++;
     state.editor.result = {
         ...result,
         rows: sortEditorResultRows(rows, resultSortColumn, resultSortDirection),
@@ -10358,6 +10362,7 @@ export function sortEditorResultsByColumn(columnName) {
         normalizedColumn,
     );
 
+    state.editor.resultRevision++;
     state.editor.result = {
         ...result,
         rows: sortEditorResultRows(result.rows ?? [], normalizedColumn, nextDirection),
