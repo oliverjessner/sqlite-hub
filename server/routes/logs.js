@@ -1,5 +1,5 @@
 const express = require("express");
-const { DatabaseRequiredError, route, successResponse } = require("../utils/errors");
+const { ConflictError, DatabaseRequiredError, ValidationError, route, successResponse } = require("../utils/errors");
 
 const RANGE_MS = {
   "1h": 60 * 60 * 1000,
@@ -20,7 +20,16 @@ function parseLimit(value) {
 
 function parseOffset(value) {
   const numeric = Number(value);
-  return Number.isInteger(numeric) && numeric >= 0 ? numeric : 0;
+  return Number.isSafeInteger(numeric) && numeric >= 0 ? numeric : 0;
+}
+
+function parseSnapshot(value) {
+  if (value === undefined) return null;
+  if (typeof value === "string" && /^\d{1,16}:\d{1,16}$/.test(value)) {
+    const [query, access] = value.split(":").map(Number);
+    if (Number.isSafeInteger(query) && Number.isSafeInteger(access)) return { query, access };
+  }
+  throw new ValidationError("Invalid log snapshot. Refresh Logs and try again.");
 }
 
 function normalizeTimestamp(value) {
@@ -80,6 +89,9 @@ function createLogsRouter({ appStateStore, connectionManager, now = () => new Da
     route((req, res) => {
       const timeWindow = resolveTimeWindow(req.query, now());
       const activeDatabase = resolveActiveDatabase(connectionManager);
+      if (req.query.connectionId !== undefined && req.query.connectionId !== activeDatabase.id) {
+        throw new ConflictError("The database changed. Reload Logs.", { code: "LOGS_DATABASE_CHANGED" });
+      }
       const kind = normalizeOption(req.query.kind, ["all", "query", "access"], "all");
       const actor = normalizeOption(req.query.actor, ["all", "user", "cli", "api", "mcp"], "all");
       const status = normalizeOption(req.query.status, ["all", "success", "error"], "all");
@@ -90,7 +102,9 @@ function createLogsRouter({ appStateStore, connectionManager, now = () => new Da
       );
       const destructive = normalizeOption(req.query.destructive, ["all", "yes", "no"], "all");
       const search = String(req.query.search ?? "").trim();
-      const result = appStateStore.listActivityLogs({
+      const { snapshot, ...result } = appStateStore.listActivityLogs({
+        includeSnapshot: true,
+        snapshot: parseSnapshot(req.query.snapshot),
         kind,
         actor: actor === "all" ? null : actor,
         status: status === "all" ? null : status,
@@ -110,6 +124,7 @@ function createLogsRouter({ appStateStore, connectionManager, now = () => new Da
           metadata: {
             ...result.filters,
             range: timeWindow.range,
+            snapshot,
             activeDatabase,
           },
         })

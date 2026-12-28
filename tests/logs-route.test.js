@@ -131,6 +131,31 @@ test("logs route combines query history and access log with useful filters", asy
   assert.match(destructivePayload.data.items[0].rawSql, /DROP TABLE/);
 });
 
+test("log pages keep both sources stable while new rows arrive at the same timestamp", async t => {
+  const { baseUrl, store } = await startLogsApi(t);
+  const sameTime = "2026-06-25T09:10:00.000Z";
+  const addPair = () => {
+    store.recordAccessLog({ databaseKey: "db-one", source: "api", action: "read", startedAt: sameTime });
+    store.recordQueryExecution({ databaseKey: "db-one", rawSql: "SELECT 42", status: "success", executedAt: sameTime });
+  };
+  addPair();
+  const initial = await (await fetch(baseUrl + "?limit=2&connectionId=db-one")).json();
+  assert.equal(initial.data.total, 5);
+  assert.equal(initial.data.hasMore, true);
+  assert.deepEqual(initial.data.items.map(row => row.id), ["query:3", "access:3"]);
+  addPair();
+  const params = new URLSearchParams({ offset: "2", snapshot: initial.metadata.snapshot, connectionId: "db-one" });
+  const next = await (await fetch(baseUrl + "?" + params)).json();
+  assert.equal(next.metadata.snapshot, initial.metadata.snapshot);
+  assert.deepEqual(next.data.items.map(row => row.id), ["access:1", "query:2", "query:1"]);
+  assert.equal(next.data.total, 5);
+  assert.equal(next.data.hasMore, false);
+  assert.equal((await (await fetch(baseUrl)).json()).data.total, 7);
+  assert.equal((await fetch(baseUrl + "?snapshot=bad")).status, 400);
+  assert.equal((await fetch(baseUrl + "?snapshot=9007199254740992:1")).status, 400);
+  assert.equal((await fetch(baseUrl + "?connectionId=db-two")).status, 409);
+});
+
 test("logs route requires an active database", async (t) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "sqlite-hub-logs-route-missing-db-"));
   const store = new AppStateStore(path.join(directory, "state.db"));

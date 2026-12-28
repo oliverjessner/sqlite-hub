@@ -50,6 +50,18 @@ const MAX_ACCESS_LOG_METADATA_BYTES = 16 * 1024;
 const ACTIVITY_LOG_KINDS = new Set(['all', 'query', 'access']);
 const ACTIVITY_LOG_ACTORS = new Set(['user', 'cli', 'api', 'mcp']);
 const ACTIVITY_LOG_DESTRUCTIVE_FILTERS = new Set(['all', 'yes', 'no']);
+
+// Keep the indexed expression identical to the page order. Legacy dates can
+// include offsets. Only pass dates to SQLite, never clock keywords like "now".
+function activityTime(column) {
+    return `COALESCE(unixepoch(CASE WHEN ${column} GLOB '????-??-??*' THEN ${column} END, 'subsec'), 0)`;
+}
+
+function activityId(kind, id) {
+    // The existing tie break compares public IDs as text, e.g. query:9 before query:10.
+    return `'${kind}:' || ${id}`;
+}
+
 const REMOVED_SETTING_KEYS = new Set(['maxSqlHistory']);
 const CONNECTION_LOGO_EXTENSION_BY_MIME_TYPE = {
     'image/jpeg': 'jpg',
@@ -780,6 +792,14 @@ class AppStateStore {
 
         this.ensureQueryRunsSchema();
         this.ensureAccessLogSchema();
+        // Old access_log tables are rebuilt during migration. Add these afterwards.
+        this.db.exec(`
+          CREATE INDEX IF NOT EXISTS idx_query_runs_activity
+          ON query_runs(${activityTime('executed_at')} DESC, ${activityId('query', 'id')} DESC, history_id);
+
+          CREATE INDEX IF NOT EXISTS idx_access_log_activity
+          ON access_log(database_key, ${activityTime('started_at')} DESC, ${activityId('access', 'id')} DESC, source);
+        `);
         this.ensureDatabaseDocumentsSchema();
         this.ensureMediaTaggingConfigSchema();
     }
@@ -2485,7 +2505,7 @@ class AppStateStore {
         };
     }
 
-    buildActivityQueryFilters(options = {}) {
+    buildActivityQueryFilters(options = {}, maxId) {
         const filters = [];
         const params = [];
         const databaseKey = normalizeAccessLogText(options.databaseKey);
@@ -2500,6 +2520,11 @@ class AppStateStore {
         if (databaseKey) {
             filters.push('q.database_key = ?');
             params.push(databaseKey);
+        }
+
+        if (maxId !== undefined) {
+            filters.push('runs.id <= ?');
+            params.push(maxId);
         }
 
         if (status) {
@@ -2553,7 +2578,7 @@ class AppStateStore {
         };
     }
 
-    buildActivityAccessFilters(options = {}) {
+    buildActivityAccessFilters(options = {}, maxId, globalMcp = false) {
         const filters = [];
         const params = [];
         const databaseKey = normalizeAccessLogText(options.databaseKey);
@@ -2572,10 +2597,16 @@ class AppStateStore {
             };
         }
 
-        if (databaseKey) {
-            // Protocol failures without a database apply to the whole MCP server.
-            filters.push("(database_key = ? OR (database_key IS NULL AND source = 'mcp'))");
+        if (globalMcp) {
+            filters.push("database_key IS NULL AND source = 'mcp'");
+        } else if (databaseKey) {
+            filters.push('database_key = ?');
             params.push(databaseKey);
+        }
+
+        if (maxId !== undefined) {
+            filters.push('id <= ?');
+            params.push(maxId);
         }
 
         if (status) {
@@ -2625,107 +2656,101 @@ class AppStateStore {
         };
     }
 
-    listQueryRunLogs(options = {}) {
-        const { whereSql, params } = this.buildActivityQueryFilters(options);
-
-        return {
-            items: this.db
-                .prepare(
-                    `
-          SELECT
-            runs.id AS run_id,
-            runs.history_id,
-            runs.executed_at,
-            runs.executed_by,
-            runs.duration_ms,
-            runs.row_count,
-            runs.status,
-            runs.error_message,
-            runs.affected_rows,
-            q.database_key,
-            q.raw_sql,
-            q.title,
-            q.notes,
-            q.query_type,
-            q.tables_detected,
-            q.is_favorite,
-            q.is_saved,
-            q.is_destructive
-          FROM query_runs runs
-          INNER JOIN query_history q
-            ON q.id = runs.history_id
-          ${whereSql}
-          ORDER BY runs.executed_at DESC, runs.id DESC
-        `,
-                )
-                .all(...params)
-                .map(row => this.decorateQueryRunLogRow(row)),
-            total: Number(
-                this.db
-                    .prepare(
-                        `
-            SELECT COUNT(*) AS count
-            FROM query_runs runs
-            INNER JOIN query_history q
-              ON q.id = runs.history_id
-            ${whereSql}
-          `,
-                    )
-                    .get(...params)?.count ?? 0,
-            ),
-        };
+    activitySources(options, snapshot) {
+        const sources = [];
+        const kind = this.normalizeActivityLogKind(options.kind);
+        if (kind !== 'access') {
+            const { whereSql, params } = this.buildActivityQueryFilters(options, snapshot?.query);
+            // Count via the database/history indexes. For the page, walk runs
+            // in time order and stop as soon as the requested range is full.
+            const from = join => `FROM query_runs runs ${join} query_history q ON q.id = runs.history_id ${whereSql}`;
+            sources.push({
+                keys: `runs.id AS run_id, NULL AS access_id, runs.executed_at AS occurred_at,
+                       ${activityTime('runs.executed_at')} AS sort_time, ${activityId('query', 'runs.id')} AS log_id`,
+                from: from('JOIN'),
+                pageFrom: from('CROSS JOIN'),
+                params,
+            });
+        }
+        if (kind !== 'query') {
+            const addAccess = globalMcp => {
+                const { whereSql, params } = this.buildActivityAccessFilters(options, snapshot?.access, globalMcp);
+                sources.push({
+                    keys: `NULL AS run_id, id AS access_id, started_at AS occurred_at,
+                           ${activityTime('started_at')} AS sort_time, ${activityId('access', 'id')} AS log_id`,
+                    from: `FROM access_log ${whereSql}`,
+                    params,
+                });
+            };
+            addAccess(false);
+            // Keep the database and global MCP ranges disjoint so both can use the ordered index.
+            const actor = this.normalizeActivityLogActor(options.actor);
+            if (normalizeAccessLogText(options.databaseKey) && (!actor || actor === 'mcp')) addAccess(true);
+        }
+        return sources;
     }
 
-    listAccessActivityLogs(options = {}) {
-        const { whereSql, params } = this.buildActivityAccessFilters(options);
+    activityPageKeys(sources, reverse = false) {
+        const order = reverse ? 'ASC' : 'DESC';
+        return `
+          ${sources.map(source => `SELECT ${source.keys} ${source.pageFrom ?? source.from}`).join('\n          UNION ALL\n          ')}
+          ORDER BY sort_time ${order}, log_id ${order}
+          LIMIT ? OFFSET ?
+        `;
+    }
 
-        return {
-            items: this.db
-                .prepare(
-                    `
-          SELECT
-            id,
-            source,
-            action,
-            database_key,
-            target_type,
-            target_name,
-            status,
-            started_at,
-            duration_ms,
-            error_message,
-            metadata_json
-          FROM access_log
-          ${whereSql}
-          ORDER BY started_at DESC, id DESC
-        `,
-                )
-                .all(...params)
-                .map(row => this.decorateAccessLogForActivity(row)),
-            total: Number(
-                this.db.prepare(`SELECT COUNT(*) AS count FROM access_log ${whereSql}`).get(...params)?.count ?? 0,
-            ),
-        };
+    readActivityPage(sources, limit, offset) {
+        // Count and page within the same read transaction, including offsets past the end.
+        let total = 0;
+        const matching = [];
+        for (const source of sources) {
+            const count = this.db.prepare(`SELECT COUNT(*) ${source.from}`).pluck().get(...source.params);
+            total += count;
+            if (count) matching.push(count <= limit ? { ...source, pageFrom: source.from } : source);
+        }
+        if (offset >= total) return { rows: [], total };
+
+        // Walk from the nearer end. The final join always presents newest first.
+        const length = Math.min(limit, total - offset);
+        const fromEnd = total - offset - length;
+        // Resolve SQL text and metadata only for the selected IDs. Sorting this
+        // small final join also makes its presentation order explicit.
+        const rows = this.db.prepare(`
+          WITH page AS MATERIALIZED (${this.activityPageKeys(matching, fromEnd < offset)})
+          SELECT page.run_id, page.access_id AS id,
+                 runs.history_id, runs.executed_at, runs.executed_by, runs.row_count, runs.affected_rows,
+                 q.raw_sql, q.title, q.query_type, q.tables_detected, q.is_favorite, q.is_saved, q.is_destructive,
+                 a.started_at, a.source, a.action, a.target_type, a.target_name, a.metadata_json,
+                 COALESCE(q.database_key, a.database_key) AS database_key,
+                 COALESCE(runs.status, a.status) AS status,
+                 COALESCE(runs.duration_ms, a.duration_ms) AS duration_ms,
+                 COALESCE(runs.error_message, a.error_message) AS error_message
+          FROM page
+          LEFT JOIN query_runs runs ON runs.id = page.run_id
+          LEFT JOIN query_history q ON q.id = runs.history_id
+          LEFT JOIN access_log a ON a.id = page.access_id
+          ORDER BY page.sort_time DESC, page.log_id DESC
+        `).all(...matching.flatMap(source => source.params), length, Math.min(offset, fromEnd));
+        return { rows, total };
     }
 
     listActivityLogs(options = {}) {
         const kind = this.normalizeActivityLogKind(options.kind);
-        const limit = Math.max(1, Math.min(200, Number(options.limit) || 100));
-        const offset = Math.max(0, Number(options.offset) || 0);
-        const queryLogs = kind === 'access' ? { items: [], total: 0 } : this.listQueryRunLogs(options);
-        const accessLogs = kind === 'query' ? { items: [], total: 0 } : this.listAccessActivityLogs(options);
-        const allItems = [...queryLogs.items, ...accessLogs.items].sort((left, right) => {
-            const leftTime = Date.parse(left.occurredAt ?? '') || 0;
-            const rightTime = Date.parse(right.occurredAt ?? '') || 0;
-
-            if (rightTime !== leftTime) {
-                return rightTime - leftTime;
-            }
-
-            return String(right.id).localeCompare(String(left.id));
-        });
-        const items = allItems.slice(offset, offset + limit);
-        const total = queryLogs.total + accessLogs.total;
+        const limit = Math.max(1, Math.min(200, Math.trunc(Number(options.limit)) || 100));
+        const offset = Math.max(0, Math.trunc(Number(options.offset)) || 0);
+        const { rows, total, snapshot } = this.db.transaction(() => {
+            // AUTOINCREMENT IDs freeze both streams for Load More, even when
+            // another tab writes a new entry with the very same timestamp.
+            const snapshot = options.snapshot ?? (options.includeSnapshot ? this.db.prepare(`
+              SELECT COALESCE((SELECT MAX(id) FROM query_runs), 0) AS query,
+                     COALESCE((SELECT MAX(id) FROM access_log), 0) AS access
+            `).get() : null);
+            const sources = this.activitySources(options, options.snapshot);
+            return { ...this.readActivityPage(sources, limit, offset), snapshot };
+        })();
+        const items = rows.map(row => row.run_id === null
+            ? this.decorateAccessLogForActivity(row)
+            : this.decorateQueryRunLogRow(row));
 
         return {
             items,
@@ -2733,6 +2758,7 @@ class AppStateStore {
             limit,
             offset,
             hasMore: offset + items.length < total,
+            ...(snapshot ? { snapshot: `${snapshot.query}:${snapshot.access}` } : {}),
             filters: {
                 kind,
                 actor: this.normalizeActivityLogActor(options.actor) ?? 'all',
@@ -2748,13 +2774,9 @@ class AppStateStore {
     }
 
     getLatestActivityLogTimestamp(databaseKey) {
-        const result = this.listActivityLogs({
-            databaseKey,
-            limit: 1,
-            offset: 0,
-        });
-
-        return result.items[0]?.occurredAt ?? null;
+        const sources = this.activitySources({ databaseKey });
+        const row = this.db.prepare(this.activityPageKeys(sources)).get(...sources.flatMap(source => source.params), 1, 0);
+        return row?.occurred_at ?? null;
     }
 
     updateQueryHistoryField(historyId, fieldName, value, databaseKey) {

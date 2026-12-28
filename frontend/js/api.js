@@ -335,6 +335,8 @@ export function getLogs(options = {}) {
     "destructive",
     "from",
     "to",
+    "snapshot",
+    "connectionId",
     "search",
     "limit",
     "offset",
