@@ -285,7 +285,9 @@ CSV, TSV, and JSON file imports use separate type inference and can also fill a 
 
 [![SQLite Hub Media Tagging setup](./frontend/assets/mockups/media_tagging_setup_1.webp)](./frontend/assets/mockups/media_tagging_setup_1.webp)
 
-Configure a media table, path/status columns, tag table, mapping table, and the SQL queries that drive tagged and untagged queues. SQLite Hub can create the default tag and mapping tables, validate the setup, reset default queries, and preview image, video, and audio assets from paths scoped to the active database directory.
+Start with **Media Source**. Select a table with paths to images, videos or audio files inside the database folder. Choose the path column and the flag that records whether each row has been tagged. The setup checklist shows any remaining steps. Expand **Technical details** for validation messages.
+
+Review the SQL before creating the tag and join tables. The default join table links `media_assets(id)` to `media_tags(id)`. Both IDs must be unique. For another source or key, adapt the preview in the SQL Editor. You can customize the two queue queries, reset them to their defaults and save the configuration for this database.
 
 <p>
   <a href="./frontend/assets/mockups/media_tagging_setup_2_create_media_tagging_tag_table_modal.webp"><img src="./frontend/assets/mockups/media_tagging_setup_2_create_media_tagging_tag_table_modal.webp" alt="SQLite Hub create media tagging tag table modal" width="49%"></a>
