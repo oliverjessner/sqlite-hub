@@ -176,5 +176,7 @@ test(`access log schema migrates existing sources (${sources}) to include MCP`, 
   assert.equal(store.listAccessLogs().total, 3);
   store.ensureAccessLogSchema();
   assert.equal(store.listAccessLogs().total, 3);
+  assert.ok(store.db.pragma("index_list(access_log)").some(index => index.name === "idx_access_log_activity"));
+  assert.equal(store.listActivityLogs({ databaseKey: "db-one", kind: "access" }).total, 3);
 });
 }

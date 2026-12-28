@@ -204,6 +204,10 @@ The editor shows which statement failed when SQLite can identify it. For example
 
 SQLite Hub stores query history per database. You can browse recent and saved tabs, search SQL, titles, and notes, assign titles and notes, mark useful queries as saved, delete history entries, load older entries, re-run previous queries, reopen them in the editor, and execute saved queries from the CLI.
 
+### Logs
+
+Logs combines SQL runs and access events for the active database. Server-wide MCP errors also appear here. The first page shows up to 80 entries. **Load More** keeps the original time window and excludes later arrivals so that new entries do not shift page boundaries. Select **Apply** to include the latest activity.
+
 ### Documents
 
 [![SQLite Hub Markdown documents](./frontend/assets/mockups/documents_1.webp)](./frontend/assets/mockups/documents_1.webp)

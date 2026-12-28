@@ -54,6 +54,69 @@ async function createBrowserSession(t, { withSecondConnection = false, sampleFil
   };
 }
 
+test("Load More keeps a log snapshot until the filters are applied again", async t => {
+  const { page, url, sample, services } = await createBrowserSession(t);
+  const time = Date.now() - 300_000;
+  const record = (targetName, at = time) => services.appStateStore.recordAccessLog({
+    databaseKey: sample.id, source: "user", action: "notes.view", targetName,
+    status: "success", startedAt: new Date(at).toISOString(),
+  });
+  const names = Array.from({ length: 85 }, (_, i) => `Note ${i + 1}`);
+  for (const name of names) record(name);
+
+  async function clickAndRead(selector) {
+    const [response] = await Promise.all([
+      page.waitForResponse(r => new URL(r.url()).pathname === "/api/logs"),
+      page.locator(selector).click(),
+    ]);
+    assert.equal(response.status(), 200);
+    const params = new URL(response.url()).searchParams;
+    assert.equal(params.get("connectionId"), sample.id);
+    assert.equal(params.get("range"), "1h");
+    return { params, metadata: (await response.json()).metadata };
+  }
+  await page.goto(url + "/#/logs");
+  const more = '[data-action="load-more-logs"]';
+  await page.locator(more).waitFor();
+  const first = await clickAndRead('[data-action="set-log-filter"][data-field="range"][data-value="1h"]');
+  assert.ok(first.metadata.snapshot && first.metadata.from && first.metadata.to);
+  assert.equal(first.params.has("snapshot"), false);
+  await page.locator('[data-logs-meta="visible"][title="80"]').waitFor();
+
+  // The new entry sorts first and is inside the original time window.
+  record("New arrival", time + 60_000);
+  const next = await clickAndRead(more);
+  for (const key of ["snapshot", "from", "to"]) assert.equal(next.params.get(key), first.metadata[key]);
+  assert.equal(next.params.get("offset"), "80");
+  await page.locator('[data-logs-meta="visible"][title="85"]').waitFor();
+  assert.equal(await page.locator('[data-logs-meta="matched"]').innerText(), "85");
+  const targets = page.locator("[data-logs-table] tbody td:nth-child(5)");
+  assert.deepEqual((await targets.allTextContents()).map(text => text.trim()).sort(), names.sort());
+  assert.equal(await page.locator(more).count(), 0);
+
+  const fresh = await clickAndRead('[data-form="logs-search"] button[type="submit"]');
+  for (const key of ["snapshot", "from", "to"]) assert.equal(fresh.params.has(key), false);
+  assert.equal(fresh.params.get("offset"), "0");
+  await page.locator('[data-logs-meta="matched"][title="86"]').waitFor();
+  assert.equal((await targets.first().textContent()).trim(), "New arrival");
+
+  // Removing query history cascades to query runs and shifts the offset.
+  const historyId = services.appStateStore.recordQueryExecution({
+    databaseKey: sample.id, rawSql: "SELECT 42", status: "success",
+    executedAt: new Date(time + 90_000).toISOString(),
+  });
+  await clickAndRead('[data-form="logs-search"] button[type="submit"]');
+  await page.locator('[data-logs-meta="matched"][title="87"]').waitFor();
+  services.appStateStore.deleteQueryHistoryItem(historyId, sample.id);
+  await clickAndRead(more);
+  await page.locator('[data-logs-meta="matched"][title="86"]').waitFor();
+  assert.equal(await targets.count(), 80);
+  assert.equal((await targets.first().textContent()).trim(), "New arrival");
+  await clickAndRead(more);
+  await page.locator('[data-logs-meta="visible"][title="86"]').waitFor();
+  assert.deepEqual((await targets.allTextContents()).map(text => text.trim()).sort(), [...names, "New arrival"].sort());
+});
+
 test("backup comparison cancels a locked reader, restores focus and can be reopened", async t => {
   const { page, url, connectionManager, services, sample } = await createBrowserSession(t);
   const db = connectionManager.getActiveDatabase();

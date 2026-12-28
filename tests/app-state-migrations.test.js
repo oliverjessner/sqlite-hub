@@ -156,6 +156,9 @@ test("in-place migration preserves saved query runs and backfills media settings
   open(store => {
     const runs = store.getQueryRunsByHistoryId(7, 10, "photos");
     assert.deepEqual(runs.map(run => run.executedBy), ["mcp", "user"]);
+    assert.ok(store.db.pragma("index_list(query_runs)").some(index => index.name === "idx_query_runs_activity"));
+    const logs = store.listActivityLogs({ databaseKey: "photos", kind: "query" });
+    assert.deepEqual(logs.items.map(item => item.occurredAt), ["2025-01-04", "2025-01-03"]);
     assert.equal(store.getMediaTaggingConfig("photos").config.tagTable, "labels");
     assert.deepEqual(store.db.pragma("foreign_key_check"), []);
   });

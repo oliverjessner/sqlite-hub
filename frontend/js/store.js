@@ -429,6 +429,21 @@ function normalizeLogFilters(filters = {}) {
     };
 }
 
+function createLogsState(filters = normalizeLogFilters()) {
+    return {
+        items: [],
+        total: 0,
+        limit: LOG_PAGE_SIZE,
+        offset: 0,
+        hasMore: false,
+        loading: false,
+        loadingMore: false,
+        error: null,
+        filters,
+        metadata: null,
+    };
+}
+
 const tabStorage = createQueryTabStorage();
 let sqlTabSaveTimer = null;
 
@@ -485,18 +500,7 @@ const state = {
         checking: false,
         checkError: null,
     },
-    logs: {
-        items: [],
-        total: 0,
-        limit: LOG_PAGE_SIZE,
-        offset: 0,
-        hasMore: false,
-        loading: false,
-        loadingMore: false,
-        error: null,
-        filters: normalizeLogFilters(),
-        metadata: null,
-    },
+    logs: createLogsState(),
     dataBrowser: {
         mode: 'browse',
         compact: false,
@@ -1579,14 +1583,8 @@ function setMissingDatabaseState() {
     state.overview.data = null;
     state.overview.error = error;
 
-    state.logs.loading = false;
-    state.logs.loadingMore = false;
-    state.logs.items = [];
-    state.logs.total = 0;
-    state.logs.offset = 0;
-    state.logs.hasMore = false;
+    state.logs = createLogsState(state.logs.filters);
     state.logs.error = error;
-    state.logs.metadata = null;
 
     state.dataBrowser.loading = false;
     state.dataBrowser.tableLoading = false;
@@ -1739,6 +1737,10 @@ function syncRouteContext() {
         resetBackupDiff();
     }
 
+    if (route.name !== 'logs' && (state.logs.loading || state.logs.loadingMore)) {
+        state.logs = createLogsState(state.logs.filters);
+    }
+
     if (route.name !== 'mediaTaggingSetup' && route.name !== 'mediaTaggingQueue') {
         state.mediaTagging.selectedTagKeys = [];
     }
@@ -1841,6 +1843,7 @@ async function refreshConnectionsState() {
         // A failed sidebar request must not leave the previous database's drafts active.
         const connectionChanged = !sameDatabase(state.connections.active, activeResponse.data);
         if (connectionChanged) {
+            state.logs = createLogsState(state.logs.filters);
             resetBackupDiff();
             resetTableAdvisor();
             if (state.route.name === 'data') {
@@ -1918,17 +1921,6 @@ async function refreshSettingsMcpStatus() {
     }
 }
 
-function buildLogRequestOptions({ append = false } = {}) {
-    const filters = normalizeLogFilters(state.logs.filters);
-
-    return {
-        ...filters,
-        search: filters.search,
-        limit: state.logs.limit,
-        offset: append ? state.logs.items.length : 0,
-    };
-}
-
 async function loadLogs(options = {}) {
     const append = Boolean(options.append);
 
@@ -1936,44 +1928,51 @@ async function loadLogs(options = {}) {
         return;
     }
 
-    if (append) {
-        state.logs.loadingMore = true;
-    } else {
-        state.logs.loading = true;
-        state.logs.offset = 0;
-        state.logs.error = null;
-    }
-
+    // A refresh or filter change replaces the page, invalidating pending responses.
+    if (!append) state.logs = createLogsState(state.logs.filters);
+    const logs = state.logs;
+    const connectionId = state.connections.active?.id;
+    const { snapshot, from, to } = logs.metadata ?? {};
+    logs.loading = !append;
+    logs.loadingMore = append;
     emitChange();
 
     try {
-        const response = await api.getLogs(buildLogRequestOptions({ append }));
+        const response = await api.getLogs({
+            ...logs.filters,
+            connectionId,
+            limit: logs.limit,
+            offset: logs.items.length,
+            ...(append && snapshot ? { snapshot, from, to } : {}),
+        });
+        if (logs !== state.logs) return;
+        if (response.metadata?.activeDatabase?.id && response.metadata.activeDatabase.id !== connectionId) {
+            throw new Error('The active database changed. Reload the page to view its logs.');
+        }
         const data = response.data ?? {};
+        // A deletion from Query History can remove earlier runs despite the
+        // upper ID bounds. Restart instead of skipping an unseen row by offset.
+        if (append && snapshot && data.total !== logs.total) return loadLogs();
         const items = Array.isArray(data.items) ? data.items : [];
 
-        state.logs.items = append ? [...state.logs.items, ...items] : items;
-        state.logs.total = Number(data.total ?? state.logs.items.length);
-        state.logs.limit = Number(data.limit ?? state.logs.limit);
-        state.logs.offset = Number(data.offset ?? 0);
-        state.logs.hasMore = Boolean(data.hasMore);
-        state.logs.metadata = response.metadata ?? data.filters ?? null;
-        state.logs.filters = normalizeLogFilters({
-            ...state.logs.filters,
+        logs.items = append ? [...logs.items, ...items] : items;
+        logs.total = Number(data.total ?? logs.items.length);
+        logs.limit = Number(data.limit ?? logs.limit);
+        logs.offset = Number(data.offset ?? 0);
+        logs.hasMore = Boolean(data.hasMore);
+        logs.metadata = response.metadata ?? data.filters ?? null;
+        logs.filters = normalizeLogFilters({
+            ...logs.filters,
             ...(data.filters ?? {}),
             ...(response.metadata ?? {}),
         });
-        state.logs.error = null;
+        logs.error = null;
     } catch (error) {
-        state.logs.error = normalizeError(error);
-        if (!append) {
-            state.logs.items = [];
-            state.logs.total = 0;
-            state.logs.hasMore = false;
-        }
+        logs.error = normalizeError(error);
     } finally {
-        state.logs.loading = false;
-        state.logs.loadingMore = false;
-        emitChange();
+        logs.loading = false;
+        logs.loadingMore = false;
+        if (logs === state.logs) emitChange();
     }
 }
 
@@ -2044,9 +2043,6 @@ export async function setLogFilter(field, value) {
         ...state.logs.filters,
         [field]: value,
     });
-    state.logs.items = [];
-    state.logs.total = 0;
-    state.logs.hasMore = false;
     await loadLogs();
 }
 
@@ -2063,9 +2059,6 @@ export async function applyLogSearch(value = state.logs.filters.searchInput) {
         searchInput: value,
         search: value,
     });
-    state.logs.items = [];
-    state.logs.total = 0;
-    state.logs.hasMore = false;
     await loadLogs();
 }
 
@@ -4944,6 +4937,7 @@ export function getLatestActivityLogTimestampFromResponse(response = {}) {
 async function getLatestActivityLogTimestamp(fallback = null) {
     try {
         const response = await api.getLogs({
+            connectionId: state.connections.active?.id,
             range: 'all',
             limit: 1,
         });
