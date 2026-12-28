@@ -9,7 +9,7 @@ import { escapeHtml, formatCellValue, formatNumber, isBlobPreview, truncateMiddl
 import { detectEmailValue } from '../utils/emailPreview.js';
 import { compactPathForDisplay, detectFilePathValue } from '../utils/filePathPreview.js';
 import { dataConnectionMismatch } from '../router.js';
-import { SHEET_BATCH_SIZE } from '../utils/sheetRows.js';
+import { SHEET_BATCH_SIZE, sheetRowActions } from '../utils/sheetRows.js';
 
 function getSelectedRow(state) {
     if (state.dataBrowser.selectedRow) {
@@ -228,12 +228,36 @@ function renderBrowseActions(state, table) {
     `;
 }
 
+function renderSheetRowActions(state) {
+    const browser = state.dataBrowser;
+    if (!browser.table) return '';
+    const { identity, busy, insertReason } = sheetRowActions(state);
+    return `
+      <div class="sheet-row-actions">
+        <button class="standard-button" data-action="insert-data-sheet-row" type="button"
+                ${busy || insertReason ? 'disabled' : ''}
+                ${insertReason ? 'aria-describedby="sheet-insert-reason"' : ''}>
+          <span class="material-symbols-outlined" aria-hidden="true">add</span>
+          ${browser.sheetInsertingRow ? 'Adding row…' : 'Add row'}
+        </button>
+        ${identity ? `
+          <button class="standard-button" data-action="show-new-sheet-row" type="button"
+                  aria-controls="app-panel" aria-expanded="${Boolean(browser.selectedRow)}"
+                  ${busy ? 'disabled' : ''}>
+            ${browser.sheetOpeningRow ? 'Opening…' : 'Show new row'}
+          </button>` : ''}
+        ${insertReason ? `<span id="sheet-insert-reason">${escapeHtml(insertReason)}</span>` : ''}
+      </div>
+    `;
+}
+
 function renderWorkspaceHeader(state) {
     const table = state.dataBrowser.table;
     const tablesVisible = state.dataBrowser.tablesVisible !== false;
     const mode = state.dataBrowser.mode === 'sheets' ? 'sheets' : 'browse';
     const scope = renderTableScope(table, {
         busy: Boolean(state.dataBrowser.tableLoading || state.dataBrowser.savingCell ||
+            state.dataBrowser.sheetOpeningRow || (mode === 'sheets' && state.dataBrowser.selectedRow) ||
             state.dataBrowser.sheetInsertingRow || state.dataBrowser.sheetSchemaChanging),
     });
 
@@ -252,7 +276,7 @@ function renderWorkspaceHeader(state) {
                   <span class="material-symbols-outlined" aria-hidden="true">filter_alt</span>Filter
                 </button>
                 ${renderBrowseActions(state, table)}
-              ` : ''}
+              ` : renderSheetRowActions(state)}
             </div>
             ${scope}
           </header>
@@ -282,7 +306,7 @@ function renderWorkspaceHeader(state) {
           }
         </div>
         ${scope}
-        ${mode === 'browse' ? renderBrowseActions(state, table) : ''}
+        ${mode === 'browse' ? renderBrowseActions(state, table) : renderSheetRowActions(state)}
       </div>
     </header>
   `;
@@ -392,7 +416,7 @@ function renderSortableHeader(columnName, sortColumn, sortDirection, action) {
   `;
 }
 
-function renderSheetColumnHeader(columnName, sortColumn, sortDirection, indicators, disabled) {
+function renderSheetColumnHeader(columnName, sortColumn, sortDirection, indicators, disabled, busy) {
     const isActive = columnName === sortColumn;
     const nextSortLabel = isActive && sortDirection === 'asc' ? 'Sort descending' : 'Sort ascending';
     const disabledAttribute = disabled ? 'disabled aria-disabled="true"' : '';
@@ -414,7 +438,7 @@ function renderSheetColumnHeader(columnName, sortColumn, sortDirection, indicato
             <span class="material-symbols-outlined text-base leading-none">more_vert</span>
           </summary>
           <div class="query-result-column-menu__panel" role="menu">
-            <button class="${itemClass}" data-action="sort-data-column" data-column-name="${escapeHtml(columnName)}" type="button">
+            <button class="${itemClass}" data-action="sort-data-column" data-column-name="${escapeHtml(columnName)}" type="button" ${busy ? 'disabled' : ''}>
               <span class="material-symbols-outlined text-sm">${isActive && sortDirection === 'asc' ? 'south' : 'north'}</span>${nextSortLabel}
             </button>
             <button class="${itemClass}" data-action="insert-data-sheet-column-left" data-column-name="${escapeHtml(columnName)}" type="button" ${disabledAttribute}>
@@ -548,9 +572,8 @@ export function browsePagination(browser) {
 export function dataGridDefinition(state) {
     const table = state.dataBrowser.table;
     const sheetsMode = state.dataBrowser.mode === 'sheets';
-    const sheetSchemaDisabled = Boolean(
-        state.connections.active?.readOnly || table.isShadow || state.dataBrowser.sheetSchemaChanging,
-    );
+    const sheetBusy = sheetsMode && sheetRowActions(state).busy;
+    const sheetSchemaDisabled = Boolean(state.connections.active?.readOnly || table.isShadow || sheetBusy);
     const virtual = sheetsMode && table.rowCount > SHEET_BATCH_SIZE;
     // The requested order may still be loading. Describe the rows currently on screen.
     const sortColumn = table.sort?.column;
@@ -580,6 +603,7 @@ export function dataGridDefinition(state) {
                   sortDirection,
                   renderSheetColumnIndicators(getDataColumnLock(state, columnName), sheetReferences.get(columnKey(columnName))),
                   sheetSchemaDisabled,
+                  sheetBusy,
               )
             : renderSortableHeader(columnName, sortColumn, sortDirection, 'sort-data-column'),
         cellClassName: `px-4 py-2 align-top text-[11px] text-on-surface ${sheetsMode ? 'relative data-sheet-cell' : ''}`,
@@ -715,9 +739,6 @@ function renderTableSurface(state, deferSheetRows) {
     }
 
     const sheetsMode = state.dataBrowser.mode === 'sheets';
-    const sheetSchemaDisabled = Boolean(
-        state.connections.active?.readOnly || table.isShadow || state.dataBrowser.sheetSchemaChanging,
-    );
     const activeColumn = getActiveFilterColumn(table, state);
     const rowOffset = table.offset ?? 0;
     const { page, pageText, rowsText, hasNext } = browsePagination(state.dataBrowser);
@@ -760,19 +781,6 @@ function renderTableSurface(state, deferSheetRows) {
         ? '<div data-sheet-status role="status" hidden><span>Loading rows…</span><button class="standard-button" type="button" hidden>Retry loading rows</button></div>'
         : sheetsMode && state.dataBrowser.sheetsLoadingMore
         ? '<div class="flex items-center justify-center gap-2 border-t border-outline-variant/10 px-6 py-4 font-mono text-[10px] uppercase tracking-[0.16em] text-on-surface-variant/55" data-sheets-loading-more><span class="material-symbols-outlined animate-spin text-sm">progress_activity</span>Loading rows</div>'
-        : '';
-    const addSheetRowMarkup = sheetsMode && (deferred || !state.dataBrowser.sheetsHasMore)
-        ? [
-              '<button class="data-sheet-add-row" data-action="insert-data-sheet-row" type="button" ',
-              deferred ? 'hidden ' : '',
-              !table.filter && !table.sort?.column ? 'data-append-row ' : '',
-              sheetSchemaDisabled || state.dataBrowser.sheetInsertingRow || state.dataBrowser.loading ||
-                  state.dataBrowser.tableLoading || (!deferred && state.dataBrowser.savingCell) || state.dataBrowser.selectedTable !== table.name
-                  ? 'disabled aria-disabled="true"' : '',
-              '><span class="material-symbols-outlined text-base">add</span>',
-              state.dataBrowser.sheetInsertingRow ? 'Adding row...' : 'Add row',
-              '</button>',
-          ].join('')
         : '';
     const paginationFooter = sheetsMode
         ? ''
@@ -818,7 +826,6 @@ function renderTableSurface(state, deferSheetRows) {
         gridMarkup,
         emptyMarkup,
         sheetsLoadState,
-        addSheetRowMarkup,
         '</div>',
         paginationFooter,
         '</div>',
@@ -826,7 +833,8 @@ function renderTableSurface(state, deferSheetRows) {
 }
 
 export function renderDataRowEditorPanel(state) {
-    if (state.dataBrowser.mode === 'sheets') return '';
+    const sheet = state.dataBrowser.mode === 'sheets';
+    if (sheet && (!state.dataBrowser.selectedRow || !sheetRowActions(state).identity)) return '';
     const table = state.dataBrowser.table;
     const rowIndex = state.dataBrowser.selectedRowIndex;
     const row = getSelectedRow(state);
@@ -908,7 +916,7 @@ export function renderDataRowEditorPanel(state) {
     return renderRowEditorPanel({
         title: table.name,
         sectionLabel: 'Row Editor',
-        subtitle: isIndexedRow ? `row ${rowIndex + 1}` : 'targeted row',
+        subtitle: sheet ? 'new row' : isIndexedRow ? `row ${rowIndex + 1}` : 'targeted row',
         closeAction: 'clear-data-row-selection',
         formName: 'save-data-row',
         hiddenFields: isIndexedRow
@@ -953,7 +961,7 @@ export function renderDataRowEditorPanel(state) {
         deleteAction: 'delete-data-row',
         deleteRowIndex: isIndexedRow ? rowIndex : null,
         deleteEnabled: Boolean(row.__identity) && !table.isShadow,
-        reloadAction: 'reload-data-route',
+        reloadAction: sheet ? '' : 'reload-data-route',
         jsonActionsEnabled: true,
     });
 }

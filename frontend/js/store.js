@@ -1,5 +1,5 @@
 import { getDataCellReadonlyReason, getAdjacentDataCell, isNullableDataColumn } from './components/editableDataCell.js';
-import { SHEET_BATCH_SIZE, SHEET_CACHE_SIZE, mergeSheetPage, sheetPageStart, sheetRow } from './utils/sheetRows.js';
+import { SHEET_BATCH_SIZE, SHEET_CACHE_SIZE, mergeSheetPage, sheetPageStart, sheetRow, sheetRowActions } from './utils/sheetRows.js';
 import * as api from './api.js';
 import { dataConnectionMismatch, dataTablePath } from './router.js';
 import { formatBytes, formatCellValue, formatNumber, inferStatusTone, truncateMiddle } from './utils/format.js';
@@ -523,6 +523,8 @@ const state = {
         sheetColumnWidths: {},
         sheetSchemaChanging: false,
         sheetInsertingRow: false,
+        sheetOpeningRow: false,
+        newSheetRow: null,
         loading: false,
         tableLoading: false,
         sheetsLoadingMore: false,
@@ -1591,6 +1593,7 @@ function setMissingDatabaseState() {
     state.dataBrowser.tables = [];
     state.dataBrowser.selectedTable = null;
     state.dataBrowser.table = null;
+    state.dataBrowser.newSheetRow = null;
     state.dataBrowser.page = 1;
     resetDataBrowserTableSearch();
     resetDataBrowserSort();
@@ -2850,7 +2853,7 @@ function clearLinkedTable() {
     stopBrowseRequest();
     Object.assign(state.dataBrowser, {
         loading: false, tableLoading: false, sheetsLoadingMore: false, sheetsHasMore: false,
-        tables: [], table: null, selectedTable: null, pendingOpenRow: null,
+        tables: [], table: null, selectedTable: null, pendingOpenRow: null, newSheetRow: null,
     });
     clearDataBrowserRowSelectionState();
 }
@@ -2858,7 +2861,10 @@ function clearLinkedTable() {
 function rememberDataTable(tableName) {
     const { mode } = state.dataBrowser;
     const connectionId = state.connections.active?.id ?? null;
-    if (state.dataBrowser.table?.name !== tableName) state.dataBrowser.table = null;
+    if (state.dataBrowser.table?.name !== tableName) {
+        state.dataBrowser.table = null;
+        state.dataBrowser.newSheetRow = null;
+    }
     state.dataBrowser.selectedTable = tableName;
     state.route = {
         name: 'data',
@@ -3457,6 +3463,7 @@ function invalidateDatabaseCaches(options = {}) {
         state.dataBrowser.selectedTable = null;
     }
     state.dataBrowser.table = null;
+    state.dataBrowser.newSheetRow = null;
     state.dataBrowser.sheetsLoadingMore = false;
     state.dataBrowser.sheetsHasMore = false;
     if (!preserveDataBrowserState) {
@@ -3789,6 +3796,7 @@ export async function setRoute(route) {
     const modeNavigation = sameLoadedTable && nextMode !== browser.mode;
 
     browser.editingCell = null;
+    browser.newSheetRow = null;
     if (isDataRoute) {
         resetDataPanels(nextMode);
         if (route.params?.tableName && route.params.tableName !== browser.selectedTable) browser.table = null;
@@ -6328,7 +6336,10 @@ function selectedRowForUpdate(target) {
     }
 
     const browser = state.dataBrowser;
-    if (state.route.name !== 'data' || browser.mode !== 'browse' || browser.deleting || browser.loading || browser.tableLoading ||
+    const newSheetRow = browser.mode === 'sheets' && browser.selectedRowIndex === null &&
+        areRowIdentitiesEqual(sheetRowActions(state).identity, browser.selectedRow?.__identity);
+    if (state.route.name !== 'data' || (browser.mode !== 'browse' && !newSheetRow) ||
+        browser.deleting || browser.loading || browser.tableLoading ||
         !browser.table || browser.table.isShadow || browser.table.notSafelyUpdatable) return null;
     return {
         tableName: browser.selectedTable,
@@ -9178,6 +9189,7 @@ export function dismissMediaTaggingIssue(issueKey) {
 
 function resetDataPanels(mode) {
     const browser = state.dataBrowser;
+    if (mode !== browser.mode) browser.newSheetRow = null;
     browser.mode = mode;
     browser.tablesVisible = !browser.compact && browser.tablesVisibleByMode[mode] !== false;
     browser.filterVisible = false;
@@ -9246,7 +9258,7 @@ export function startDataCellEdit(rowIndex, columnName) {
     const browser = state.dataBrowser;
     const index = Number(rowIndex);
     const row = sheetRow(browser.table, index);
-    if (browser.mode !== 'sheets' || browser.loading || browser.tableLoading || browser.savingCell || browser.sheetInsertingRow ||
+    if (browser.mode !== 'sheets' || sheetRowActions(state).busy ||
         !Number.isInteger(index) || !row || getDataCellReadonlyReason(state, row, columnName)) return false;
     if (hasPendingSheetEdit()) return false;
     browser.editingCell = createDataCellDraft(row, index, columnName);
@@ -9462,7 +9474,7 @@ function hasPendingSheetEdit() {
 export async function clearDataFilter() {
     const browser = state.dataBrowser;
     if (!browser.table?.filter || browser.tableLoading || browser.savingCell ||
-        browser.sheetSchemaChanging || browser.sheetInsertingRow || hasPendingSheetEdit()) return false;
+        (browser.mode === 'sheets' && sheetRowActions(state).busy) || hasPendingSheetEdit()) return false;
     const tableName = browser.selectedTable;
     await setDataSearchQuery('');
     return state.route.name === 'data' && browser.table?.name === tableName && !browser.table.filter;
@@ -9651,7 +9663,7 @@ export async function loadMoreDataSheets(index, { onError } = {}) {
 
 export async function sortDataTableByColumn(columnName) {
     const normalizedColumn = String(columnName ?? '').trim();
-    if (state.dataBrowser.mode === 'sheets' && (state.dataBrowser.savingCell || hasPendingSheetEdit())) return;
+    if (state.dataBrowser.mode === 'sheets' && (sheetRowActions(state).busy || hasPendingSheetEdit())) return;
 
     if (!normalizedColumn || !state.dataBrowser.table?.columns?.includes(normalizedColumn)) {
         return;
@@ -9697,7 +9709,7 @@ export async function insertDataSheetColumn(columnName, direction = 'right') {
     const browser = state.dataBrowser;
     const table = browser.table;
     const targetColumn = String(columnName ?? '').trim();
-    if (browser.mode !== 'sheets' || !table || browser.sheetSchemaChanging ||
+    if (browser.mode !== 'sheets' || !table || sheetRowActions(state).busy ||
         !table.columns?.includes(targetColumn) || state.connections.active?.readOnly || table.isShadow) return false;
     const newColumnName = getNextDataSheetColumnName(table.columns);
     browser.sheetSchemaChanging = true;
@@ -9726,7 +9738,7 @@ export async function insertDataSheetColumn(columnName, direction = 'right') {
 export function openRenameDataSheetColumnModal(columnName) {
     const table = state.dataBrowser.table;
     const normalizedColumn = String(columnName ?? '').trim();
-    if (state.dataBrowser.mode !== 'sheets' || !table?.columns?.includes(normalizedColumn)) return;
+    if (state.dataBrowser.mode !== 'sheets' || sheetRowActions(state).busy || !table?.columns?.includes(normalizedColumn)) return;
     state.modal = {
         kind: 'rename-data-sheet-column',
         tableName: table.name,
@@ -9741,7 +9753,7 @@ export function openRenameDataSheetColumnModal(columnName) {
 export function openDeleteDataSheetColumnModal(columnName) {
     const table = state.dataBrowser.table;
     const normalizedColumn = String(columnName ?? '').trim();
-    if (state.dataBrowser.mode !== 'sheets' || !table?.columns?.includes(normalizedColumn)) return;
+    if (state.dataBrowser.mode !== 'sheets' || sheetRowActions(state).busy || !table?.columns?.includes(normalizedColumn)) return;
     state.modal = {
         kind: 'delete-data-sheet-column',
         tableName: table.name,
@@ -9772,6 +9784,7 @@ export async function submitRenameDataSheetColumn(newColumnName) {
         storeDataSheetLayout(modal.tableName, layout);
         if (state.dataBrowser.searchColumn === modal.columnName) state.dataBrowser.searchColumn = nextName;
         if (state.dataBrowser.sortColumn === modal.columnName) state.dataBrowser.sortColumn = nextName;
+        if (state.dataBrowser.newSheetRow?.identity.columns?.includes(modal.columnName)) state.dataBrowser.newSheetRow = null;
         closeModalInternal();
         pushToast(response.message || `Column renamed to ${nextName}.`, 'success');
         await loadDataTable(++routeLoadVersion);
@@ -9808,46 +9821,96 @@ export async function submitDeleteDataSheetColumn() {
     }
 }
 
+function currentSheetRange() {
+    const { mode, table } = state.dataBrowser;
+    return mode === 'sheets' && table ? { sheetOffset: table.offset, sheetRange: table.rows.length } : {};
+}
+
+function activeSheet(table, connectionId, version) {
+    const browser = state.dataBrowser;
+    return version === routeLoadVersion && state.route.name === 'data' && browser.mode === 'sheets' &&
+        state.connections.active?.id === connectionId && browser.selectedTable === table.name;
+}
+
 export async function insertDataSheetRow() {
     const browser = state.dataBrowser;
     const table = browser.table;
-    if (browser.mode !== 'sheets' || !table || browser.selectedTable !== table.name ||
-        browser.loading || browser.tableLoading || browser.sheetInsertingRow || browser.sheetsHasMore ||
-        browser.sheetSchemaChanging || browser.savingCell || state.connections.active?.readOnly || table.isShadow ||
+    const version = routeLoadVersion;
+    const connectionId = state.connections.active?.id;
+    const { busy, insertReason } = sheetRowActions(state);
+    if (!table || !connectionId || busy || insertReason || !activeSheet(table, connectionId, version) ||
         hasPendingSheetEdit()) return false;
-    // Keep an older read from replacing the last page during the insert.
     stopSheetRequest();
+    browser.editingCell = null;
     browser.sheetInsertingRow = true;
     emitChange();
     try {
         const response = await api.insertDataTableRow(table.name, {});
         scheduleDatabaseStatusRefresh();
-        if (browser.table !== table || browser.mode !== 'sheets') return false;
-        if (table.filter || table.sort?.column) {
-            const refresh = ++routeLoadVersion;
-            await loadDataTable(refresh, { sheetOffset: table.offset, sheetRange: table.rows.length + 1 });
-            if (refresh !== routeLoadVersion) return true;
-            if (table.filter && browser.table?.rowCount === table.rowCount) {
-                pushToast('Row added. Clear the filter to see it.', 'muted');
-                return true;
-            }
+        if (browser.table !== table || !activeSheet(table, connectionId, version)) return false;
+
+        // A default key may sort anywhere, including outside the cached pages.
+        const identity = response.data?.row?.__identity;
+        const keys = Object.values(identity?.values ?? {});
+        const usable = keys.length && keys.every(value => typeof value === 'string' ||
+            (Number.isFinite(value) && (!Number.isInteger(value) || Number.isSafeInteger(value))));
+        browser.newSheetRow = usable
+            ? { tableName: table.name, connectionId, identity } : null;
+        const refresh = ++routeLoadVersion;
+        await loadDataTable(refresh, currentSheetRange());
+        if (!activeSheet(table, connectionId, refresh)) return false;
+        if (!browser.table) {
+            pushToast('Row added, but the table could not be refreshed.', 'alert');
+        } else if (!browser.newSheetRow) {
+            pushToast('Row added without a usable key. It cannot be opened directly.', 'muted');
+        } else if (table.filter && browser.table.rowCount === table.rowCount) {
+            pushToast('Row added outside the filter. Choose Show new row to open it.', 'muted');
         } else {
-            table.rows = [...(table.rows ?? []), response.data.row];
-            if (table.rows.length > SHEET_CACHE_SIZE) {
-                table.rows = table.rows.slice(SHEET_BATCH_SIZE);
-                table.offset += SHEET_BATCH_SIZE;
-            }
-            browser.sheetRevision++;
-            table.rowCount = Number(table.rowCount ?? table.rows.length - 1) + 1;
-            if (table.totalRowCount != null) table.totalRowCount += 1;
+            pushToast(response.message || 'Row added.', 'success');
         }
-        pushToast(response.message || 'Row added.', 'success');
         return true;
     } catch (error) {
-        pushToast(normalizeError(error).message, 'alert');
+        if (activeSheet(table, connectionId, version)) pushToast(normalizeError(error).message, 'alert');
         return false;
     } finally {
         browser.sheetInsertingRow = false;
+        emitChange();
+    }
+}
+
+export async function showNewSheetRow() {
+    const browser = state.dataBrowser;
+    const table = browser.table;
+    const version = routeLoadVersion;
+    const connectionId = state.connections.active?.id;
+    const { identity, busy } = sheetRowActions(state);
+    const current = () => browser.table === table && browser.newSheetRow?.identity === identity &&
+        activeSheet(table, connectionId, version);
+    if (!table || !identity || busy || !current() || hasPendingSheetEdit()) return false;
+    browser.editingCell = null;
+    browser.sheetOpeningRow = true;
+    emitChange();
+    try {
+        const response = await api.getDataTableRow(table.name, { identity });
+        if (!current()) return false;
+        const row = response.data?.row;
+        if (!areRowIdentitiesEqual(row?.__identity, identity)) {
+            browser.newSheetRow = null;
+            pushToast('The new row could no longer be identified.', 'alert');
+            return false;
+        }
+        browser.selectedRowIndex = null;
+        browser.selectedRow = row;
+        browser.saveError = null;
+        return true;
+    } catch (error) {
+        if (current()) {
+            if (error.status === 404) browser.newSheetRow = null;
+            pushToast(normalizeError(error).message, 'alert');
+        }
+        return false;
+    } finally {
+        browser.sheetOpeningRow = false;
         emitChange();
     }
 }
@@ -9904,7 +9967,10 @@ export async function submitDataRowDelete(rowIndex, options = {}) {
         }
 
         pushToast(response.message || 'Table row deleted.', 'success');
-        await loadDataTable(++routeLoadVersion);
+        if (tableName === state.dataBrowser.selectedTable && areRowIdentitiesEqual(sheetRowActions(state).identity, selected.identity)) {
+            state.dataBrowser.newSheetRow = null;
+        }
+        await loadDataTable(++routeLoadVersion, currentSheetRange());
         clearDataBrowserRowSelectionState();
         return response.data;
     } catch (error) {
@@ -10031,7 +10097,7 @@ export async function submitRowUpdatePreviewConfirmation() {
                 applyReviewedEditorRow(modal.rowIndex, response.data.row);
             } else {
                 clearDataBrowserRowSelectionState();
-                await loadDataTable(++routeLoadVersion);
+                await loadDataTable(++routeLoadVersion, currentSheetRange());
             }
         }
         if (state.modal === modal) closeModalInternal();

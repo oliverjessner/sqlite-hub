@@ -2202,6 +2202,113 @@ test("virtual Sheets keeps an offscreen draft focused and saves the filtered, so
   await jump(1, 2999, "Changed offscreen");
 });
 
+async function addSheetNote(page) {
+  const add = page.locator('[data-action="insert-data-sheet-row"]');
+  await add.waitFor();
+  assert.equal(await add.count(), 1);
+  assert.ok(await add.evaluate(button => {
+    const box = button.getBoundingClientRect();
+    return button.closest("[data-data-workspace] header") !== null && box.left >= 0 && box.right <= innerWidth;
+  }));
+  assert.match(await add.innerText(), /Add row/i);
+  const [response] = await Promise.all([
+    waitForSuccessfulPost(page, "/api/data/notes/rows"),
+    add.click(),
+  ]);
+  const { row } = (await response.json()).data;
+  const show = page.locator('[data-action="show-new-sheet-row"]').filter({ hasText: /Show new row/i });
+  await show.waitFor();
+  return { show, id: row.__identity.values.id };
+}
+
+test("Sheets adds a row from the middle of a large table and returns focus without jumping to the end", async t => {
+  const { page, grid, reads, title, jump, sample } = await openLargeSheet(t);
+  await jump(0.45, 2250, "Note 2251");
+  assert.ok(reads.every(params => Number(params.get("offset")) < 4900));
+  const top = await grid.evaluate(node => node.scrollTop);
+  const { show, id } = await addSheetNote(page);
+  assert.equal(id, 50001);
+  await page.locator("[data-table-scope]").getByText("5,001 rows", { exact: true }).waitFor();
+  await title(2250).getByText("Note 2251", { exact: true }).waitFor();
+  assert.equal(await grid.evaluate(node => node.scrollTop), top);
+  assert.equal(await title(5000).count(), 0);
+
+  await show.click();
+  const key = page.locator('#app-panel [data-row-editor-column-name="id"]');
+  await key.getByText(String(id), { exact: true }).waitFor();
+  assert.equal(await show.getAttribute("aria-expanded"), "true");
+  await waitForTableUrl(page, sample, "notes", "sheets");
+  await page.keyboard.press("Escape");
+  await key.waitFor({ state: "detached" });
+  await show.and(page.locator(":focus")).waitFor();
+  assert.equal(await show.getAttribute("aria-expanded"), "false");
+  assert.equal(await grid.evaluate(node => node.scrollTop), top);
+});
+
+test("Sheets preserves the scroll position when an insert starts virtual scrolling", async t => {
+  const { page, editor, sample } = await openEditor(t, {
+    beforeOpen(page, db) {
+      db.exec(`WITH RECURSIVE seq(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM seq WHERE id < 100)
+        INSERT INTO notes (id, title) SELECT id, 'Note ' || id FROM seq`);
+    },
+  });
+  await editor.waitFor();
+  await page.goto(new URL(tableHash(sample, "notes", "sheets"), page.url()).href);
+  const grid = page.locator("[data-sheets-infinite-scroll]");
+  await grid.locator("td.data-sheet-row-number").nth(99).waitFor();
+  await grid.evaluate(node => { node.scrollTop = 1200; });
+  const { id } = await addSheetNote(page);
+  assert.equal(id, 101);
+  await grid.and(page.locator("[data-virtual-sheets]")).waitFor();
+  assert.equal(await grid.evaluate(node => node.scrollTop), 1200);
+});
+
+test("compact Sheets reviews and updates the newly inserted row outside the active filter", async t => {
+  const { page, editor, sample } = await openEditor(t, {
+    beforeOpen(page, db) {
+      db.exec("INSERT INTO notes (id, title) VALUES (10, 'keep'), (40, 'outside')");
+      return page.setViewportSize(phoneSize);
+    },
+  });
+  await editor.waitFor();
+  await page.goto(new URL(tableHash(sample), page.url()).href);
+  await page.locator('[data-action="toggle-data-filter"]').click();
+  await page.locator('[data-bind="data-search-column"]').selectOption("title");
+  await page.locator('[data-bind="data-search-query"]').fill("keep");
+  const scope = page.locator("[data-table-scope]").filter({ hasText: /title contains keep/i });
+  await scope.getByText("1 of 2 rows", { exact: true }).waitFor();
+  await page.goto(new URL(tableHash(sample, "notes", "sheets"), page.url()).href);
+  const titles = page.locator('[data-sheet-cell][data-column-name="title"]');
+  await titles.getByText("keep", { exact: true }).waitFor();
+  const { show, id } = await addSheetNote(page);
+  assert.equal(id, 41);
+  await scope.getByText("1 of 3 rows", { exact: true }).waitFor();
+  await show.click();
+  const panel = page.locator("#app-panel");
+  await panel.locator('[data-row-editor-column-name="id"]').getByText("41", { exact: true }).waitFor();
+  const title = panel.locator('[data-row-editor-column-name="title"]');
+  const setNull = title.locator("[data-row-editor-null-toggle]");
+  assert.ok(await setNull.isChecked());
+  await setNull.uncheck();
+  await title.locator("[data-row-editor-value-source]").fill("Added");
+  await panel.getByRole("button", { name: /^Review Changes$/i }).click();
+  const preview = page.locator('[data-form="apply-row-update-preview"]');
+  await preview.locator("tbody").getByText("Added", { exact: true }).waitFor();
+  assert.deepEqual(committedTitles(sample), ["keep", "outside", null]);
+  const [response] = await Promise.all([
+    page.waitForResponse(r => r.request().method() === "PATCH" && new URL(r.url()).pathname === "/api/data/notes/rows"),
+    preview.getByRole("button", { name: /^Apply Changes$/i }).click(),
+  ]);
+  assert.equal(response.status(), 200);
+  assert.equal(response.request().postDataJSON().identity.values.id, id);
+  await preview.waitFor({ state: "detached" });
+  await waitForTableUrl(page, sample, "notes", "sheets");
+  await scope.getByText("1 of 3 rows", { exact: true }).waitFor();
+  await titles.getByText("keep", { exact: true }).waitFor();
+  assert.equal(await titles.count(), 1);
+  assert.deepEqual(committedTitles(sample), ["keep", "outside", "Added"]);
+});
+
 test("Sheets marks editable foreign keys as links and locks primary and generated columns", async t => {
   const { page, editor, connectionManager } = await openEditor(t);
   const db = connectionManager.getActiveDatabase();

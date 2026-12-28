@@ -110,7 +110,9 @@ Selecting a table in **Browse** or **Sheets** updates the address so you can rel
 
 Browse is the focused database view for scanning rows, filtering and sorting columns, opening the row editor, moving through pages, and exporting full tables as CSV, TSV, Markdown, JSON, or Parquet. Virtual and shadow tables are tagged in the table list, and shadow tables open read-only.
 
-Sheets provides a spreadsheet-like view at `#/sheets`. It keeps column headers and row numbers visible and lets you edit writable cells directly. Locks indicate editing restrictions and links mark foreign keys. Each column has a settings menu for sorting, inserting a column to either side, renaming and deleting. Drag column borders to resize them. Widths are saved per database and table. At the end of the table, **Add row** inserts a row using the table's SQLite defaults.
+Sheets provides a spreadsheet-like view at `#/sheets`. It keeps column headers and row numbers visible and lets you edit writable cells directly. Locks indicate editing restrictions and links mark foreign keys. Each column has a settings menu for sorting, inserting a column to either side, renaming and deleting. Drag column borders to resize them. Widths are saved per database and table.
+
+Choose **Add row** in the Sheets header to insert a row using SQLite defaults without scrolling to the end. **Show new row** opens the latest addition in the Row Editor, even if it falls outside the current filter. The header explains known restrictions such as a required column without a default. SQLite checks constraints and triggers when you insert the row.
 
 For more than 100 matching rows, drag the scrollbar to jump directly to a distant row. Sheets renders the visible rows with a small buffer and caches up to five pages of 100 rows. It reloads older pages on demand and keeps the active cell and its draft even when you scroll away. Browser Find searches only the rows currently on the page. Use a Browse filter to search the entire table before opening Sheets.
 

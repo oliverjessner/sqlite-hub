@@ -118,6 +118,35 @@ function assertDataTableWritable(tableDetail) {
   }
 }
 
+// Schema-only preflight for Sheets. SQLite still checks expressions, constraints
+// and triggers when the user requests the actual insert.
+function defaultInsertBlockedReason(table) {
+  if (table.isShadow) return "Shadow tables are read-only in Data.";
+  if (table.isVirtual) return "Sheets cannot add default rows to virtual tables.";
+  if (table.notSafelyUpdatable) return "Sheets needs a stable identifier for the new row.";
+
+  const identity = table.identityStrategy;
+  if (identity.type === "rowid") {
+    // Both the SELECT and RETURNING clauses use rowid AS __rowid__, *.
+    const masked = table.columns.find(({ name }) => name.toLowerCase() === "rowid" || name === "__rowid__");
+    if (masked) return `Column "${masked.name}" hides the row identifier used by Sheets.`;
+  }
+
+  // An INTEGER PRIMARY KEY that aliases rowid has no separate primary index.
+  // This distinguishes inline PRIMARY KEY DESC from a table-level PRIMARY KEY (id DESC).
+  const autoKey = !table.withoutRowId && identity.type === "primaryKey" &&
+    identity.columns.length === 1 && !table.indexes.some(index => index.origin === "pk");
+  const missing = table.columns.filter(column => {
+    if (column.generated || (!column.notNull && !column.primaryKeyPosition)) return false;
+    if (autoKey && column.primaryKeyPosition && column.declaredType === "INTEGER") return false;
+    return column.defaultValue == null || /^[\s(]*NULL[\s)]*$/i.test(column.defaultValue);
+  });
+  if (!missing.length) return null;
+  const names = missing.slice(0, 3).map(column => `"${column.name}"`).join(", ");
+  const more = missing.length > 3 ? ` and ${missing.length - 3} more` : "";
+  return `A default row would leave ${names}${more} NULL. Sheets needs values for required and primary key columns.`;
+}
+
 function normalizeNewColumnName(tableDetail, name, currentName) {
   const columnName = assertValidIdentifier(name, "Column name").trim();
   if (
@@ -206,6 +235,7 @@ function getTableData(db, tableName, options = {}, onPage = null) {
     isVirtual: Boolean(tableDetail.isVirtual),
     isShadow: Boolean(tableDetail.isShadow),
     readOnly: Boolean(tableDetail.isShadow),
+    defaultInsertBlockedReason: defaultInsertBlockedReason(tableDetail),
     rowCount: null,
     totalRowCount: null,
     limit,

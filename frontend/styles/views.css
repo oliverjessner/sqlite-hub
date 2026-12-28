@@ -2544,29 +2544,19 @@
     flex: 0 0 auto;
 }
 
-.data-sheet-add-row {
+.sheet-row-actions {
     align-items: center;
-    border-top: 1px solid rgb(var(--rgb-outline) / 0.12);
-    color: var(--color-on-surface-variant);
     display: flex;
-    font-family: var(--font-family-mono);
-    font-size: 0.625rem;
+    flex-wrap: wrap;
     gap: var(--spacing-2);
-    min-height: 2.5rem;
-    padding: var(--spacing-2) var(--spacing-4);
-    position: sticky;
-    left: 0;
-    text-transform: uppercase;
-    transition: background-color var(--transition-fast), color var(--transition-fast);
-    width: 100%;
+    max-width: 100%;
+    min-width: 0;
 }
 
-.data-sheet-add-row:hover:not(:disabled) {
-    background: var(--color-surface-high);
-    color: var(--color-primary-container);
-}
-
-.data-sheet-add-row:disabled {
-    cursor: not-allowed;
-    opacity: 0.45;
+#sheet-insert-reason {
+    color: var(--color-on-surface-variant);
+    flex: 1 1 13rem;
+    font-size: 0.75rem;
+    overflow-wrap: anywhere;
+    white-space: normal;
 }
