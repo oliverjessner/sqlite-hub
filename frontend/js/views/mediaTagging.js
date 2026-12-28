@@ -1,5 +1,6 @@
 import { escapeHtml, formatCellValue, formatNumber, highlightSql, truncateMiddle } from '../utils/format.js';
 import {
+    getMediaMappingTemplateWarning,
     hasDefaultMediaTaggingTagTable,
     hasDefaultMediaTaggingMappingTable,
     MEDIA_TAGGING_DEFAULT_MAPPING_TABLE,
@@ -56,9 +57,9 @@ function renderIssueCard({ code, message, toneClass = '', issueKey }) {
       `;
 }
 
-function renderIssueList(state) {
+function renderIssueList(state, { includeSetupIssues = true } = {}) {
     const routeError = state.mediaTagging.error;
-    const issues = state.mediaTagging.issues ?? [];
+    const issues = includeSetupIssues ? state.mediaTagging.issues ?? [] : [];
     const dismissedIssueKeys = new Set(state.mediaTagging.dismissedIssueKeys ?? []);
 
     const routeErrorMarkup =
@@ -540,7 +541,7 @@ function renderTagsSection(state) {
     <section class="media-tagging-card shell-section">
       <div class="media-tagging-card__header">
         <div>
-          <div class="media-tagging-card__eyebrow">1. Tags</div>
+          <div class="media-tagging-card__eyebrow">2. Tags</div>
           <h2 class="media-tagging-card__title">Tag Table</h2>
         </div>
         <div class="flex flex-col items-end gap-3">
@@ -553,7 +554,7 @@ function renderTagsSection(state) {
             data-modal="create-media-tagging-tag-table"
             type="button"
           >
-            Create Tag Table
+            ${tagTableExists || state.mediaTagging.connection?.readOnly ? 'Preview SQL' : 'Create Tag Table'}
           </button>
         </div>
       </div>
@@ -606,7 +607,7 @@ function renderTagsSection(state) {
               `
                 : `
                 <div class="text-sm text-on-surface-variant/55">
-                  ${escapeHtml(MEDIA_TAGGING_DEFAULT_TAG_TABLE)} must exist to generate the tag creation form.
+                  ${tagTableExists ? 'This table has no editable tag columns.' : 'The tag table stores tag names and their optional parent tags. Review the SQL before creating it.'}
                 </div>
               `
         }
@@ -615,77 +616,144 @@ function renderTagsSection(state) {
   `;
 }
 
-function renderTaggingSection(state) {
-    const tables = state.mediaTagging.schemaTables ?? [];
-    const draft = normalizeDraft(state.mediaTagging.draft ?? {});
-    const mediaTableColumns = state.mediaTagging.mediaTableColumns ?? [];
-    const pathCandidates = state.mediaTagging.pathCandidates ?? [];
-    const booleanCandidates = state.mediaTagging.booleanCandidates ?? [];
-    const tableOptions = renderOptionList(
-        tables
-            .map(table => ({ value: table.name, label: table.name }))
-            .sort((a, b) => a.label.localeCompare(b.label)),
-        draft.mediaTable,
-        'Select a media table',
-    );
-    const pathOptions = renderOptionList(
-        mediaTableColumns
-            .map(column => ({
-                value: column.name,
-                label: pathCandidates.includes(column.name)
-                    ? [column.name, ' // suggested'].join('')
-                    : column.name,
-            }))
-            .sort((a, b) => a.label.localeCompare(b.label)),
-        draft.pathColumn,
-        'Select the media path column',
-    );
-    const taggedOptions = renderOptionList(
-        mediaTableColumns
-            .map(column => ({
-                value: column.name,
-                label: booleanCandidates.includes(column.name)
-                    ? [column.name, ' // suggested'].join('')
-                    : column.name,
-            }))
-            .sort((a, b) => a.label.localeCompare(b.label)),
-        draft.taggedColumn,
-        mediaTableColumns.length ? 'Select the tagged flag column' : 'No columns available',
-    );
+function renderSetupChecklist(media, source, draft) {
+    if (media.previewLoading) return '<p role="status">Checking setup…</p>';
 
-    return [
-        '<section class="media-tagging-card media-tagging-card--tagging shell-section">',
-        '<div class="media-tagging-card__header"><div><div class="media-tagging-card__eyebrow">2. Tagging</div><h2 class="media-tagging-card__title">Media Source</h2></div></div>',
-        '<div class="media-tagging-card__body"><div class="media-tagging-form-grid">',
-        '<label class="media-tagging-field"><span class="media-tagging-field__label">Media Table</span>',
-        '<select class="control-select w-full border border-outline-variant/20 bg-surface-container-lowest text-sm text-on-surface outline-none transition-colors focus:border-primary-container" data-bind="media-tagging-field" data-field="mediaTable">',
-        tableOptions,
-        '</select></label><div></div>',
-        '<label class="media-tagging-field"><span class="media-tagging-field__label">Path Column</span>',
-        '<select class="control-select w-full border border-outline-variant/20 bg-surface-container-lowest text-sm text-on-surface outline-none transition-colors focus:border-primary-container" data-bind="media-tagging-field" data-field="pathColumn">',
-        pathOptions,
-        '</select></label>',
-        '<label class="media-tagging-field"><span class="media-tagging-field__label">Tagged Boolean Column</span>',
-        '<select class="control-select w-full border border-outline-variant/20 bg-surface-container-lowest text-sm text-on-surface outline-none transition-colors focus:border-primary-container" data-bind="media-tagging-field" data-field="taggedColumn">',
-        taggedOptions,
-        '</select></label></div>',
-        '<div class="media-tagging-query-grid">',
-        renderSqlTextarea({
-            label: 'Untagged Query',
-            value: draft.untaggedQuery,
-            dataBind: 'media-tagging-field',
-            dataField: 'untaggedQuery',
-        }),
-        renderSqlTextarea({
-            label: 'Tagged Query',
-            value: draft.taggedQuery,
-            dataBind: 'media-tagging-field',
-            dataField: 'taggedQuery',
-        }),
-        '</div>',
-        '<div class="flex flex-wrap items-center gap-3"><button class="standard-button" data-action="reset-media-tagging-queries" type="button">Reset Queries to Defaults</button></div>',
-        '</div></section>',
-    ].join('');
+    const issues = media.issues ?? [];
+    const tasks = [];
+    const hasColumn = name => source.columns.some(column => column.name === name);
+    const missing = [];
+    if (!hasColumn(draft.pathColumn)) missing.push('file path');
+    if (!hasColumn(draft.taggedColumn)) missing.push('tagged flag');
+    if (missing.length) {
+        tasks.push(`Choose the ${missing.join(' and ')} ${missing.length === 2 ? 'columns' : 'column'}.`);
+    }
+
+    if (!hasDefaultMediaTaggingTagTable(media.schemaTables)) {
+        tasks.push('Add the media_tags table to store tags.');
+    } else if (issues.some(issue => issue.scope === 'tags')) {
+        tasks.push('Check the tag table key and required columns.');
+    }
+
+    if (!hasDefaultMediaTaggingMappingTable(media.schemaTables)) {
+        tasks.push(`Link ${source.name} to media_tags with a media_asset_tags table.`);
+    } else if (issues.some(issue => issue.code === 'MAPPING_TABLE_NOT_AVAILABLE')) {
+        tasks.push(`Check that media_asset_tags links ${source.name} to media_tags.`);
+    } else if (issues.some(issue => issue.scope === 'mapping')) {
+        tasks.push('Check the extra required columns in the join table.');
+    }
+    if (issues.some(issue => issue.code?.includes('_QUERY_'))) {
+        tasks.push('Review the queue queries. Open Technical details for the SQL error.');
+    }
+
+    if (!tasks.length && !issues.length) return '';
+    return `
+      <div class="media-tagging-checklist">
+        ${tasks.length ? `
+          <div class="media-tagging-field__label">Setup checklist</div>
+          <ul aria-label="Remaining setup steps">
+            ${tasks.map(task => `<li>${escapeHtml(task)}</li>`).join('')}
+          </ul>` : ''}
+        ${issues.length ? `
+          <details>
+            <summary>Technical details</summary>
+            <ul>
+              ${issues.map(issue => `<li><code>${escapeHtml(issue.code)}</code> ${escapeHtml(issue.message)}</li>`).join('')}
+            </ul>
+          </details>` : ''}
+      </div>
+    `;
+}
+
+function renderSourceField(field, label, options, value, placeholder) {
+    return `
+      <label class="media-tagging-field">
+        <span class="media-tagging-field__label">${escapeHtml(label)}</span>
+        <select class="control-select w-full text-sm" data-bind="media-tagging-field" data-field="${escapeHtml(field)}" ${options.length ? '' : 'disabled'}>
+          ${renderOptionList(options.sort((a, b) => a.label.localeCompare(b.label)), value, placeholder)}
+        </select>
+      </label>
+    `;
+}
+
+function renderSetup(state) {
+    const media = state.mediaTagging;
+    const draft = normalizeDraft(media.draft ?? {});
+    const tables = media.schemaTables ?? [];
+    const source = tables.find(table => table.name === draft.mediaTable);
+    const tableOptions = tables.map(({ name }) => ({ label: name, value: name }));
+    const columnOptions = candidates => source.columns.map(({ name }) => ({
+        label: candidates?.includes(name) ? `${name} // suggested` : name,
+        value: name,
+    }));
+
+    return `
+      <section class="media-tagging-card shell-section">
+        <div class="media-tagging-card__body">
+          <div>
+            <div class="media-tagging-card__eyebrow">1. Source</div>
+            <h2 class="media-tagging-card__title">Media Source</h2>
+            <p class="mt-2 text-sm text-on-surface-variant">
+              Tag images, videos and audio files one at a time. Choose a table with file paths inside the database folder and a column that tracks which rows are tagged.
+            </p>
+          </div>
+          <div class="media-tagging-source__fields">
+            ${renderSourceField('mediaTable', 'Media Table', tableOptions, draft.mediaTable,
+                media.loading ? 'Loading tables…' : tables.length ? 'Select a media table' : 'No tables available')}
+            ${source ? `
+              ${renderSourceField('pathColumn', 'Path Column', columnOptions(source.pathCandidates), draft.pathColumn, 'Select the file path')}
+              ${renderSourceField('taggedColumn', 'Tagged Boolean Column', columnOptions(source.booleanCandidates), draft.taggedColumn, 'Select the tagged flag')}
+            ` : ''}
+          </div>
+          ${!source && draft.mediaTable ? `<p role="status">The table “${escapeHtml(draft.mediaTable)}” is missing. Choose another media table.</p>` : ''}
+          ${!tables.length && !media.loading && !media.error ? '<p>Open a database with a media table or create one in Table Designer.</p>' : ''}
+          ${source && media.connection?.readOnly ? '<p class="text-sm">This database is read-only. You can preview SQL and save your configuration. Creating tables and tagging files require write access.</p>' : ''}
+          ${source ? renderSetupChecklist(media, source, draft) : ''}
+        </div>
+      </section>
+      ${source ? `
+        <div class="media-tagging-grid">
+          ${renderTagsSection(state)}
+          ${renderMappingSection(state)}
+          ${renderQueriesSection(media, draft)}
+        </div>` : ''}
+    `;
+}
+
+function renderQueriesSection(media, draft) {
+    return `
+      <section class="media-tagging-card media-tagging-card--tagging shell-section">
+        <div class="media-tagging-card__header">
+          <div>
+            <div class="media-tagging-card__eyebrow">4. Queue</div>
+            <h2 class="media-tagging-card__title">Queue Queries</h2>
+          </div>
+          <button class="standard-button" data-action="reset-media-tagging-queries" type="button">Reset Queries to Defaults</button>
+        </div>
+        <div class="media-tagging-card__body">
+          <div class="media-tagging-query-grid">
+            ${renderSqlTextarea({
+                label: 'Untagged Query',
+                value: draft.untaggedQuery,
+                dataBind: 'media-tagging-field',
+                dataField: 'untaggedQuery',
+            })}
+            ${renderSqlTextarea({
+                label: 'Tagged Query',
+                value: draft.taggedQuery,
+                dataBind: 'media-tagging-field',
+                dataField: 'taggedQuery',
+            })}
+          </div>
+          <div class="media-tagging-card__footer">
+            <button class="signature-button w-full" data-action="save-media-tagging" type="button"
+              ${media.saving || media.previewLoading ? 'disabled' : ''}>
+              ${media.saving ? 'Saving...' : 'Save Configuration'}
+            </button>
+          </div>
+        </div>
+      </section>
+    `;
 }
 
 function renderMappingSection(state) {
@@ -693,6 +761,8 @@ function renderMappingSection(state) {
     const mappingExists = hasDefaultMediaTaggingMappingTable(state.mediaTagging.schemaTables ?? []);
     const mappingCandidate =
         candidates.find(candidate => candidate.tableName === MEDIA_TAGGING_DEFAULT_MAPPING_TABLE) ?? null;
+    const mappingReady = mappingCandidate && !mappingCandidate.requiredColumns?.length;
+    const templateWarning = getMediaMappingTemplateWarning(state.mediaTagging);
 
     return `
     <section class="media-tagging-card shell-section">
@@ -702,8 +772,8 @@ function renderMappingSection(state) {
           <h2 class="media-tagging-card__title">Join Table</h2>
         </div>
         <div class="flex flex-col items-end gap-3">
-          <span class="status-badge ${mappingExists ? 'status-badge--success' : ''}">
-            ${mappingExists ? 'Available' : 'Missing'}
+          <span class="status-badge ${mappingReady ? 'status-badge--success' : ''}">
+            ${mappingReady ? 'Available' : mappingExists ? 'Check mapping' : 'Missing'}
           </span>
           <button
             class="standard-button"
@@ -711,12 +781,12 @@ function renderMappingSection(state) {
             data-modal="create-media-tagging-mapping-table"
             type="button"
           >
-            Create Mapping Table
+            ${mappingExists || templateWarning || state.mediaTagging.connection?.readOnly ? 'Preview SQL' : 'Create Mapping Table'}
           </button>
         </div>
       </div>
-      <div class="media-tagging-card__body media-tagging-card__body--mapping">
-        <article class="media-tagging-mapping-card ${mappingCandidate ? 'is-selected' : ''}">
+      <div class="media-tagging-card__body">
+        <article class="media-tagging-mapping-card ${mappingReady ? 'is-selected' : ''}">
           <div class="font-body text-sm uppercase tracking-[0.08em] text-primary-container">
             ${escapeHtml(MEDIA_TAGGING_DEFAULT_MAPPING_TABLE)}
           </div>
@@ -744,26 +814,14 @@ function renderMappingSection(state) {
                       <div class="mt-2 text-xs text-on-surface-variant/65">
                         ${
                             mappingExists
-                                ? `${MEDIA_TAGGING_DEFAULT_MAPPING_TABLE} exists, but it does not currently resolve as the active media-to-tag mapping.`
-                                : `${MEDIA_TAGGING_DEFAULT_MAPPING_TABLE} is missing. Open the create flow to inspect the SQL and create it.`
+                                ? 'The join table needs a foreign key to the selected media table and another to the tag table.'
+                                : escapeHtml(templateWarning || 'The join table links each media item to its tags. Review the SQL before creating it.')
                         }
                       </div>
                     `
           }
         </article>
-
-        <div class="media-tagging-card__footer">
-          <button
-            class="signature-button w-full"
-            data-action="save-media-tagging"
-            type="button"
-            ${state.mediaTagging.saving ? 'disabled' : ''}
-          >
-            ${state.mediaTagging.saving ? 'Saving...' : 'Save Configuration'}
-          </button>
-        </div>
       </div>
-      
     </section>
   `;
 }
@@ -876,21 +934,11 @@ export function renderMediaTaggingView(state, { subView = 'setup' } = {}) {
 
     return {
         main: `
-      <section class="view-surface media-tagging-view">
+      <section class="view-surface media-tagging-view${showSetup ? ' media-tagging-view--setup' : ''}">
         <div class="media-tagging-shell">
-          ${renderIssueList(state)}
+          ${renderIssueList(state, { includeSetupIssues: !showSetup })}
 
-          ${
-              showSetup
-                  ? `
-          <div class="media-tagging-grid">
-            ${renderTagsSection(state)}
-            ${renderTaggingSection(state)}
-            ${renderMappingSection(state)}
-          </div>
-          `
-                  : ''
-          }
+          ${showSetup ? renderSetup(state) : ''}
 
           ${showQueue ? renderWorkflowSection(state) : ''}
         </div>

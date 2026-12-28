@@ -21,6 +21,7 @@ import {
     QUERY_CHART_TYPES,
 } from '../lib/queryCharts.js';
 import {
+    getMediaMappingTemplateWarning,
     hasDefaultMediaTaggingTagTable,
     hasDefaultMediaTaggingMappingTable,
     MEDIA_TAGGING_DEFAULT_MAPPING_TABLE,
@@ -2819,6 +2820,7 @@ export function renderCopyColumnModal(modal, state) {
 function renderCreateMediaTaggingMappingTableForm(modal, state) {
     const mappingExists = hasDefaultMediaTaggingMappingTable(state.mediaTagging.schemaTables ?? []);
     const readOnly = Boolean(state.mediaTagging.connection?.readOnly);
+    const templateWarning = getMediaMappingTemplateWarning(state.mediaTagging);
 
     return `
     <form class="space-y-5" data-form="create-media-tagging-mapping-table">
@@ -2840,6 +2842,7 @@ function renderCreateMediaTaggingMappingTableForm(modal, state) {
                   ? `${escapeHtml(MEDIA_TAGGING_DEFAULT_MAPPING_TABLE)} already exists in the active database.`
                   : `${escapeHtml(MEDIA_TAGGING_DEFAULT_MAPPING_TABLE)} does not exist yet.`
           }
+          ${templateWarning ? `<p class="mt-2" id="media-mapping-warning">${escapeHtml(templateWarning)}</p>` : ''}
           ${
               readOnly && !mappingExists
                   ? `<div class="mt-2 text-on-surface-variant/60">The active connection is read-only, so the table cannot be created here.</div>`
@@ -2868,7 +2871,8 @@ function renderCreateMediaTaggingMappingTableForm(modal, state) {
                 <button
                   class="standard-button"
                   type="submit"
-                  ${readOnly ? 'disabled' : ''}
+                  ${readOnly || templateWarning ? 'disabled' : ''}
+                  ${templateWarning ? 'aria-describedby="media-mapping-warning"' : ''}
                 >
                   ${modal.submitting ? 'Creating...' : 'Create Table'}
                 </button>
@@ -3122,12 +3126,12 @@ export function renderModal(state) {
         'create-media-tagging-tag-table': {
             eyebrow: 'Media Tagging // Create default tag table',
             title: 'Create Tag Table',
-            body: renderCreateMediaTaggingTagTableForm(modal, state),
+            body: modal.kind === 'create-media-tagging-tag-table' ? renderCreateMediaTaggingTagTableForm(modal, state) : '',
         },
         'create-media-tagging-mapping-table': {
             eyebrow: 'Media Tagging // Create default join table',
             title: 'Create Mapping Table',
-            body: renderCreateMediaTaggingMappingTableForm(modal, state),
+            body: modal.kind === 'create-media-tagging-mapping-table' ? renderCreateMediaTaggingMappingTableForm(modal, state) : '',
         },
     };
 

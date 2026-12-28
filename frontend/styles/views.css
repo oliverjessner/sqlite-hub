@@ -1537,8 +1537,59 @@
     min-width: 0;
 }
 
-.media-tagging-card__body--mapping {
-    min-height: 0;
+.media-tagging-view--setup,
+.media-tagging-view--setup .media-tagging-shell,
+.media-tagging-view--setup .media-tagging-card {
+    height: auto;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.media-tagging-source__fields {
+    display: grid;
+    gap: var(--spacing-4);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.media-tagging-source__fields .media-tagging-field:only-child {
+    grid-column: 1 / -1;
+    max-width: 32rem;
+}
+
+.media-tagging-checklist {
+    border-top: 1px solid var(--border-medium);
+    display: grid;
+    font-size: 0.875rem;
+    gap: var(--spacing-2);
+    line-height: 1.5;
+    padding-top: var(--spacing-4);
+}
+
+.media-tagging-checklist ul {
+    display: grid;
+    gap: var(--spacing-1);
+    list-style: disc;
+    padding-left: var(--spacing-4);
+}
+
+.media-tagging-checklist li::marker,
+.media-tagging-checklist summary {
+    color: var(--color-primary-container);
+}
+
+.media-tagging-checklist summary {
+    cursor: pointer;
+    line-height: var(--button-height);
+    width: fit-content;
+}
+
+.media-tagging-checklist summary:hover {
+    text-decoration: underline;
+}
+
+.media-tagging-checklist details ul {
+    color: var(--color-on-surface-variant);
+    font-size: 0.8rem;
 }
 
 .media-tagging-card__footer {
@@ -1557,14 +1608,11 @@
 }
 
 .media-tagging-grid {
-    align-content: stretch;
     display: grid;
     flex: 1;
     gap: var(--spacing-6);
-    grid-auto-rows: minmax(0, 1fr);
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    min-height: 0;
-    overflow: hidden;
+    min-width: 0;
 }
 
 .media-tagging-card {
@@ -1644,6 +1692,7 @@
     display: flex;
     flex-direction: column;
     gap: var(--spacing-2);
+    min-width: 0;
 }
 
 .media-tagging-field__meta {
@@ -2093,7 +2142,7 @@
     flex: 1;
     flex-direction: column;
     gap: var(--spacing-2);
-    max-height: none;
+    max-height: 20rem;
     min-height: 0;
     overflow-y: auto;
     padding: var(--spacing-4);
@@ -2288,7 +2337,6 @@
 @media (max-width: 1023px) {
     .media-tagging-grid {
         flex: 0 0 auto;
-        grid-auto-rows: auto;
     }
 
     .media-tagging-card {
@@ -2328,11 +2376,12 @@
     }
 
     .media-tagging-grid,
+    .media-tagging-source__fields,
     .media-tagging-card__body--workflow,
     .media-tagging-preview,
     .media-tagging-query-grid,
     .media-tagging-form-grid {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
     }
 
     .sql-highlight-shell--media {

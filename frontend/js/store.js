@@ -27,7 +27,11 @@ import {
     validateQueryChartConfig,
 } from './lib/queryCharts.js';
 import { buildChartMarkdownImage, buildChartPublicUrl } from './lib/chartPublicUrl.js';
-import { MEDIA_TAGGING_DEFAULT_MAPPING_TABLE, MEDIA_TAGGING_DEFAULT_TAG_TABLE } from './lib/mediaTaggingDefaults.js';
+import {
+    getMediaMappingTemplateWarning,
+    MEDIA_TAGGING_DEFAULT_MAPPING_TABLE,
+    MEDIA_TAGGING_DEFAULT_TAG_TABLE,
+} from './lib/mediaTaggingDefaults.js';
 import { buildTextExportFilename } from './utils/exportFilenames.js';
 import { trackResultNumbers, trackEditedNumbers } from './utils/tableDuplicate.js';
 import { downloadTextFile } from './utils/download.js';
@@ -3501,8 +3505,11 @@ function invalidateDatabaseCaches(options = {}) {
     state.structure.tablesVisible = readStoredBoolean(UI_PREFERENCE_STORAGE_KEYS.structureTablesVisible, true);
     state.structure.tableSearchQuery = '';
     resetDocumentsState();
-    state.mediaTagging.loading = false;
+    // Discard older previews. Creating a setup table already returned an updated media view.
+    mediaTaggingPreviewVersion++;
     state.mediaTagging.previewLoading = false;
+    if (options.preserveMediaTaggingState) return;
+    state.mediaTagging.loading = false;
     state.mediaTagging.saving = false;
     state.mediaTagging.creatingTag = false;
     state.mediaTagging.removingTagKey = null;
@@ -8884,6 +8891,12 @@ export function updateCurrentMediaTaggingField(field, value) {
         state.mediaTagging.skippedMediaKeys = [];
     }
 
+    if (normalizedField === 'mediaTable') {
+        const table = state.mediaTagging.schemaTables.find(candidate => candidate.name === nextDraft.mediaTable);
+        nextDraft.pathColumn = table?.pathCandidates?.length === 1 ? table.pathCandidates[0] : '';
+        nextDraft.taggedColumn = table?.booleanCandidates?.length === 1 ? table.booleanCandidates[0] : '';
+    }
+
     if (['mediaTable', 'pathColumn', 'taggedColumn'].includes(normalizedField)) {
         nextDraft.untaggedQuery = '';
         nextDraft.taggedQuery = '';
@@ -9041,7 +9054,7 @@ export async function submitCreateMediaTaggingTagTable() {
             keepSelectedTags: true,
             skippedMediaKeys: state.mediaTagging.skippedMediaKeys,
         });
-        invalidateDatabaseCaches();
+        invalidateDatabaseCaches({ preserveMediaTaggingState: true });
         closeModalInternal();
         pushToast(response.message || 'Tag table created.', 'success');
         emitChange();
@@ -9053,7 +9066,7 @@ export async function submitCreateMediaTaggingTagTable() {
 }
 
 export async function submitCreateMediaTaggingMappingTable() {
-    if (state.modal?.kind !== 'create-media-tagging-mapping-table') {
+    if (state.modal?.kind !== 'create-media-tagging-mapping-table' || getMediaMappingTemplateWarning(state.mediaTagging)) {
         return null;
     }
 
@@ -9070,7 +9083,7 @@ export async function submitCreateMediaTaggingMappingTable() {
             keepSelectedTags: true,
             skippedMediaKeys: state.mediaTagging.skippedMediaKeys,
         });
-        invalidateDatabaseCaches();
+        invalidateDatabaseCaches({ preserveMediaTaggingState: true });
         closeModalInternal();
         pushToast(response.message || 'Mapping table created.', 'success');
         emitChange();

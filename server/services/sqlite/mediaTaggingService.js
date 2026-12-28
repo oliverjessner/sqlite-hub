@@ -225,7 +225,6 @@ function chooseBestPathColumn(tableDetail) {
     visibleColumns.find((column) => /^(path|file_path|filepath|filename|url|uri|src)$/i.test(column.name))
       ?.name ??
     visibleColumns.find((column) => isLikelyPathColumn(column))?.name ??
-    visibleColumns.find((column) => ["TEXT", "BLOB"].includes(column.affinity))?.name ??
     ""
   );
 }
@@ -529,11 +528,14 @@ function chooseSuggestedTagTable(tableCatalog) {
 }
 
 function chooseSuggestedMediaTable(tableCatalog) {
-  return (
-    tableCatalog.find((table) => chooseBestPathColumn(table) && chooseBestBooleanColumn(table)) ??
-    tableCatalog.find((table) => chooseBestPathColumn(table)) ??
-    null
+  const candidates = tableCatalog.filter(
+    (table) =>
+      table.name !== DEFAULT_TAG_TABLE_NAME &&
+      table.name !== DEFAULT_MAPPING_TABLE_NAME &&
+      chooseBestPathColumn(table) &&
+      chooseBestBooleanColumn(table)
   );
+  return candidates.length === 1 ? candidates[0] : null;
 }
 
 function findMappingMatches(tableCatalog, mediaTableName, tagTableName) {
@@ -844,7 +846,7 @@ class MediaTaggingService {
           .map((column) => column.name)
       : [];
 
-    if (mediaTableDetail && !mediaPathCandidates.length) {
+    if (mediaTableDetail && !config.pathColumn && !mediaPathCandidates.length) {
       issues.push(
         buildIssue(
           "tagging",
@@ -854,7 +856,7 @@ class MediaTaggingService {
       );
     }
 
-    if (mediaTableDetail && !mediaBooleanCandidates.length) {
+    if (mediaTableDetail && !config.taggedColumn && !mediaBooleanCandidates.length) {
       issues.push(
         buildIssue(
           "tagging",

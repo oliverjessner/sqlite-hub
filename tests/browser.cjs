@@ -2003,6 +2003,90 @@ test("chart and history deletion previews list affected documents before clearin
   for (const doc of documents) assert.equal(appStateStore.getDatabaseDocument(sample.id, doc.id).content, doc.content);
 });
 
+test("Media Tagging waits for an explicit source and previews both tables without creating them", async t => {
+  const { page, url, connectionManager, sample } = await createBrowserSession(t);
+  const schemaVersion = () => connectionManager.getActiveDatabase().pragma("schema_version", { simple: true });
+  const before = schemaVersion();
+  await page.setViewportSize(phoneSize);
+  await page.goto(url + "/#/media-tagging");
+  const view = page.locator(".media-tagging-view");
+  const source = view.locator('select[data-field="mediaTable"]');
+  await source.locator('option[value="notes"]').waitFor({ state: "attached" });
+  assert.equal(await source.inputValue(), "");
+  assert.equal((await view.locator(".media-tagging-card__title").first().textContent()).trim(), "Media Source");
+  assert.equal(await view.locator('.media-tagging-checklist:visible, [data-modal^="create-media-tagging-"]:visible').count(), 0);
+  assert.doesNotMatch(await view.innerText(), /TAG_TABLE_NOT_FOUND/);
+
+  await Promise.all([waitForSuccessfulPost(page, "/api/media-tagging/preview"), source.selectOption("notes")]);
+  await view.locator(".media-tagging-checklist").waitFor();
+  const details = view.locator("details").filter({ hasText: "MAPPING_TABLE_NOT_FOUND" });
+  await details.waitFor();
+  const summary = details.locator("summary");
+  assert.equal((await summary.textContent()).trim(), "Technical details");
+  assert.equal(await details.getAttribute("open"), null);
+  assert.doesNotMatch(await view.innerText(), /TAG_TABLE_NOT_FOUND|MAPPING_TABLE_NOT_FOUND/);
+  await summary.click();
+  assert.match(await details.innerText(), /TAG_TABLE_NOT_FOUND/);
+  assert.match(await details.innerText(), /MAPPING_TABLE_NOT_FOUND/);
+  const layout = view.locator(".media-tagging-shell, .media-tagging-grid, .media-tagging-checklist");
+  assert.ok(await layout.evaluateAll(nodes => nodes.every(node => node.scrollWidth <= node.clientWidth + 1)));
+  await summary.click();
+
+  for (const [kind, sql] of [["tag", /CREATE TABLE "media_tags"/], ["mapping", /CREATE TABLE media_asset_tags/]]) {
+    const modal = `create-media-tagging-${kind}-table`;
+    await view.locator(`[data-modal="${modal}"]`).click();
+    const dialog = page.locator(`[data-modal-kind="${modal}"]`);
+    const preview = dialog.locator("textarea[readonly]");
+    await preview.waitFor();
+    assert.match(await preview.inputValue(), sql);
+    const confirm = dialog.locator('button[type="submit"]');
+    assert.equal(await confirm.isDisabled(), kind === "mapping");
+    if (kind === "mapping") assert.match(await dialog.innerText(), /media_assets\(id\)/);
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(await source.inputValue(), "notes");
+  }
+  assert.equal(schemaVersion(), before);
+  assert.deepEqual(committedTitles(sample), []);
+});
+
+test("Media Tagging keeps the selected source and updates the checklist after each confirmed table", async t => {
+  const { page, url, connectionManager } = await createBrowserSession(t);
+  const db = connectionManager.getActiveDatabase();
+  db.exec("CREATE TABLE media_assets (id INTEGER PRIMARY KEY, path TEXT, tagged INTEGER DEFAULT 0)");
+  await page.goto(url + "/#/media-tagging");
+  const source = page.locator('select[data-field="mediaTable"]');
+  const steps = page.locator('.media-tagging-checklist ul[aria-label="Remaining setup steps"] li');
+  await steps.first().waitFor();
+  assert.equal(await steps.count(), 2);
+  assert.equal(await source.inputValue(), "media_assets");
+  for (const [kind, name, remaining] of [["tag", "media_tags", 1], ["mapping", "media_asset_tags", 0]]) {
+    const modal = `create-media-tagging-${kind}-table`;
+    await page.locator(`[data-modal="${modal}"]`).click();
+    const dialog = page.locator(`[data-modal-kind="${modal}"]`);
+    const table = () => db.prepare("SELECT name FROM sqlite_schema WHERE name = ?").pluck().get(name);
+    await dialog.locator("textarea[readonly]").waitFor();
+    assert.equal(table(), undefined);
+    await Promise.all([
+      waitForSuccessfulPost(page, `/api/media-tagging/${kind}-table/create`),
+      dialog.locator('button[type="submit"]').click(),
+    ]);
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(table(), name);
+    assert.equal(await source.inputValue(), "media_assets");
+    assert.equal(await steps.count(), remaining);
+  }
+  assert.equal(await page.locator(".media-tagging-checklist").count(), 0);
+  await Promise.all([
+    waitForSuccessfulPost(page, "/api/media-tagging/config"),
+    page.locator('[data-action="save-media-tagging"]').click(),
+  ]);
+  await page.reload();
+  await page.locator('[data-action="save-media-tagging"]').waitFor();
+  assert.equal(await source.inputValue(), "media_assets");
+  assert.equal(await page.locator(".media-tagging-checklist").count(), 0);
+});
+
 test("Text2Struct blocks stale SQLite output before blur and transfers only reconverted SQL", async t => {
   const { page, editor } = await openEditor(t);
   await page.locator('nav a[data-group="workspace"]').click();

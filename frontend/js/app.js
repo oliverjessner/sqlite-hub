@@ -1957,7 +1957,6 @@ function renderApp(state, change) {
         'structure',
         'tableDesigner',
         'tableAdvisor',
-        'mediaTaggingSetup',
         'mediaTaggingQueue',
     ].includes(state.route.name);
     const panelOpen = Boolean(panel);

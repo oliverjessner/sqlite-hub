@@ -31,6 +31,48 @@ function fixture(t) {
   return { db, service, connection };
 }
 
+test("media suggestions ignore arbitrary text, blobs and the tag and mapping tables", (t) => {
+  const { db, service } = fixture(t);
+  service.createDefaultTagTable({ config });
+  service.createDefaultMappingTable({ config });
+  const { mediaTable, pathColumn, taggedColumn } = service.getViewState().suggestedConfig;
+  assert.deepEqual({ mediaTable, pathColumn, taggedColumn }, config);
+
+  db.exec(`
+    ALTER TABLE media_assets RENAME TO notes;
+    ALTER TABLE notes RENAME COLUMN path TO title;
+    ALTER TABLE notes ADD COLUMN contents BLOB;
+  `);
+  const state = service.getViewState();
+  for (const candidate of [state.suggestedConfig, state.config]) {
+    assert.equal(candidate.mediaTable, "");
+    assert.equal(candidate.pathColumn, "");
+    assert.equal(candidate.taggedColumn, "");
+  }
+  assert.equal(state.workflow.ready, false);
+});
+
+test("explicit media columns work without name hints but must exist", (t) => {
+  const { db, service } = fixture(t);
+  service.createDefaultTagTable({ config });
+  service.createDefaultMappingTable({ config });
+  db.exec(`
+    ALTER TABLE media_assets RENAME COLUMN path TO location;
+    ALTER TABLE media_assets RENAME COLUMN tagged TO state;
+  `);
+  const manual = { ...config, pathColumn: "location", taggedColumn: "state" };
+  const state = service.getViewState({ config: manual });
+  assert.equal(state.workflow.ready, true);
+  assert.equal(state.workflow.currentItem.path, "first.jpg");
+  assert.equal(state.issues.some(issue => issue.severity === "alert" &&
+    ["PATH_COLUMN_NOT_DETECTED", "BOOLEAN_COLUMN_NOT_DETECTED"].includes(issue.code)), false);
+  for (const [field, code] of [["pathColumn", "PATH_COLUMN_INVALID"], ["taggedColumn", "BOOLEAN_COLUMN_INVALID"]]) {
+    const invalid = service.getViewState({ config: { ...manual, [field]: "missing" } });
+    assert.equal(invalid.workflow.ready, false);
+    assert.ok(invalid.issues.some(issue => issue.code === code && issue.severity === "alert"));
+  }
+});
+
 test("media table setup rolls back DDL when the updated view cannot be loaded", (t) => {
   const { db, service } = fixture(t);
   const refresh = service.getViewState.bind(service);
