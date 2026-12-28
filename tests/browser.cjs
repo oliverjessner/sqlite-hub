@@ -887,19 +887,25 @@ test("virtual SQL results restore the edited row and export every sorted row", a
   const first = row(0);
   const last = row(4999);
   await first.getByText("Note 5000", { exact: true }).waitFor();
-  assert.ok(await rows.count() < 200);
+  const firstCount = await rows.count();
+  assert.ok(firstCount < 50);
   assert.equal(await last.count(), 0);
 
   await scroller.evaluate(node => { node.scrollTop = node.scrollHeight; });
   await last.getByText("Note 1", { exact: true }).waitFor();
-  assert.ok(await rows.count() < 200);
+  const lastCount = await rows.count();
+  assert.ok(lastCount < 50);
+  t.diagnostic(`SQL grid with 5000 rows mounted ${firstCount} data rows at the start and ${lastCount} at the end`);
   assert.equal(await first.count(), 0);
   await last.focus();
   for (const [key, index] of [["ArrowUp", 4998], ["ArrowDown", 4999], ["Home", 0], ["End", 4999]]) {
     await page.keyboard.press(key);
     await row(index).and(page.locator(":focus")).waitFor();
   }
-  await page.keyboard.press("Enter");
+  await page.keyboard.down("Enter");
+  await page.locator('[data-action="clear-editor-row-selection"]:focus').waitFor();
+  await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
   const title = page.locator('#app-panel [data-row-editor-column-name="title"] [data-row-editor-value-source]');
   assert.equal(await title.inputValue(), "Note 1");
   await title.fill("Unsaved edit");
@@ -925,7 +931,7 @@ test("virtual SQL results restore the edited row and export every sorted row", a
   await last.waitFor({ state: "detached" });
   await scroller.locator('[data-action="sort-editor-results-column"][data-column-name="id"]').click();
   await first.getByText("Note 1", { exact: true }).waitFor();
-  assert.ok(await rows.count() < 200);
+  assert.ok(await rows.count() < 50);
   const ids = Array.from({ length: 5000 }, (_, i) => i + 1);
   await page.locator('[data-action="open-query-export-modal"]').click();
   await checkExportSource(page, "displayed");
@@ -940,6 +946,30 @@ test("virtual SQL results restore the edited row and export every sorted row", a
   ]);
   assert.equal(fs.readFileSync(await download.path(), "utf8"), ids.map(id => `"${id}"`).join(","));
   assert.deepEqual(posts, []);
+});
+
+test("virtual SQL results refresh an edited row outside the initial window", async t => {
+  const { page, sample } = await openQueryResults(t, `
+    WITH RECURSIVE seq(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM seq WHERE id < 250)
+    INSERT INTO notes (id, title) SELECT id, 'Note ' || id FROM seq;
+    SELECT id, title FROM notes ORDER BY id;
+  `);
+  const scroller = page.locator("[data-virtual-results]");
+  await scroller.evaluate(node => { node.scrollTop = node.scrollHeight; });
+  const last = scroller.locator('[data-result-row][data-row-index="249"]');
+  await last.click();
+  await last.locator('td').first().waitFor();
+  assert.equal(await last.getAttribute("aria-current"), "true");
+  await page.locator('#app-panel [data-row-editor-column-name="title"] [data-row-editor-value-source]').fill("Changed");
+  await page.locator('button[form="save-editor-row-panel-form"]').click();
+  await page.locator('[data-form="apply-row-update-preview"] button[type="submit"]').click();
+  await last.getByText("Changed", { exact: true }).waitFor();
+  assert.equal(committedTitles(sample).at(-1), "Changed");
+  await scroller.evaluate(node => { node.scrollTop = 0; });
+  await scroller.locator('[data-result-row][data-row-index="0"]').waitFor();
+  await last.waitFor({ state: "detached" });
+  await scroller.evaluate(node => { node.scrollTop = node.scrollHeight; });
+  await last.getByText("Changed", { exact: true }).waitFor();
 });
 
 test("virtual read-only results wrap long values and keep the next row visible on keyboard navigation", async t => {

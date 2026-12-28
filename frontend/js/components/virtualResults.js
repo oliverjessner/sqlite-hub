@@ -95,7 +95,7 @@ export function mountVirtualResults(view, editor, previous) {
         return scroll.scrollTop > 0 && scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 2;
     }
 
-    function update(top = scroll.scrollTop, bottom = atBottom(), remeasure = false) {
+    function update(top = scroll.scrollTop, bottom = atBottom(), remeasure = false, focus = focusedIndex()) {
         const available = availableHeight();
         if (width !== table.offsetWidth) {
             // Wrapping changed. Keep the same logical row at the top.
@@ -110,7 +110,6 @@ export function mountVirtualResults(view, editor, previous) {
         const anchor = heights.indexAt(top);
         const first = Math.max(0, anchor - BUFFER);
         const end = Math.min(rows.length, heights.indexAt(top + available) + 1 + BUFFER);
-        const focus = focusedIndex();
         const pinned = focus !== null && (focus < first || focus >= end) ? focus : null;
         const nextRange = [first, end, pinned].join('/');
         const changed = range !== nextRange;
@@ -176,8 +175,11 @@ export function mountVirtualResults(view, editor, previous) {
     body.addEventListener('keydown', onKeyDown);
     body.addEventListener('focusin', syncSelection);
     body.addEventListener('focusout', schedule);
-    update(saved ? heights.offset(saved.index) + saved.inset : 0, saved?.bottom ?? false);
-    if (saved?.focus != null) focusRow(saved.focus);
+    // A rerender can follow a manual scroll far away from the focused row.
+    // Restore both independently and never transfer focus to a different record.
+    const restoreFocus = saved?.revision === revision ? saved?.focus ?? null : null;
+    update(saved ? heights.offset(saved.index) + saved.inset : 0, saved?.bottom ?? false, false, restoreFocus);
+    nodes.get(restoreFocus)?.focus({ preventScroll: true });
 
     return {
         get selectedIndex() { return selected; },

@@ -882,6 +882,7 @@
 [data-result-row] td {
     border-bottom: 1px solid color-mix(in srgb, var(--color-outline-variant) 5%, transparent);
     overflow-wrap: anywhere;
+    white-space: normal;
 }
 
 [data-result-spacer] td {
