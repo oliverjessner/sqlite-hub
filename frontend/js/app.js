@@ -10,6 +10,7 @@ import { protectDraftOnEscape } from './components/draftEscape.js';
 import { renderQueryHistoryDetail } from './components/queryHistoryDetail.js';
 import { renderQueryHistoryListItem } from './components/queryHistoryPanel.js';
 import { mountVirtualResults } from './components/virtualResults.js';
+import { mountVirtualSheets } from './components/virtualSheets.js';
 import { handleSidebarGroupKeydown, renderSidebar, toggleSidebarGroup } from './components/sidebar.js';
 import { renderStatusBar } from './components/statusBar.js';
 import {
@@ -367,6 +368,7 @@ let lastRenderedSidebarMarkup = '';
 let lastRenderedStatusBarMarkup = '';
 let lastRenderedMainMarkup = '';
 let virtualResults = null;
+let virtualSheets = null;
 let resultPosition = null;
 let lastRenderedPanelMarkup = '';
 let lastRenderedModalMarkup = '';
@@ -803,7 +805,7 @@ function syncDataSidebarActiveTable(state) {
 function renderDataMainIntoScratch(state) {
     const scratch = document.createElement('div');
 
-    replaceChildrenFromRenderedMarkup(scratch, renderDataView(state).main);
+    replaceChildrenFromRenderedMarkup(scratch, renderDataView(state, { deferSheetRows: true }).main);
     return scratch;
 }
 
@@ -846,7 +848,8 @@ function patchDataMainUi(state, { tableHorizontalScrollState = null } = {}) {
         return false;
     }
 
-    if (state.dataBrowser.mode === 'sheets' && patchDataGridCells(currentWorkspace, nextWorkspace)) {
+    if (state.dataBrowser.mode === 'sheets' && !nextWorkspace.querySelector('[data-virtual-sheets]') &&
+        patchDataGridCells(currentWorkspace, nextWorkspace)) {
         return syncDataSidebarActiveTable(state);
     }
     const oldScroll = currentWorkspace.querySelector('[data-table-horizontal-scroll]');
@@ -1540,7 +1543,7 @@ function resolveView(state) {
         case 'textToStruct':
             return renderTextToStructView(state);
         case 'data':
-            return renderDataView(state);
+            return renderDataView(state, { deferSheetRows: true });
         case 'editor':
             return renderEditorView(state, { isResultsRoute: false });
         case 'editorResults':
@@ -1936,6 +1939,9 @@ function renderApp(state, change) {
     const statusBarChanged = statusBarMarkup !== lastRenderedStatusBarMarkup;
     const mainChanged = main !== lastRenderedMainMarkup;
     if (!mainChanged) virtualResults?.select(state.editor.selectedRowIndex);
+    if (!mainChanged) virtualSheets?.sync(state);
+    const sheetPosition = mainChanged ? virtualSheets?.destroy() : null;
+    if (mainChanged) virtualSheets = null;
     if (!state.editor.result) resultPosition = null;
     const panelChanged = panel !== lastRenderedPanelMarkup;
     const modalChanged = modalMarkup !== lastRenderedModalMarkup;
@@ -2126,6 +2132,11 @@ function renderApp(state, change) {
         else if (resultPosition) resultPosition.focus = null;
         shellRefs.view.querySelector('[data-action="select-editor-query-tab"][aria-selected="true"]')
             ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+
+    if (mainChanged && state.route.name === 'data' && state.dataBrowser.mode === 'sheets') {
+        const scroll = shellRefs.view.querySelector('[data-virtual-sheets]');
+        if (scroll) virtualSheets = mountVirtualSheets(scroll, state, loadMoreDataSheets, sheetPosition);
     }
 
     const modalFocused = modalChanged && !countsPatched && modalFocus.render(modalMarkup);
@@ -3073,17 +3084,20 @@ async function submitCopyColumnModal(formData) {
 
 function getDataCellFocusRestorer(target) {
     const before = getState();
-    const { rowIndex, columnName } = target.closest('[data-sheet-cell]').dataset;
-    const identity = before.dataBrowser.table?.rows[rowIndex]?.__identity;
+    const { columnName } = target.closest('[data-sheet-cell]').dataset;
+    const identity = before.dataBrowser.editingCell?.identity;
     return () => {
         const current = getState();
         if (current.route.path !== before.route.path || current.dataBrowser.page !== before.dataBrowser.page ||
             current.dataBrowser.selectedTable !== before.dataBrowser.selectedTable ||
             current.dataBrowser.mode !== 'sheets' || current.connections.active?.id !== before.connections.active?.id) return;
-        if (current.dataBrowser.editingCell) return focusDataCellEditor(shellRefs.view);
-        const index = before.dataBrowser.table?.filter || before.dataBrowser.table?.sort?.column
-            ? findDataBrowserRowIndexByIdentity(current.dataBrowser.table?.rows, identity)
-            : rowIndex;
+        if (current.dataBrowser.editingCell) {
+            virtualSheets?.reveal(current.dataBrowser.editingCell.rowIndex);
+            return focusDataCellEditor(shellRefs.view);
+        }
+        const table = current.dataBrowser.table;
+        const local = findDataBrowserRowIndexByIdentity(table?.rows, identity);
+        const index = local >= 0 ? (table.offset ?? 0) + local : -1;
         const cell = shellRefs.view.querySelector(
             `[data-sheet-cell][data-row-index="${index}"][data-column-name="${CSS.escape(columnName)}"]`,
         );
@@ -4816,12 +4830,6 @@ document.addEventListener(
     'scroll',
     event => {
         const target = event.target;
-
-        if (target instanceof HTMLElement && target.hasAttribute('data-sheets-infinite-scroll')) {
-            const remaining = target.scrollHeight - target.scrollTop - target.clientHeight;
-            if (remaining <= 240) void loadMoreDataSheets();
-            return;
-        }
 
         if (!(target instanceof HTMLTextAreaElement)) {
             return;

@@ -9,6 +9,7 @@ import { escapeHtml, formatCellValue, formatNumber, isBlobPreview, truncateMiddl
 import { detectEmailValue } from '../utils/emailPreview.js';
 import { compactPathForDisplay, detectFilePathValue } from '../utils/filePathPreview.js';
 import { dataConnectionMismatch } from '../router.js';
+import { SHEET_BATCH_SIZE } from '../utils/sheetRows.js';
 
 function getSelectedRow(state) {
     if (state.dataBrowser.selectedRow) {
@@ -544,44 +545,13 @@ export function browsePagination(browser) {
     };
 }
 
-function renderTableSurface(state) {
+export function dataGridDefinition(state) {
     const table = state.dataBrowser.table;
-
-    if (state.dataBrowser.tableLoading && !table) {
-        return `
-      <div class="flex flex-1 items-center justify-center">
-        <div class="text-center text-on-surface-variant/40">
-          <span class="material-symbols-outlined mb-3 text-4xl">progress_activity</span>
-          <p class="font-mono text-[10px] uppercase tracking-[0.22em]">LOADING_TABLE_DATA</p>
-        </div>
-      </div>
-    `;
-    }
-
-    if (!table) {
-        return `
-      <div class="flex flex-1 items-center justify-center px-8 text-center">
-        <div>
-          <div class="text-[10px] font-bold uppercase tracking-[0.2em] text-primary-container">
-            Full Table
-          </div>
-          <p class="mt-3 text-sm text-on-surface-variant/55">
-            Select a table to browse and edit its rows.
-          </p>
-        </div>
-      </div>
-    `;
-    }
-
     const sheetsMode = state.dataBrowser.mode === 'sheets';
     const sheetSchemaDisabled = Boolean(
         state.connections.active?.readOnly || table.isShadow || state.dataBrowser.sheetSchemaChanging,
     );
-    const activeColumn = getActiveFilterColumn(table, state);
-    const indexedRows = (table.rows ?? []).map((row, index) => ({
-        row,
-        index,
-    }));
+    const virtual = sheetsMode && table.rowCount > SHEET_BATCH_SIZE;
     // The requested order may still be loading. Describe the rows currently on screen.
     const sortColumn = table.sort?.column;
     const sortDirection = table.sort?.direction;
@@ -659,7 +629,7 @@ function renderTableSurface(state) {
         },
         };
     });
-    const rowOffset = table.offset ?? 0;
+    const numberWidth = virtual ? Math.max(44, 18 + formatNumber(table.rowCount).length * 8) : 44;
     const columns =
         sheetsMode
             ? [
@@ -667,57 +637,97 @@ function renderTableSurface(state) {
                       key: '__sheetRowNumber',
                       label: '#',
                       colAttrs: 'data-data-sheet-row-number-col',
-                      colStyle: 'width:44px',
+                      colStyle: `width:${numberWidth}px`,
                       headerClassName:
                           'data-sheet-row-number border-b border-r border-primary-container/20 px-3 py-3 text-center text-[10px] font-bold text-on-surface-variant/45',
                       cellClassName:
                           'data-sheet-row-number border-r border-outline-variant/15 px-3 py-2 text-center text-[10px] text-on-surface-variant/45',
-                      render: (_row, index) => escapeHtml(formatNumber(rowOffset + index + 1)),
+                      render: (_row, index) => escapeHtml(formatNumber(index + 1)),
                   },
                   ...dataColumns,
               ]
             : dataColumns;
-    const { page, pageText, rowsText, hasNext } = browsePagination(state.dataBrowser);
-    const pageSizes = Object.freeze([25, 50, 100, 250]);
-    const hasActiveFilter = Boolean(table.filter);
     const sheetTableWidth = sheetsMode
-        ? 44 + (table.columns ?? []).reduce(
+        ? numberWidth + (table.columns ?? []).reduce(
               (total, columnName) => total + Number(state.dataBrowser.sheetColumnWidths?.[columnName] ?? 192),
               0,
           )
         : 0;
     const selectedIndex = state.dataBrowser.selectedRowIndex;
-    const tabStop = indexedRows[selectedIndex] ? selectedIndex : 0;
-    const gridMarkup = renderDataGrid({
+    const tabStop = table.rows?.[selectedIndex] ? selectedIndex : 0;
+    return {
         columns,
-        rows: indexedRows.map(({ row }) => row),
+        rowOffset: sheetsMode ? table.offset ?? 0 : 0,
+        rowCount: virtual ? table.rowCount + 1 : null,
         tableClass: `data-table data-browser-grid min-w-full text-left font-mono text-xs ${
             state.dataBrowser.mode === 'sheets' ? 'data-sheet-grid' : ''
         }`,
         tableStyle: sheetsMode ? `width:${sheetTableWidth}px;min-width:100%` : '',
         theadClass: 'bg-surface-container-highest',
         tbodyClass: 'divide-y divide-outline-variant/5',
-        getRowClass: (_, rowIndexOnPage) => {
-            const rowIndex = indexedRows[rowIndexOnPage]?.index ?? rowIndexOnPage;
-
+        getRowClass: (_, rowIndex) => {
             return [
                 'data-browser-row',
-                rowIndexOnPage % 2 === 0 ? 'data-browser-row--even' : 'data-browser-row--odd',
+                rowIndex % 2 === 0 ? 'data-browser-row--even' : 'data-browser-row--odd',
                 state.dataBrowser.selectedRowIndex === rowIndex ? 'is-selected' : '',
                 sheetsMode || state.dataBrowser.tableLoading ? '' : 'cursor-pointer transition-colors',
             ]
                 .filter(Boolean)
                 .join(' ');
         },
-        getRowAttrs: (_, rowIndexOnPage) => {
-            const rowIndex = indexedRows[rowIndexOnPage]?.index ?? rowIndexOnPage;
-
+        getRowAttrs: (_, rowIndex) => {
+            if (virtual) return `data-sheet-row data-row-index="${rowIndex}" aria-rowindex="${rowIndex + 2}"`;
             if (sheetsMode) return '';
             if (state.dataBrowser.tableLoading) return 'aria-disabled="true"';
             return `data-action="select-data-row" data-row-index="${rowIndex}" tabindex="${rowIndex === tabStop ? 0 : -1}"
                     aria-describedby="browse-row-keys" aria-controls="app-panel"`;
         },
-    });
+    };
+}
+
+function renderTableSurface(state, deferSheetRows) {
+    const table = state.dataBrowser.table;
+
+    if (state.dataBrowser.tableLoading && !table) {
+        return `
+      <div class="flex flex-1 items-center justify-center">
+        <div class="text-center text-on-surface-variant/40">
+          <span class="material-symbols-outlined mb-3 text-4xl">progress_activity</span>
+          <p class="font-mono text-[10px] uppercase tracking-[0.22em]">LOADING_TABLE_DATA</p>
+        </div>
+      </div>
+    `;
+    }
+
+    if (!table) {
+        return `
+      <div class="flex flex-1 items-center justify-center px-8 text-center">
+        <div>
+          <div class="text-[10px] font-bold uppercase tracking-[0.2em] text-primary-container">
+            Full Table
+          </div>
+          <p class="mt-3 text-sm text-on-surface-variant/55">
+            Select a table to browse and edit its rows.
+          </p>
+        </div>
+      </div>
+    `;
+    }
+
+    const sheetsMode = state.dataBrowser.mode === 'sheets';
+    const sheetSchemaDisabled = Boolean(
+        state.connections.active?.readOnly || table.isShadow || state.dataBrowser.sheetSchemaChanging,
+    );
+    const activeColumn = getActiveFilterColumn(table, state);
+    const rowOffset = table.offset ?? 0;
+    const { page, pageText, rowsText, hasNext } = browsePagination(state.dataBrowser);
+    const pageSizes = Object.freeze([25, 50, 100, 250]);
+    const hasActiveFilter = Boolean(table.filter);
+    const grid = dataGridDefinition(state);
+    const virtual = grid.rowCount != null;
+    const deferred = virtual && deferSheetRows;
+    const rows = table.rows ?? [];
+    const gridMarkup = renderDataGrid({ ...grid, rows: deferred ? [] : virtual ? rows.slice(0, 24) : rows });
     const emptyMarkup = !table.rows?.length
         ? [
               '<div class="flex min-h-[180px] items-center justify-center border-t border-outline-variant/10">',
@@ -746,15 +756,18 @@ function renderTableSurface(state) {
             ].join(''),
         )
         .join('');
-    const sheetsLoadState = sheetsMode && state.dataBrowser.sheetsLoadingMore
+    const sheetsLoadState = deferred
+        ? '<div data-sheet-status role="status" hidden><span>Loading rows…</span><button class="standard-button" type="button" hidden>Retry loading rows</button></div>'
+        : sheetsMode && state.dataBrowser.sheetsLoadingMore
         ? '<div class="flex items-center justify-center gap-2 border-t border-outline-variant/10 px-6 py-4 font-mono text-[10px] uppercase tracking-[0.16em] text-on-surface-variant/55" data-sheets-loading-more><span class="material-symbols-outlined animate-spin text-sm">progress_activity</span>Loading rows</div>'
         : '';
-    const addSheetRowMarkup = sheetsMode && !state.dataBrowser.sheetsHasMore
+    const addSheetRowMarkup = sheetsMode && (deferred || !state.dataBrowser.sheetsHasMore)
         ? [
               '<button class="data-sheet-add-row" data-action="insert-data-sheet-row" type="button" ',
+              deferred ? 'hidden ' : '',
               !table.filter && !table.sort?.column ? 'data-append-row ' : '',
               sheetSchemaDisabled || state.dataBrowser.sheetInsertingRow || state.dataBrowser.loading ||
-                  state.dataBrowser.tableLoading || state.dataBrowser.savingCell || state.dataBrowser.selectedTable !== table.name
+                  state.dataBrowser.tableLoading || (!deferred && state.dataBrowser.savingCell) || state.dataBrowser.selectedTable !== table.name
                   ? 'disabled aria-disabled="true"' : '',
               '><span class="material-symbols-outlined text-base">add</span>',
               state.dataBrowser.sheetInsertingRow ? 'Adding row...' : 'Add row',
@@ -797,6 +810,7 @@ function renderTableSurface(state) {
         '<div class="custom-scrollbar flex-1 overflow-auto" data-table-horizontal-scroll ',
         !sheetsMode && state.dataBrowser.tableLoading ? 'aria-busy="true" ' : '',
         sheetsMode ? 'data-sheets-infinite-scroll tabindex="-1" ' : '',
+        virtual ? 'data-virtual-sheets ' : '',
         'data-table-scroll-key="data:',
         escapeHtml(table.name),
         '">',
@@ -975,7 +989,7 @@ function renderConnectionChoice(state) {
     };
 }
 
-export function renderDataView(state) {
+export function renderDataView(state, { deferSheetRows = false } = {}) {
     if (dataConnectionMismatch(state.route, state.connections?.active)) return renderConnectionChoice(state);
     const tablesVisible = state.dataBrowser.tablesVisible !== false;
     const { compact } = state.dataBrowser;
@@ -1013,7 +1027,7 @@ export function renderDataView(state) {
           <section class="flex min-h-0 flex-col overflow-hidden" data-data-workspace ${chooserOpen ? 'inert' : ''}>
             ${renderWorkspaceHeader(state)}
             ${chooserOpen ? '' : renderWorkspaceError(state)}
-            ${renderTableSurface(state)}
+            ${renderTableSurface(state, deferSheetRows)}
           </section>
         </div>
       </section>

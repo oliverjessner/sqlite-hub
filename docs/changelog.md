@@ -1,5 +1,6 @@
 # v4.0.0
 
+- **Sheets** now jumps directly to distant rows, renders the visible area and keeps up to five 100-row pages in memory. Scrolling away from an edit preserves the draft and its row identity. Filtered and sorted sheets use the same scrolling behavior.
 - The **SQL Editor** renders large results as you scroll. Sort, copy a column or export displayed rows across the entire loaded result. Use ↑, ↓, Home and End to navigate, Enter to edit an editable row and Escape to return to it.
 - **Browse** searches after a 200 ms pause or immediately on Enter. Changing the search stops the previous SQLite read. Matching rows appear first, with totals following in the background.
 - Fixed a server crash during SQL execution under `npm run dev`. Node's file watcher can no longer interfere with SQL requests, Overview checks or Table Advisor results.

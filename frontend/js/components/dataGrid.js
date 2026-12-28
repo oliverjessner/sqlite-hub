@@ -16,6 +16,7 @@ export function renderDataGrid({
   tableClass = "",
   tableStyle = "",
   rowCount = null,
+  rowOffset = 0,
   theadClass = "",
   headerRowClass = "",
   tbodyClass = "",
@@ -43,7 +44,7 @@ export function renderDataGrid({
         </tr>
       </thead>
       <tbody class="${tbodyClass}">
-        ${rows.map((row, index) => renderDataGridRow(grid, row, index)).join("")}
+        ${rows.map((row, index) => renderDataGridRow(grid, row, rowOffset + index)).join("")}
       </tbody>
     </table>
   `;

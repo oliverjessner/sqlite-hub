@@ -990,7 +990,19 @@ test('a direct Sheets URL opens Sheets and browser history reloads each mode-spe
   assert.equal(requests.length, count + 2);
 });
 
-test('Sheets appends 100-row batches until every row is loaded and renders no pagination', async t => {
+test('Sheets still renders a complete 100-row table without virtualization', async t => {
+  const { store, db } = await fixture(t);
+  const insert = db.prepare('INSERT INTO items(name) VALUES(?)');
+  for (let i = 0; i < 98; i++) insert.run(`Small ${i}`);
+  await store.setRoute({ name: 'data', path: '/sheets', params: { tableName: 'items', mode: 'sheets' } });
+  const { renderDataView } = await import(moduleUrl('views/data.js'));
+  const html = renderDataView(store.getState()).main;
+  assert.doesNotMatch(html, /data-virtual-sheets/);
+  assert.match(html, /data-sheet-row-number[^>]*>\s*100\s*</);
+  assert.match(html, /data-sheet-cell data-row-index="99" data-column-name="name"/);
+});
+
+test('Sheets fetches 100-row batches but only renders the initial window without pagination', async t => {
   const { store, db, requests } = await fixture(t);
   const insert = db.prepare('INSERT INTO items(name,score) VALUES(?,?)');
   for (let i = 0; i < 203; i++) insert.run(`Infinite ${i}`, i);
@@ -1005,6 +1017,11 @@ test('Sheets appends 100-row batches until every row is loaded and renders no pa
   assert.match(requests.at(-1).url, /offset=0/);
   let html = renderDataView(state).main;
   assert.match(html, /data-sheets-infinite-scroll/);
+  assert.match(html, /data-virtual-sheets/);
+  assert.match(html, /aria-rowcount="206"/);
+  assert.match(html, /data-sheet-row-number[^>]*>\s*1\s*</);
+  const cells = html.match(/<td[^>]*data-sheet-cell[^>]*data-column-name="name"/g) ?? [];
+  assert.ok(cells.length > 0 && cells.length < 100);
   assert.doesNotMatch(html, /data-action="set-data-page"/);
   assert.doesNotMatch(html, /data-action="set-data-page-size"/);
 
@@ -1014,7 +1031,9 @@ test('Sheets appends 100-row batches until every row is loaded and renders no pa
   assert.equal(state.dataBrowser.sheetsHasMore, true);
   assert.match(requests.at(-1).url, /offset=100/);
   html = renderDataView(state).main;
-  assert.match(html, /data-sheet-row-number[^>]*>\s*200\s*</);
+  assert.equal(state.dataBrowser.table.rows[199].id, 200);
+  assert.match(html, /aria-rowcount="206"/);
+  assert.doesNotMatch(html, /data-sheet-row-number[^>]*>\s*200\s*</);
 
   assert.equal(await store.loadMoreDataSheets(), true);
   state = store.getState();
@@ -1024,6 +1043,151 @@ test('Sheets appends 100-row batches until every row is loaded and renders no pa
   const count = requests.length;
   assert.equal(await store.loadMoreDataSheets(), false);
   assert.equal(requests.length, count);
+});
+
+async function largeSheet(t, { filtered = false } = {}) {
+  const context = await fixture(t);
+  const { db, store } = context;
+  db.exec(`WITH RECURSIVE seq(id) AS (SELECT 3 UNION ALL SELECT id + 1 FROM seq WHERE id < 1007)
+    INSERT INTO items(id, name, score, payload)
+    SELECT id, CASE WHEN id % 5 = 0 THEN 'Other ' ELSE 'Match ' END || id, id, x'01' FROM seq`);
+  if (filtered) {
+    await store.setDataSearchColumn('name');
+    await store.setDataSearchQuery('Match');
+    await store.sortDataTableByColumn('id');
+    await store.sortDataTableByColumn('id');
+  }
+  await store.setRoute({ name: 'data', path: '/sheets', params: { tableName: 'items', mode: 'sheets' } });
+  return { ...context, browser: () => store.getState().dataBrowser };
+}
+
+test('Sheets evicts old pages, fetches backwards and jumps from the last partial batch to the first', async t => {
+  const { store, browser, requests } = await largeSheet(t);
+  const { renderDataView } = await import(moduleUrl('views/data.js'));
+  async function load(index, expectedOffset) {
+    const before = requests.length;
+    assert.equal(await store.loadMoreDataSheets(index), true);
+    assert.equal(requests.length, before + 1);
+    const params = new URL(requests.at(-1).url, 'http://test').searchParams;
+    assert.equal(params.get('limit'), '100');
+    assert.equal(params.get('offset'), String(expectedOffset));
+    const { rows, offset, rowCount } = browser().table;
+    assert.equal(rowCount, 1007);
+    assert.ok(rows.length <= 500);
+    assert.deepEqual(rows.map(row => row.id), Array.from({ length: rows.length }, (_, i) => offset + i + 1));
+    assert.equal(rows[expectedOffset - offset].id, expectedOffset + 1);
+  }
+  for (let offset = 100; offset <= 600; offset += 100) await load(undefined, offset);
+  const first = browser().table.offset;
+  assert.ok(first > 0);
+  await load(first - 1, first - 100);
+  await load(1006, 1000);
+  assert.equal(browser().sheetsHasMore, false);
+  assert.equal(browser().table.rows.at(-1).id, 1007);
+  const html = renderDataView(store.getState()).main;
+  assert.match(html, /aria-rowcount="1008"/);
+  assert.match(html, /data-sheet-row-number[^>]*>\s*1,?001\s*</);
+  assert.match(html, /data-sheet-cell data-row-index="1000" data-column-name="name"/);
+  await load(0, 0);
+  assert.equal(browser().sheetsHasMore, true);
+  assert.equal(browser().table.offset, 0);
+});
+
+test('Sheets preserves the filter and descending sort on jumps and edits by absolute index', async t => {
+  const { store, browser, db, requests } = await largeSheet(t, { filtered: true });
+  const ids = db.prepare("SELECT id FROM items WHERE name LIKE '%Match%' ORDER BY id DESC").pluck().all();
+  for (const index of [725, 125]) {
+    assert.equal(await store.loadMoreDataSheets(index), true);
+    const params = new URL(requests.at(-1).url, 'http://test').searchParams;
+    assert.equal(params.get('filterColumn'), 'name');
+    assert.equal(params.get('filterValue'), 'Match');
+    assert.equal(params.get('sortColumn'), 'id');
+    assert.equal(params.get('sortDirection'), 'desc');
+    const { rows, offset, rowCount } = browser().table;
+    assert.equal(rowCount, ids.length);
+    assert.deepEqual(rows.map(row => row.id), ids.slice(offset, offset + rows.length));
+    assert.equal(rows[index - offset].id, ids[index]);
+  }
+  assert.equal(store.startDataCellEdit(125, 'name'), true);
+  assert.equal(browser().editingCell.rowIndex, 125);
+  assert.equal(browser().editingCell.identity.values.id, ids[125]);
+  store.updateDataCellDraft('Match edited');
+  assert.equal(await store.commitDataCellEdit(1), true);
+  const { table, editingCell } = browser();
+  assert.equal(table.rows[125 - table.offset].name, 'Match edited');
+  assert.equal(editingCell.columnName, 'score');
+  assert.equal(editingCell.rowIndex, 125);
+  assert.equal(editingCell.identity.values.id, ids[125]);
+});
+
+test('Sheets retains an evicted draft and an in-flight save without changing the new window', async t => {
+  const { store, browser, db, setGate } = await largeSheet(t);
+  assert.equal(store.startDataCellEdit(0, 'name'), true);
+  store.updateDataCellDraft('Offscreen');
+  assert.equal(await store.loadMoreDataSheets(725), true);
+  assert.ok(browser().table.offset > 0);
+  assert.equal(store.startDataCellEdit(725, 'name'), false);
+  assert.equal(browser().editingCell.value, 'Offscreen');
+  assert.equal(browser().editingCell.identity.values.id, 1);
+  const visible = browser().table.rows;
+  assert.equal(await store.commitDataCellEdit(), true);
+  assert.deepEqual(browser().table.rows, visible);
+  assert.equal(db.prepare('SELECT name FROM items WHERE id = 1').pluck().get(), 'Offscreen');
+
+  assert.equal(store.startDataCellEdit(725, 'score'), true);
+  const gate = Promise.withResolvers();
+  setGate(gate.promise);
+  const saving = store.commitDataCellEdit(0, { setNull: true });
+  assert.equal(browser().savingCell.rowIndex, 725);
+  assert.equal(await store.loadMoreDataSheets(0), true);
+  assert.equal(browser().table.rows[0].name, 'Offscreen');
+  const firstPage = browser().table.rows;
+  gate.resolve();
+  assert.equal(await saving, true);
+  assert.equal(browser().editingCell, null);
+  assert.equal(browser().savingCell, null);
+  assert.deepEqual(browser().table.rows, firstPage);
+  assert.equal(await store.loadMoreDataSheets(725), true);
+  const { table } = browser();
+  assert.equal(table.rows[725 - table.offset].score, null);
+});
+
+test('Sheets Tab and Shift+Tab can cross uncached page boundaries', async t => {
+  const { store, browser } = await largeSheet(t);
+  assert.equal(store.startDataCellEdit(99, 'score'), true);
+  await key(store, 'Tab');
+  assert.equal(browser().editingCell.rowIndex, 100);
+  assert.equal(browser().editingCell.columnName, 'name');
+  store.cancelDataCellEdit();
+  await store.loadMoreDataSheets(700);
+  assert.equal(store.startDataCellEdit(700, 'name'), true);
+  await key(store, 'Tab', true);
+  assert.equal(browser().editingCell.rowIndex, 699);
+  assert.equal(browser().editingCell.columnName, 'score');
+  assert.equal(browser().editingCell.identity.values.id, 700);
+});
+
+test('Sheets shares a pending batch and ignores its late response after switching tables', async t => {
+  const { store, browser, requests } = await largeSheet(t);
+  const gate = Promise.withResolvers();
+  const fetch = global.fetch;
+  global.fetch = async (url, init) => {
+    const response = await fetch(url, init);
+    if (url.startsWith('/api/data/items?')) await gate.promise;
+    return response;
+  };
+  const before = requests.length;
+  const pending = store.loadMoreDataSheets(725);
+  const samePage = store.loadMoreDataSheets(726);
+  assert.equal(requests.length, before + 1);
+  assert.equal(browser().sheetsLoadingMore, true);
+  assert.equal(await store.selectDataTable('other_items'), true);
+  const switched = browser().table;
+  gate.resolve();
+  assert.deepEqual(await Promise.all([pending, samePage]), [false, false]);
+  assert.deepEqual(browser().table, switched);
+  assert.equal(browser().table.name, 'other_items');
+  assert.equal(browser().sheetsLoadingMore, false);
 });
 
 test('table selection keeps the route, refresh and mode changes on the same table', async t => {
