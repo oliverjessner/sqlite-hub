@@ -164,7 +164,7 @@ export function renderQueryResultsPane(
   return `
     <div class="relative flex h-full min-h-0 flex-col overflow-hidden bg-surface-container">
       ${
-        result.truncated
+        result.truncated && resultScope !== "charts"
           ? `
               <div class="border-b border-primary-container/20 bg-primary-container/10 px-4 py-2 text-xs text-on-surface">
                 Showing the first ${escapeHtml(String(result.rowLimit ?? result.rows?.length ?? 0))} rows. Refine the query or export it to process the complete result set.

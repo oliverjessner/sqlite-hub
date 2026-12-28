@@ -74,6 +74,7 @@ function createChartsRouter({ appStateStore, chartImageService, connectionManage
           data: {
             ...result,
             queryHistoryId: item.id,
+            executedAt: new Date().toISOString(),
           },
           metadata: {
             databaseKey,

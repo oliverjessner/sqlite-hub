@@ -251,6 +251,10 @@ After you change the input, schema, conversion settings or destination, **Output
 
 [![SQLite Hub charts](./frontend/assets/mockups/charts_1.webp)](./frontend/assets/mockups/charts_1.webp)
 
+Each card shows the source query and when it last ran for that chart. If the query returns more than 5,000 rows, the chart uses only the first 5,000. A yellow **Partial data** notice appears on the card and in both downloaded and published PNGs. Refine or aggregate the query to chart the full dataset.
+
+Linked charts in Documents show the latest published image. To update an older image, open the chart in Charts and let it render again.
+
 Create bar, line, pie/donut, and scatter charts from chartable `SELECT` query-history entries. Charts can be saved per query, edited, deleted, resized, reopened later, rendered from live query results, and exported as PNG. Every rendered chart is also published automatically to `/<databaseId>/chart/<chartId>.png`; the backing file is stored in `public/<databaseId>/charts/<chartId>.png` inside SQLite Hub's persistent application-state directory. Chart configuration supports compatible column selection, sorting, labels, legends, line smoothing, scatter series, and optional scatter point sizing.
 
 <p>

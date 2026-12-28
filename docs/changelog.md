@@ -1,5 +1,6 @@
 # v4.0.0
 
+- **Charts** shows the source query and last run time on each card. When SQLite Hub limits the result, a yellow **Partial data** notice also appears in PNG downloads and linked charts in **Documents**.
 - **Table Advisor** shows **Issue severity** by each finding and **Change risk** with the recommendation. Full analyses explain how each finding affects the **Table health score**.
 - **Logs** loads one page at a time from SQLite. **Load More** keeps the original time window and excludes newer entries until you refresh or apply a filter again.
 - **Backups** compares tables in key order without keeping both tables in memory. Follow the current table and row count or cancel the comparison. Large integer keys retain their exact values.

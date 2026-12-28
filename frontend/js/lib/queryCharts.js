@@ -1,3 +1,5 @@
+import { formatNumber } from "../utils/format.js";
+
 const QUERY_CHART_TYPES = ["bar", "line", "pie", "scatter"];
 const QUERY_CHART_TYPE_LABELS = {
   bar: "Bar",
@@ -238,6 +240,13 @@ export function coerceNumericChartValue(value) {
   }
 
   return null;
+}
+
+export function chartPartialDataLabel(result) {
+  if (!result?.truncated) return "";
+  const count = result.rowLimit ?? result.rows?.length;
+  if (!Number.isSafeInteger(count) || count < 1) return "Partial data";
+  return `Partial data · First ${formatNumber(count)} ${count === 1 ? "row" : "rows"}`;
 }
 
 export function analyzeQueryChartResult(result) {
