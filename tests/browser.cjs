@@ -875,6 +875,19 @@ test("displayed query CSV follows the visible sort order without re-running unch
   assert.deepEqual(posts, []);
 });
 
+async function scrollSqlResults(page, fraction) {
+  // Opening Results also refreshes Query History, which can replace the grid.
+  // Read and scroll the live element together to avoid a detached handle.
+  await page.locator(".query-history-panel").getByText("Loading query history...", { exact: true })
+    .waitFor({ state: "detached" });
+  return page.evaluate(position => {
+    const grid = document.querySelector("[data-virtual-results]");
+    const width = grid.querySelector("[data-result-row] td:last-child").offsetWidth;
+    grid.scrollTop = position * (grid.scrollHeight - grid.querySelector("thead").offsetHeight);
+    return width;
+  }, fraction);
+}
+
 test("virtual SQL results restore the edited row and export every sorted row", async t => {
   const { page, posts } = await openQueryResults(t, `
     WITH RECURSIVE seq(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM seq WHERE id < 5000)
@@ -891,7 +904,7 @@ test("virtual SQL results restore the edited row and export every sorted row", a
   assert.ok(firstCount < 50);
   assert.equal(await last.count(), 0);
 
-  await scroller.evaluate(node => { node.scrollTop = node.scrollHeight; });
+  await scrollSqlResults(page, 1);
   await last.getByText("Note 1", { exact: true }).waitFor();
   const lastCount = await rows.count();
   assert.ok(lastCount < 50);
@@ -910,7 +923,7 @@ test("virtual SQL results restore the edited row and export every sorted row", a
   assert.equal(await title.inputValue(), "Note 1");
   await title.fill("Unsaved edit");
   await last.waitFor();
-  await scroller.evaluate(node => { node.scrollTop = 0; });
+  await scrollSqlResults(page, 0);
   await first.waitFor();
   assert.equal(await last.count(), 0);
   assert.equal(await title.inputValue(), "Unsaved edit");
@@ -923,7 +936,7 @@ test("virtual SQL results restore the edited row and export every sorted row", a
   await last.getByText("Note 1", { exact: true }).waitFor();
 
   const focusedRow = await last.elementHandle();
-  await scroller.evaluate(node => { node.scrollTop = 0; });
+  await scrollSqlResults(page, 0);
   await first.waitFor();
   assert.ok(await focusedRow.evaluate(node => node === document.activeElement));
   await page.keyboard.press("Home");
@@ -955,7 +968,7 @@ test("virtual SQL results refresh an edited row outside the initial window", asy
     SELECT id, title FROM notes ORDER BY id;
   `);
   const scroller = page.locator("[data-virtual-results]");
-  await scroller.evaluate(node => { node.scrollTop = node.scrollHeight; });
+  await scrollSqlResults(page, 1);
   const last = scroller.locator('[data-result-row][data-row-index="249"]');
   await last.click();
   await last.locator('td').first().waitFor();
@@ -965,10 +978,10 @@ test("virtual SQL results refresh an edited row outside the initial window", asy
   await page.locator('[data-form="apply-row-update-preview"] button[type="submit"]').click();
   await last.getByText("Changed", { exact: true }).waitFor();
   assert.equal(committedTitles(sample).at(-1), "Changed");
-  await scroller.evaluate(node => { node.scrollTop = 0; });
+  await scrollSqlResults(page, 0);
   await scroller.locator('[data-result-row][data-row-index="0"]').waitFor();
   await last.waitFor({ state: "detached" });
-  await scroller.evaluate(node => { node.scrollTop = node.scrollHeight; });
+  await scrollSqlResults(page, 1);
   await last.getByText("Changed", { exact: true }).waitFor();
 });
 
@@ -979,8 +992,8 @@ test("virtual read-only results wrap long values and keep the next row visible o
   `);
   const scroller = page.locator("[data-virtual-results]");
   const row = index => scroller.locator(`[data-result-row][data-row-index="${index}"]`);
-  const width = await row(0).locator("td").last().evaluate(cell => cell.offsetWidth);
-  await scroller.evaluate(node => { node.scrollTop = (node.scrollHeight - node.querySelector("thead").offsetHeight) / 2; });
+  const width = await scrollSqlResults(page, 0.5);
+  assert.ok(width > 0);
   const long = row(250);
   await long.waitFor();
   assert.equal(await long.getAttribute("data-action"), null);
