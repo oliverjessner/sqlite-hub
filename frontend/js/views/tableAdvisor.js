@@ -46,6 +46,11 @@ function renderError(error) {
     `;
 }
 
+function renderRatingBadge(label, value, className) {
+    const rating = value.charAt(0).toUpperCase() + value.slice(1);
+    return `<span class="inline-flex items-center border px-2 py-1 font-mono text-xs font-bold ${className}">${escapeHtml(`${label}: ${rating}`)}</span>`;
+}
+
 function renderSeverityBadge(severity = 'info') {
     const normalized = String(severity ?? 'info').toLowerCase();
     const className =
@@ -55,9 +60,7 @@ function renderSeverityBadge(severity = 'info') {
               ? 'border-primary-container/35 bg-primary-container/15 text-primary-container'
               : 'border-outline-variant/20 bg-surface-container-lowest text-on-surface-variant';
 
-    return `<span class="inline-flex h-6 items-center border px-2 font-mono text-[10px] font-bold uppercase tracking-[0.16em] ${className}">${escapeHtml(
-        normalized,
-    )}</span>`;
+    return renderRatingBadge('Issue severity', normalized, className);
 }
 
 function renderRiskBadge(risk = 'low') {
@@ -69,9 +72,7 @@ function renderRiskBadge(risk = 'low') {
               ? 'border-primary-container/35 text-primary-container'
               : 'border-outline-variant/20 text-on-surface-variant/70';
 
-    return `<span class="inline-flex h-6 items-center border bg-surface-container-lowest px-2 font-mono text-[10px] font-bold uppercase tracking-[0.16em] ${className}">Risk ${escapeHtml(
-        normalized,
-    )}</span>`;
+    return renderRatingBadge('Change risk', normalized, className);
 }
 
 function renderFixWarnings(warnings = [], severity = 'warning') {
@@ -181,7 +182,7 @@ function renderAnalysisControls(advisor) {
     const description = result.canAnalyze === false
         ? 'Data analysis is unavailable for this protected table.'
         : scope === 'schema'
-          ? 'These findings cover the schema only. Analyze all rows to get a score.'
+          ? 'These findings cover the schema only. Analyze all rows to see the table health score.'
           : scope === 'sample'
             ? 'Data checks cover only this sample and may miss issues in other rows.'
             : '';
@@ -229,9 +230,12 @@ function renderSummary(result) {
     return `
       <div class="grid grid-cols-1 gap-3 ${showScore ? 'md:grid-cols-3' : 'md:grid-cols-2'}">
         ${showScore ? `
-          <div class="border border-outline-variant/10 bg-surface-container-low px-4 py-3">
-            <div class="font-mono text-[10px] uppercase tracking-[0.2em] text-on-surface-variant/55">Score</div>
+          <div class="border border-outline-variant/10 bg-surface-container-low px-4 py-3" data-advisor-score>
+            <div class="font-mono text-[10px] uppercase tracking-[0.2em] text-on-surface-variant/55">Table health score</div>
             <div class="mt-2 text-3xl font-black ${getScoreClass(result.score)}">${formatNumber(result.score)}</div>
+            <p class="mt-2 text-xs leading-5 text-on-surface-variant">
+              Start at 100. Subtract 20 points per critical issue, 8 per warning and 2 per info item. Minimum 0.
+            </p>
           </div>
         ` : ''}
         <div class="border border-outline-variant/10 bg-surface-container-low px-4 py-3">
@@ -256,15 +260,8 @@ function renderIssue(issue = {}) {
 
     return `
       <article class="border border-outline-variant/10 bg-surface-container-lowest px-4 py-4">
-        <div class="flex flex-wrap items-start gap-3">
-          <div class="min-w-0">
-            <div class="flex flex-wrap items-center gap-2">
-              ${renderSeverityBadge(issue.severity)}
-              ${renderRiskBadge(issue.risk)}
-            </div>
-            <h4 class="mt-3 text-lg font-black text-on-surface">${escapeHtml(issue.title ?? 'Advisor issue')}</h4>
-          </div>
-        </div>
+        ${renderSeverityBadge(issue.severity)}
+        <h4 class="mt-3 text-lg font-black text-on-surface">${escapeHtml(issue.title ?? 'Advisor issue')}</h4>
         <div class="mt-3 grid grid-cols-1 gap-3 text-sm leading-6 text-on-surface-variant/75 lg:grid-cols-3">
           <div>
             <div class="font-mono text-[10px] uppercase tracking-[0.18em] text-on-surface-variant/45">Explanation</div>
@@ -274,9 +271,10 @@ function renderIssue(issue = {}) {
             <div class="font-mono text-[10px] uppercase tracking-[0.18em] text-on-surface-variant/45">Evidence</div>
             <p class="mt-1">${escapeHtml(issue.evidence ?? '')}</p>
           </div>
-          <div>
+          <div data-advisor-recommendation>
             <div class="font-mono text-[10px] uppercase tracking-[0.18em] text-on-surface-variant/45">Recommendation</div>
             <p class="mt-1">${escapeHtml(issue.recommendation ?? '')}</p>
+            <div class="mt-2">${renderRiskBadge(issue.risk)}</div>
           </div>
         </div>
         ${renderFixWarnings(issue.warnings ?? [], issue.severity)}
