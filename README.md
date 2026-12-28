@@ -324,6 +324,8 @@ The safety dialog shows the age and creation date of the most recent verified ba
 
 Before a restore, **Preview changes** compares the current committed database with the selected backup. Rows listed as removed would be lost on restore. The preview excludes skipped tables from row counts, but restoring replaces those tables too. **Back to restore** or Escape returns to the safety dialog without changing the database. You can then create a safety backup and continue, continue without creating one, or cancel.
 
+If a saved connection now points to a different file, the dialog shows both paths. Switching databases while the dialog is open invalidates the restore request. Closing the dialog while a safety backup is being created lets that backup finish and cancels the follow-up action.
+
 <p>
   <a href="./frontend/assets/mockups/backups_3_create_backup_modal.webp"><img src="./frontend/assets/mockups/backups_3_create_backup_modal.webp" alt="SQLite Hub create backup modal" width="49%"></a>
   <a href="./frontend/assets/mockups/backups_4_edit_backup_modal.webp"><img src="./frontend/assets/mockups/backups_4_edit_backup_modal.webp" alt="SQLite Hub edit backup modal" width="49%"></a>

@@ -851,11 +851,20 @@ function renderBackupSafetyForm(modal) {
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="min-w-0">
             <div class="break-words font-bold text-on-surface">${escapeHtml(modal.backupName)}</div>
-            <div class="text-xs text-on-surface-variant">Created ${escapeHtml(formatDateTime(modal.backupCreatedAt))}</div>
+            ${modal.latestVerifiedBackup?.id === modal.backupId ? '' : `
+              <div class="text-xs text-on-surface-variant">Created ${escapeHtml(formatDateTime(modal.backupCreatedAt))}</div>
+            `}
           </div>
           <button class="standard-button" data-action="preview-restore-backup" type="button"
                   ${modal.fromPreview ? 'autofocus' : ''} ${modal.submitting ? 'disabled' : ''}>Preview changes</button>
         </div>
+        ${modal.backupSourcePath && modal.backupSourcePath !== modal.restoreTargetPath ? `
+          <p role="alert" class="break-words text-sm text-error">
+            This backup was created from a different file.
+            Restoring it will replace <strong>${escapeHtml(modal.restoreTargetPath)}</strong>
+            with data from <strong>${escapeHtml(modal.backupSourcePath)}</strong>.
+          </p>
+        ` : ''}
       ` : ''}
       ${renderBackupAge(modal)}
       <div class="border border-outline-variant/10 bg-surface-container-lowest px-4 py-3">

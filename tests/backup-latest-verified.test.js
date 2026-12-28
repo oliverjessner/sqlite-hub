@@ -33,7 +33,7 @@ async function fixture(t) {
     assert.equal(response.status, status);
     return response.json();
   }
-  return { active, root, record, query, get, backupService, connectionManager };
+  return { active, root, record, query, get, backupService, connectionManager, url };
 }
 
 test("latest verified backup requires an explicit active database and never falls back to another", async t => {
@@ -75,6 +75,29 @@ test("latest verified backup uses creation time and skips unusable candidates wi
   fs.unlinkSync(older.path);
   assert.equal((await get()).data, null);
   assert.equal(verify.mock.callCount(), 0);
+});
+
+test("a dialog opened for a previous file cannot preview or overwrite the new file under the same ID", async t => {
+  const { active, root, record, connectionManager, get, url } = await fixture(t);
+  const original = record("original");
+  const { metadata } = await (await fetch(url + "/api/connections/active")).json();
+  assert.equal(metadata.sessionId, connectionManager.activeSession.id);
+  const filePath = path.join(root, "replacement.db");
+  fs.copyFileSync(active.path, filePath);
+  connectionManager.updateRecentConnection(active.id, { filePath });
+  assert.notEqual(connectionManager.activeSession.id, metadata.sessionId);
+  assert.equal(connectionManager.getActiveConnection().id, active.id);
+  assert.equal((await get()).data, null);
+  for (const [method, suffix] of [
+    ["GET", "/latest-verified?connectionId=" + active.id], ["GET", "/" + original.id + "/diff"],
+    ["POST", ""], ["POST", "/" + original.id + "/restore"],
+  ]) {
+    const response = await fetch(url + "/api/backups" + suffix, {
+      method, headers: { "X-Database-Session": metadata.sessionId },
+    });
+    assert.equal(response.status, 409);
+    assert.equal((await response.json()).error.code, "BACKUP_DATABASE_CHANGED");
+  }
 });
 
 test("latest verified backup reports a read error instead of claiming there is no backup", async t => {

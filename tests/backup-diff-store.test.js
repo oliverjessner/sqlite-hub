@@ -117,6 +117,37 @@ test("SQL and import safety dialogs only show the result of their own backup che
   assert.equal(store.getState().modal, null);
 });
 
+test("closing the safety dialog during backup creation prevents the pending restore", async t => {
+  const store = await import("../frontend/js/store.js?cancel-safety");
+  const backup = { id: "original", connectionId: "local", status: "verified", fileExists: true };
+  const created = Promise.withResolvers();
+  const writes = [];
+  t.mock.method(globalThis, "fetch", async (url, { method, headers }) => {
+    if (url === "/api/connections/active") {
+      return Response.json({ success: true, data: { id: "local" }, metadata: { sessionId: "first" } });
+    }
+    if (url.startsWith("/api/connections/")) return ok([]);
+    if (method === "POST") {
+      writes.push([url, headers["X-Database-Session"]]);
+      return created.promise;
+    }
+    if (url === "/api/backups") return ok([backup]);
+    if (url.startsWith("/api/backups/latest-verified?")) return ok(null);
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  await store.refreshCurrentRoute();
+  await store.setRoute({ name: "backups", path: "/backups", params: {} });
+  store.openRestoreBackupModal(backup.id);
+  const pending = store.submitBackupSafetyChoice("create");
+  store.closeModal();
+  store.openRestoreBackupModal(backup.id);
+  created.resolve(ok({ id: "new" }));
+  assert.equal(await pending, false);
+  assert.deepEqual(writes, [["/api/backups", "first"]]);
+  assert.equal(store.getState().modal.kind, "backup-safety");
+  assert.equal(store.getState().modal.submitting, false);
+});
+
 test("leaving restore preview cancels its reader and never submits the confirmation", async t => {
   const store = await import("../frontend/js/store.js?backup-preview");
   const backup = { id: "old", connectionId: "local", status: "verified", fileExists: true, name: "Old" };

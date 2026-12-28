@@ -455,6 +455,7 @@ const state = {
     connections: {
         recent: [],
         active: null,
+        sessionId: null,
         transactionId: null,
         resolvingTransaction: false,
         tags: [],
@@ -1843,10 +1844,14 @@ async function refreshConnectionsState() {
 
         // A failed sidebar request must not leave the previous database's drafts active.
         const connectionChanged = !sameDatabase(state.connections.active, activeResponse.data);
-        if (connectionChanged) {
-            if (state.modal?.kind === 'backup-safety' && !state.modal.submitting) state.modal = null;
-            state.logs = createLogsState(state.logs.filters);
+        const sessionId = activeResponse.metadata?.sessionId ?? null;
+        if (connectionChanged || sessionId !== state.connections.sessionId) {
+            if (state.modal?.kind === 'backup-safety') state.modal = null;
             resetBackupDiff();
+        }
+        state.connections.sessionId = sessionId;
+        if (connectionChanged) {
+            state.logs = createLogsState(state.logs.filters);
             resetTableAdvisor();
             if (state.route.name === 'data') {
                 ++routeLoadVersion;
@@ -7398,6 +7403,7 @@ async function loadBackupDiff(backupId, preview) {
     try {
         const { data } = await api.getBackupDiff(backup.id, {
             connectionId: active.id,
+            sessionId: state.connections.sessionId,
             signal: controller.signal,
             onProgress(progress) {
                 if (controller !== backupDiffController) return;
@@ -7447,6 +7453,7 @@ function openBackupSafetyDialog(options) {
         kind: 'backup-safety',
         ...options,
         connectionId,
+        sessionId: state.connections.sessionId,
         backupStatus: connectionId ? 'loading' : 'error',
         latestVerifiedBackup: null,
         error: null,
@@ -7459,7 +7466,7 @@ function openBackupSafetyDialog(options) {
 
 async function loadLatestVerifiedBackup(modal) {
     try {
-        const { data } = await api.getLatestVerifiedBackup(modal.connectionId);
+        const { data } = await api.getLatestVerifiedBackup(modal.connectionId, modal.sessionId);
         modal.latestVerifiedBackup = data;
         modal.backupStatus = 'ready';
     } catch {
@@ -7482,17 +7489,19 @@ export function openRestoreBackupModal(backupId, { fromPreview = false } = {}) {
         backupId: backup.id,
         backupName: backup.name,
         backupCreatedAt: backup.createdAt,
+        backupSourcePath: backup.sourcePath,
+        restoreTargetPath: active.path,
         backupType: 'pre_restore',
         backupNameBeforeOperation: `Before restore of ${backup.name}`,
         description: 'Restoring replaces the current database file with this backup.',
     });
 }
 
-async function restoreBackupById(backupId) {
+async function restoreBackupById(backupId, sessionId) {
     state.backups.operationLoading = true;
 
     try {
-        const response = await api.restoreBackup(backupId);
+        const response = await api.restoreBackup(backupId, sessionId);
         scheduleDatabaseStatusRefresh();
         pushToast(response.message || 'Backup restored.', 'success');
         await Promise.all([refreshConnectionsState(), refreshBackupsState()]);
@@ -7509,7 +7518,7 @@ async function createSafetyBackupFromModal(modal) {
         name: modal.backupNameBeforeOperation ?? modal.backupName,
         notes: modal.notes,
         type: modal.backupType,
-    });
+    }, modal.sessionId);
 
     if (state.route.name === 'backups') {
         await refreshBackupsState();
@@ -7535,12 +7544,12 @@ export async function submitBackupSafetyChoice(choice) {
     try {
         if (choice === 'create') {
             await createSafetyBackupFromModal(modal);
+            if (state.modal !== modal) return false;
         }
 
         if (modal.operation === 'restore') {
-            await restoreBackupById(modal.backupId);
+            await restoreBackupById(modal.backupId, modal.sessionId);
         } else if (modal.operation === 'sql') {
-            if (state.modal !== modal) return false;
             closeModalInternal();
             if (modal.sqlText !== state.editor.sqlText || modal.executionVersion !== editorExecutionVersion) {
                 pushToast('The query or active database changed. Review it before running again.', 'alert');
@@ -7554,10 +7563,10 @@ export async function submitBackupSafetyChoice(choice) {
             });
         }
 
-        closeModalInternal();
+        if (state.modal === modal) closeModalInternal();
         return true;
     } catch (error) {
-        withModalError(error);
+        if (state.modal === modal) withModalError(error);
         return false;
     }
 }

@@ -173,8 +173,12 @@ test("restore preview compares the selected backup and returns to confirmation w
   db.exec("INSERT INTO notes VALUES (2, 'Only in live database')");
 
   const writes = [];
+  const sessions = [];
   await page.route(url => url.pathname.startsWith("/api/backups"), route => {
     const request = route.request();
+    if (/\/(latest-verified|diff)$/.test(new URL(request.url()).pathname)) {
+      sessions.push(request.headers()["x-database-session"]);
+    }
     if (request.method() === "GET") return route.continue();
     writes.push(`${request.method()} ${request.url()}`);
     return route.abort();
@@ -213,6 +217,7 @@ test("restore preview compares the selected backup and returns to confirmation w
   await safety.locator('[data-action="backup-safety-cancel"]').click();
   await safety.waitFor({ state: "hidden" });
   assert.deepEqual(writes, []);
+  assert.ok(sessions.length >= 3 && sessions.every(id => id === connectionManager.activeSession.id));
   assert.deepEqual(committedTitles(sample), ["Current", "Only in live database"]);
   assert.ok(db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'current_only'").get());
 });
