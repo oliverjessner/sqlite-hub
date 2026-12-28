@@ -17,6 +17,7 @@ const {
 const {
   ensureParentDirectory,
   getFileMetadata,
+  isRealSqliteDatabase,
   resolveExistingPathInsideDirectory,
   resolvePathInsideDirectory,
   validateSqlitePath,
@@ -229,6 +230,36 @@ class BackupService {
       connectionId: targetConnectionId,
       includeAll,
     }).map((backup) => this.decorateBackupFileState(backup));
+  }
+
+  getLatestVerifiedBackup(connectionId) {
+    if (typeof connectionId !== "string" || !connectionId.trim()) {
+      throw new ValidationError("connectionId is required.");
+    }
+    const active = this.connectionManager.getActiveConnection();
+    if (!active) throw new DatabaseRequiredError();
+    if (connectionId !== active.id) {
+      throw new ConflictError("The database changed. Reload Backups.", { code: "BACKUP_DATABASE_CHANGED" });
+    }
+
+    // Editing a saved connection can change its source path without changing its ID.
+    const candidates = this.appStateStore.iterateVerifiedBackupFiles(active.id, active.path);
+    let canonicalRoot;
+    for (const { id, path: file, createdAt } of candidates) {
+      if (typeof id !== "string" || !id.trim() || !Number.isFinite(Date.parse(createdAt))) continue;
+      try {
+        const target = resolvePathInsideDirectory(this.backupRootDirectory, file, "Backup file");
+        // realpath preserves access errors that an existence check would treat as missing.
+        canonicalRoot ??= fs.realpathSync.native(this.backupRootDirectory);
+        const resolved = resolvePathInsideDirectory(canonicalRoot, fs.realpathSync.native(target), "Backup file");
+        if (isRealSqliteDatabase(resolved)) return { id, createdAt };
+      } catch (error) {
+        if (error instanceof ValidationError || error instanceof NotFoundError) continue;
+        if (["ENOENT", "ENOTDIR", "ELOOP"].includes(error.code)) continue;
+        throw error;
+      }
+    }
+    return null;
   }
 
   getBackup(backupId) {

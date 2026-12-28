@@ -8,6 +8,8 @@ import {
     isMarkdownTodoCopyColumnMode,
 } from '../utils/copyColumnExport.js';
 import { renderConnectionLogo } from './connectionLogo.js';
+import { renderBackupAge } from './backupAge.js';
+import { renderRestorePreview } from '../views/backups.js';
 import { databaseActions } from './connectionActions.js';
 import { renderDataValueBadge } from './badges.js';
 import { renderTextInput } from './formControls.js';
@@ -835,6 +837,7 @@ function renderTransactionSwitchModal(modal, sqlBusy) {
 }
 
 function renderBackupSafetyForm(modal) {
+    if (modal.kind !== 'backup-safety') return '';
     const description =
         modal.description ||
         'This operation may change or remove data or database structures. Creating a backup allows you to restore the current state if something goes wrong.';
@@ -844,6 +847,17 @@ function renderBackupSafetyForm(modal) {
       <p class="text-sm leading-7 text-on-surface-variant/70">
         ${escapeHtml(description)}
       </p>
+      ${modal.operation === 'restore' ? `
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="min-w-0">
+            <div class="break-words font-bold text-on-surface">${escapeHtml(modal.backupName)}</div>
+            <div class="text-xs text-on-surface-variant">Created ${escapeHtml(formatDateTime(modal.backupCreatedAt))}</div>
+          </div>
+          <button class="standard-button" data-action="preview-restore-backup" type="button"
+                  ${modal.fromPreview ? 'autofocus' : ''} ${modal.submitting ? 'disabled' : ''}>Preview changes</button>
+        </div>
+      ` : ''}
+      ${renderBackupAge(modal)}
       <div class="border border-outline-variant/10 bg-surface-container-lowest px-4 py-3">
         <div class="font-mono text-[10px] uppercase tracking-[0.18em] text-on-surface-variant/55">Safety Backup</div>
         <div class="mt-2 font-body text-sm font-black uppercase text-on-surface">${escapeHtml(
@@ -852,7 +866,7 @@ function renderBackupSafetyForm(modal) {
       </div>
       ${renderError(modal.error)}
       <div class="backup-safety-actions pt-2">
-        <button class="standard-button" data-action="backup-safety-cancel" type="button" ${modal.submitting ? 'disabled' : ''}>
+        <button class="standard-button" data-action="backup-safety-cancel" type="button" ${modal.fromPreview ? '' : 'autofocus'} ${modal.submitting ? 'disabled' : ''}>
           Cancel
         </button>
         <button class="delete-button" data-action="backup-safety-continue" type="button" ${modal.submitting ? 'disabled' : ''}>
@@ -2971,6 +2985,11 @@ export function renderModal(state) {
             title: 'Create a safety backup?',
             body: renderBackupSafetyForm(modal),
         },
+        'backup-restore-preview': {
+            eyebrow: 'Backups // Read only',
+            title: 'Restore preview',
+            body: modal.kind === 'backup-restore-preview' ? renderRestorePreview(state.backups.diff) : '',
+        },
         'transaction-switch': {
             eyebrow: modal.operation === 'remove' ? 'Connections // Close database' : 'Connections // Switch database',
             title: 'Transaction open',
@@ -3126,7 +3145,7 @@ export function renderModal(state) {
               ? 'max-w-3xl'
               : modal.kind === 'generate-types' || modal.kind === 'generate-data' || modal.kind === 'database-discovery'
                 ? 'max-w-6xl'
-                : modal.kind === 'query-export' || modal.kind === 'data-export' || modal.kind === 'backup-safety'
+                : modal.kind === 'query-export' || modal.kind === 'data-export' || modal.kind === 'backup-safety' || modal.kind === 'backup-restore-preview'
                   ? 'max-w-4xl'
                   : 'max-w-xl'
       } border border-outline-variant/20 bg-surface-container shadow-[0_24px_80px_rgba(0,0,0,0.45)]"

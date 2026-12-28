@@ -19,6 +19,17 @@ function createBackupsRouter({ backupService, appStateStore = null, connectionMa
   );
 
   router.get(
+    "/latest-verified",
+    route((req, res) => {
+      res.set("Cache-Control", "no-store");
+      res.json(successResponse({
+        data: backupService.getLatestVerifiedBackup(req.query.connectionId),
+        readOnly: true,
+      }));
+    })
+  );
+
+  router.get(
     "/:backupId",
     route((req, res) => {
       res.json(

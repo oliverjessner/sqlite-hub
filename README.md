@@ -320,7 +320,9 @@ SQLite Hub also proposes a safety backup before operations that can be hard to u
 - SQL import into the currently active database when the dump is larger than 5 MB or contains more than 1,000 parsed SQL statements.
 - Restore from a managed backup, because the current active database file will be replaced.
 
-The safety dialog lets you create the backup and continue, continue without creating one, or cancel the operation.
+The safety dialog shows the age and creation date of the most recent verified backup still available for the active database. Rechecking an older backup does not reset its age. The dialog distinguishes a missing backup from a failed lookup.
+
+Before a restore, **Preview changes** compares the current committed database with the selected backup. Rows listed as removed would be lost on restore. The preview excludes skipped tables from row counts, but restoring replaces those tables too. **Back to restore** or Escape returns to the safety dialog without changing the database. You can then create a safety backup and continue, continue without creating one, or cancel.
 
 <p>
   <a href="./frontend/assets/mockups/backups_3_create_backup_modal.webp"><img src="./frontend/assets/mockups/backups_3_create_backup_modal.webp" alt="SQLite Hub create backup modal" width="49%"></a>

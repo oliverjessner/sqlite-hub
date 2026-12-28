@@ -78,3 +78,89 @@ test("backup comparisons also accept JSON from a server without streaming", asyn
   t.mock.method(globalThis, "fetch", async () => ok(data));
   assert.deepEqual(await getBackupDiff("one", { onProgress: assert.fail }), { success: true, data });
 });
+
+test("SQL and import safety dialogs only show the result of their own backup check", async t => {
+  const store = await import("../frontend/js/store.js?backup-safety");
+  const lookups = [];
+  t.mock.method(globalThis, "fetch", async url => {
+    if (url === "/api/connections/active") return ok({ id: "local" });
+    if (url === "/api/connections/import-sql/preview") return ok({ requiresSafetyBackup: true });
+    if (url.startsWith("/api/connections/")) return ok([]);
+    if (url === "/api/backups/latest-verified?connectionId=local") {
+      const request = Promise.withResolvers();
+      lookups.push(request);
+      return request.promise;
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  await store.refreshCurrentRoute();
+  store.setCurrentQuery("DROP TABLE orders");
+  await store.executeCurrentQuery();
+  assert.equal(store.getState().modal.operation, "sql");
+  assert.equal(store.getState().modal.backupStatus, "loading");
+  store.closeModal();
+  await store.submitImportSql({ sql: "CREATE TABLE orders (id)" });
+  assert.equal(store.getState().modal.operation, "import");
+  lookups[1].resolve(ok(null));
+  await new Promise(setImmediate);
+  assert.equal(store.getState().modal.backupStatus, "ready");
+  lookups[0].resolve(ok({ id: "late", createdAt: "2025-01-01T10:00:00Z" }));
+  await new Promise(setImmediate);
+  assert.equal(store.getState().modal.latestVerifiedBackup, null);
+  store.closeModal();
+  await store.executeCurrentQuery();
+  lookups[2].reject(new Error("offline"));
+  await new Promise(setImmediate);
+  assert.equal(store.getState().modal.backupStatus, "error");
+  assert.equal(store.getState().modal.error, null);
+  await store.submitBackupSafetyChoice("cancel");
+  assert.equal(store.getState().modal, null);
+});
+
+test("leaving restore preview cancels its reader and never submits the confirmation", async t => {
+  const store = await import("../frontend/js/store.js?backup-preview");
+  const backup = { id: "old", connectionId: "local", status: "verified", fileExists: true, name: "Old" };
+  const requests = [];
+  const writes = [];
+  t.mock.method(globalThis, "fetch", async (url, { method, signal }) => {
+    if (method !== "GET") writes.push(url);
+    if (url === "/api/connections/active") return ok({ id: "local" });
+    if (url.startsWith("/api/connections/")) return ok([]);
+    if (url === "/api/backups") return ok([backup]);
+    if (url.startsWith("/api/backups/latest-verified?")) return ok(null);
+    if (url === "/api/backups/old/diff?stream=1&connectionId=local") {
+      const request = Promise.withResolvers();
+      requests.push({ signal, ...request });
+      return request.promise;
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  await store.refreshCurrentRoute();
+  await store.setRoute({ name: "backups", path: "/backups", params: {} });
+  store.openRestoreBackupModal(backup.id);
+  const first = store.previewRestoreBackup();
+  assert.equal(store.getState().modal.kind, "backup-restore-preview");
+  assert.equal(store.getState().backups.diff.visible, false);
+  assert.equal(await store.submitBackupSafetyChoice("continue"), false);
+  store.closeModal();
+  assert.ok(requests[0].signal.aborted);
+  assert.equal(store.getState().modal.backupId, backup.id);
+  assert.equal(store.getState().modal.kind, "backup-safety");
+  requests[0].resolve(ok({ backup }));
+  await first;
+  assert.equal(store.getState().backups.diff.data, null);
+
+  const second = store.previewRestoreBackup();
+  requests[1].reject(new Error("offline"));
+  await second;
+  assert.ok(store.getState().backups.diff.error);
+  store.closeModal();
+  const third = store.previewRestoreBackup();
+  await store.setRoute({ name: "connections", path: "/connections", params: {} });
+  assert.ok(requests[2].signal.aborted);
+  requests[2].resolve(ok({ backup }));
+  await third;
+  assert.equal(store.getState().modal, null);
+  assert.equal(store.getState().backups.operationLoading, false);
+  assert.deepEqual(writes, []);
+});

@@ -22,6 +22,41 @@ function createState(overrides = {}) {
   };
 }
 
+test("restore preview reverses counts, schema changes and row examples without altering the comparison", async () => {
+  const { renderRestorePreview } = await loadModule();
+  const data = {
+    summary: { rowsAdded: 2, rowsChanged: 0, rowsRemoved: 1, skippedTables: 1, schemaChanges: 3 },
+    schema: {
+      added: [{ type: "table", name: "new_table" }],
+      changed: [{ name: "existing", changes: [{ action: "added", objectType: "column", name: "new_field" }] }],
+      removed: [{ type: "view", name: "old_view" }],
+    },
+    data: { tables: [{
+      name: "existing", status: "comparable", added: 2, removed: 1, changed: 0,
+      samples: {
+        added: [{ values: { item: "Current only" } }],
+        removed: [{ values: { item: "Backup only" } }],
+        changed: [],
+      },
+    }] },
+  };
+  const original = structuredClone(data);
+  const preview = activeTab => renderRestorePreview({ backupName: "Safe <copy>", activeTab, data })
+    .replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+  const schema = preview("schema");
+  assert.match(schema, /Safe &lt;copy&gt;/);
+  assert.match(schema, /Rows added 1 Rows changed 0 Rows removed 2 Skipped tables 1/);
+  assert.match(schema, /Row counts exclude skipped tables/);
+  assert.match(schema, /Added view: old_view/);
+  assert.match(schema, /Removed column: new_field/);
+  assert.match(schema, /Removed table: new_table/);
+  const rows = preview("data");
+  assert.match(rows, /existing comparable 1 0 2/);
+  assert.match(rows, /Rows added Column Backup item Backup only/);
+  assert.match(rows, /Rows removed Column Current item Current only/);
+  assert.deepEqual(data, original);
+});
+
 test("backup manager renders empty state and create action", async () => {
   const { renderBackupsView } = await loadModule();
   const rendered = renderBackupsView(createState()).main;

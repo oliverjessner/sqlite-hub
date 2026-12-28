@@ -229,6 +229,12 @@ export function getBackups(options = {}) {
   return request(`/api/backups${query ? `?${query}` : ""}`);
 }
 
+export function getLatestVerifiedBackup(connectionId) {
+  return request(`/api/backups/latest-verified?connectionId=${encodeURIComponent(connectionId)}`, {
+    validateData: data => data === null || (data?.id != null && typeof data.createdAt === "string"),
+  });
+}
+
 export function getBackup(backupId) {
   return request(`/api/backups/${encodeURIComponent(backupId)}`);
 }

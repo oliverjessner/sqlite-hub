@@ -3116,6 +3116,15 @@ class AppStateStore {
             .map(row => this.decorateBackupRow(row));
     }
 
+    iterateVerifiedBackupFiles(connectionId, sourcePath) {
+        return this.db.prepare(`
+          SELECT id, path, createdAt
+          FROM backups
+          WHERE connectionId = ? AND sourcePath = ? AND status = 'verified'
+          ORDER BY createdAt DESC, id ASC
+        `).iterate(connectionId, sourcePath);
+    }
+
     listBackupsByDirectory(directoryPath) {
         const normalizedDirectory = String(directoryPath ?? '').trim();
 
