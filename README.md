@@ -100,7 +100,11 @@ Choose **Analyze data** to profile committed rows in a separate read-only proces
 
 For a quick look, select **Sample the first 1,000 rows** before starting. Each column uses the same rows in rowid order or, for `WITHOUT ROWID` tables, primary key order. The sample can miss issues elsewhere. It produces no score, data-based SQL fixes or recommendations to enforce uniqueness or require values.
 
-A full analysis calculates a score, lists findings by severity, shows the evidence behind each finding and includes SQL suggestions where a direct fix is useful. The advisor can flag likely-unique values without a UNIQUE index, enum-like values that could use a `CHECK` constraint, mostly-null columns and empty strings mixed with nullable text.
+A full analysis calculates the **Table health score**. It starts at 100 and drops by 20 points for each critical issue, 8 for each warning and 2 for each informational finding, down to a minimum of 0.
+
+**Issue severity** describes the finding. **Change risk** describes the proposed change. For example, a nullable column with no missing values is an informational finding. Enforcing `NOT NULL` can still be risky because applications may need to store `NULL` in the future. The advisor shows evidence for each finding and suggests SQL where a direct fix is useful.
+
+The advisor can flag likely-unique values without a UNIQUE index, enum-like values that could use a `CHECK` constraint, mostly-null columns and empty strings mixed with nullable text.
 
 ### Tables: Browse and Sheets
 

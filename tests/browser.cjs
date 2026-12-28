@@ -460,7 +460,9 @@ test("Table Advisor analyzes only on request and reloads the last analysis time 
   const last = page.locator("[data-advisor-last-analysis] time");
   const empty = page.locator("h4").filter({ hasText: /title contains empty strings/i });
   const rows = page.locator("[data-advisor-rows]");
+  const score = page.locator("[data-advisor-score]");
   assert.equal(schema.lastAnalysis, null);
+  assert.equal(await score.count(), 0);
   assert.equal(await last.count(), 0);
   assert.equal(await empty.count(), 0);
   await sample.uncheck();
@@ -468,6 +470,11 @@ test("Table Advisor analyzes only on request and reloads the last analysis time 
   await page.locator('[data-advisor-scope="full"]').waitFor();
   await rows.filter({ hasText: /1\D?001\b/ }).waitFor();
   await empty.waitFor();
+  assert.ok(await score.getByText("Table health score", { exact: true }).isVisible());
+  const finding = page.getByRole("article").filter({ hasText: "title is nullable but currently always filled" });
+  assert.ok(await finding.getByText("Issue severity: Info", { exact: true }).isVisible());
+  const recommendation = finding.locator("[data-advisor-recommendation]");
+  assert.ok(await recommendation.getByText("Change risk: High", { exact: true }).isVisible());
   const analyzedAt = await last.getAttribute("datetime");
   assert.equal(new Date(analyzedAt).toISOString(), analyzedAt);
   assert.deepEqual(posts, [{ sessionId: schema.sessionId, schemaVersion: schema.schemaVersion, sample: false }]);
@@ -482,6 +489,7 @@ test("Table Advisor analyzes only on request and reloads the last analysis time 
   await Promise.all([waitForSuccessfulPost(page, advisorPath), analyze.click()]);
   await page.locator('[data-advisor-scope="sample"]').waitFor();
   await rows.filter({ hasText: /1\D?000\b/ }).waitFor();
+  assert.equal(await score.count(), 0);
   assert.equal(await page.locator("h4").filter({ hasText: /is nullable but currently always filled/i }).count(), 0);
   assert.deepEqual(posts[1], { sessionId: reloaded.sessionId, schemaVersion: reloaded.schemaVersion, sample: true });
   assert.equal(posts.length, 2);

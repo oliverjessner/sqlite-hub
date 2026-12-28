@@ -39,14 +39,14 @@ test("schema checks show no data metrics and keep the last data analysis separat
   assert.match(initial, /data-action="analyze-table-data"[^>]*>Analyze data</);
   assert.match(initial, /class="standard-checkbox">\s*<input type="checkbox" data-bind="advisor-sample"/);
   assert.doesNotMatch(initial, /data-bind="advisor-sample"[^>]*(checked|disabled)|data-action="analyze-table-data"[^>]*disabled/);
-  assert.doesNotMatch(initial, /data-advisor-last-analysis|data-advisor-progress|data-advisor-rows|>Score</);
+  assert.doesNotMatch(initial, /data-advisor-last-analysis|data-advisor-progress|data-advisor-rows|data-advisor-score/);
 
   const analyzedAt = "2026-03-15T10:42:00.000Z";
   const refreshed = await renderAdvisor({ lastAnalysis: { scope: "sample", analyzedAt } });
   assert.match(refreshed, /data-advisor-scope="schema"/);
   assert.match(refreshed, /data-advisor-last-analysis>\s*Last data analysis · Sample/);
   assert.ok(refreshed.includes(`<time datetime="${analyzedAt}">`));
-  assert.doesNotMatch(refreshed, /data-advisor-rows|>Score</);
+  assert.doesNotMatch(refreshed, /data-advisor-rows|data-advisor-score/);
 });
 
 test("protected tables cannot start a scan or select a sample", async () => {
@@ -67,7 +67,27 @@ test("sample results label the actual sample size and do not claim a whole-table
   assert.match(html, /data-advisor-rows>[\s\S]*?Sample rows[\s\S]*?>\s*73\s*</);
   assert.match(html, /may miss issues in other rows/);
   assert.match(html, /No issues found in this sample/);
-  assert.doesNotMatch(html, />Score<|No table advisor issues found for this table/);
+  assert.doesNotMatch(html, /data-advisor-score|No table advisor issues found for this table/);
+});
+
+test("full analysis explains the score and separates issue severity from the risk of a change", async () => {
+  const html = await renderAdvisor({ result: {
+    scope: "full", rowCount: 12, score: 98, issueCount: 1,
+    issues: [{
+      category: "constraints", severity: "info", risk: "high", title: "status has enum-like values",
+      recommendation: "Consider a CHECK constraint in the next schema rebuild.",
+    }],
+  } });
+  const score = html.match(/data-advisor-score>([\s\S]*?)<\/p>/)?.[1] ?? "";
+  assert.match(score, /Table health score[\s\S]*?>98<[\s\S]*?\b100\b/);
+  assert.match(score, /\b20\D+critical/i);
+  assert.match(score, /\b8\D+warning/i);
+  assert.match(score, /\b2\D+info/i);
+  assert.match(score, /minimum\D+0\b/i);
+  const [finding, recommendation] = html.split("<article")[1].split("Recommendation");
+  assert.match(finding, /Issue severity: Info[\s\S]*status has enum-like values/);
+  assert.doesNotMatch(finding, /\brisk\b/i);
+  assert.match(recommendation, /Change risk: High/);
 });
 
 test("column progress begins indeterminate and reports only completed columns", async () => {
@@ -100,7 +120,7 @@ test("a running, cancelled or failed scan keeps previous findings and SQL action
   assert.match(failed, /role="alert"[\s\S]*Failed &lt;scan&gt;/);
   for (const html of [running, cancelled, failed]) {
     assert.match(html, /data-advisor-scope="full"/);
-    assert.match(html, />Score<[\s\S]*?>0<\/div>/);
+    assert.match(html, /Table health score<[\s\S]*?>0<\/div>/);
     assert.match(html, /data-advisor-rows>[\s\S]*?Rows analyzed[\s\S]*?1,001/);
     assert.match(html, /Missing key[\s\S]*copy-table-advisor-sql[\s\S]*insert-table-advisor-sql/);
   }
@@ -158,7 +178,7 @@ test("table advisor view renders table list, score, grouped issues, and copy SQL
   assert.match(rendered.main, /Table Advisor/);
   assert.match(rendered.main, /href="#\/table-advisor\/users"/);
   assert.match(rendered.main, /href="#\/table-advisor\/posts"/);
-  assert.match(rendered.main, /Score/);
+  assert.match(rendered.main, /Table health score/);
   assert.match(rendered.main, />84<\/div>/);
   assert.match(rendered.main, /Constraints/);
   assert.match(rendered.main, /email looks unique but is not enforced/);

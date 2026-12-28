@@ -1,5 +1,6 @@
 # v4.0.0
 
+- **Table Advisor** shows **Issue severity** by each finding and **Change risk** with the recommendation. Full analyses explain how each finding affects the **Table health score**.
 - **Logs** loads one page at a time from SQLite. **Load More** keeps the original time window and excludes newer entries until you refresh or apply a filter again.
 - **Backups** compares tables in key order without keeping both tables in memory. Follow the current table and row count or cancel the comparison. Large integer keys retain their exact values.
 - **Charts**, **Structure** and **Documents** load their local rendering libraries on first use and reuse them across page changes. Structure no longer loads the unused ELK layout engine.
