@@ -1,6 +1,5 @@
 import { renderDropdownButton } from '../components/dropdownButton.js';
 import { escapeHtml, formatCompactDateTime, formatNumber } from '../utils/format.js';
-import { renderMarkdownPreview } from '../utils/markdownDocuments.js';
 
 function renderMissingDatabase() {
     return `
@@ -374,7 +373,7 @@ function renderDocumentEditor(documents) {
     `;
 }
 
-function renderDocumentPreview(documents, databaseId) {
+function renderDocumentPreview(documents) {
     const saveState = documents.dirty ? 'unsaved' : 'saved';
 
     return `
@@ -385,9 +384,7 @@ function renderDocumentPreview(documents, databaseId) {
         ${
             documents.previewVisible
                 ? `
-                  <div class="document-markdown-preview custom-scrollbar" data-document-preview>
-                    ${renderMarkdownPreview(documents.draftContent, databaseId)}
-                  </div>
+                  <div class="document-markdown-preview custom-scrollbar" data-document-preview></div>
                 `
                 : ''
         }
@@ -407,7 +404,7 @@ function renderEmptyDocumentsState(documents) {
     `;
 }
 
-function renderDocumentDetail(documents, databaseId) {
+function renderDocumentDetail(documents) {
     if (documents.loading && !documents.items.length) {
         return `
           <main class="documents-view__detail">
@@ -453,7 +450,7 @@ function renderDocumentDetail(documents, databaseId) {
           </div>` : ''}
         <div class="${workspaceClasses}">
           ${renderDocumentEditor(documents)}
-          ${renderDocumentPreview(documents, databaseId)}
+          ${renderDocumentPreview(documents)}
         </div>
       </main>
     `;
@@ -474,7 +471,7 @@ export function renderDocumentsView(state) {
         main: `<div class="documents-view ${documentsVisible ? 'documents-view--with-subnavi' : ''}">
                 ${renderDocumentImportFileInput()}
                 ${documentsVisible ? renderDocumentsSidebar(documents) : ''}
-                ${renderDocumentDetail(documents, state.connections.active.id)}
+                ${renderDocumentDetail(documents)}
               </div>`,
         panel: '',
     };

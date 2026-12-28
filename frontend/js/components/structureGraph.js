@@ -1608,26 +1608,18 @@ export async function mountStructureGraph(snapshot) {
     const version = ++mountVersion;
     destroyCurrentGraph();
 
-    const [{ getCytoscape }] = await Promise.all([import('../lib/cytoscapeRuntime.js')]);
-
-    if (version !== mountVersion || !root.isConnected) {
-        return;
-    }
-
-    cytoscapeFactory = getCytoscape();
-
     const canvas = root.querySelector('[data-structure-graph-canvas]');
     const inspector = root.querySelector('[data-structure-graph-inspector]');
     const empty = root.querySelector('[data-structure-graph-empty]');
     const canvasShell = canvas?.closest('.structure-graph__canvas-shell');
     const edgeReadout = root.querySelector('[data-structure-graph-edge-readout]');
     const schema = snapshot.structure.data?.graph ?? { tables: [] };
-    const { schemaSignature, state: cachedState } = getPersistedGraphState(schema);
 
     if (!(canvas instanceof HTMLElement) || !(inspector instanceof HTMLElement)) {
         return;
     }
 
+    canvas.querySelector('[data-structure-graph-error]')?.remove();
     if (!schema.tables?.length) {
         empty?.removeAttribute('hidden');
         replaceChildrenFromRenderedMarkup(inspector, clearInspector());
@@ -1635,8 +1627,26 @@ export async function mountStructureGraph(snapshot) {
     }
 
     empty?.setAttribute('hidden', 'hidden');
+    const isCurrent = () => version === mountVersion && root.isConnected &&
+        root.contains(canvas) && root.contains(inspector);
+    let cy;
+    try {
+        const { default: cytoscape } = await import('/vendor/cytoscape/dist/cytoscape.esm.min.mjs');
+        if (!isCurrent()) return;
+        cytoscapeFactory = cytoscape;
+        cy = createCytoscapeInstance(canvas, buildGraphElements(schema));
+    } catch (error) {
+        if (!isCurrent()) return;
+        replaceChildrenFromRenderedMarkup(canvas, `
+          <div class="structure-graph__empty" role="alert" data-structure-graph-error>
+            <div class="structure-graph__title">Graph unavailable</div>
+            <p>Reload the page to try again.</p>
+          </div>
+        `);
+        throw error;
+    }
 
-    const cy = createCytoscapeInstance(canvas, buildGraphElements(schema));
+    const { schemaSignature, state: cachedState } = getPersistedGraphState(schema);
 
     currentGraph = {
         connectionId: snapshot.connections?.active?.id,
