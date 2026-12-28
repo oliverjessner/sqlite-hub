@@ -631,8 +631,9 @@ export function renderBackupDiffProgress(progress) {
       <div>${measured ? `Table ${formatNumber(tableIndex)} of ${formatNumber(tableCount)}` : 'Comparing tables…'}</div>
       <div class="font-mono text-primary-container [overflow-wrap:anywhere]">${escapeHtml(tableName)}</div>
       <div>${formatNumber(rowsCompared)} ${rowsCompared === 1 ? 'row' : 'rows'} compared in this table</div>
-      <progress class="w-full" aria-label="Tables completed"
-                ${measured ? `value="${tableIndex - 1}" max="${tableCount}"` : ''}></progress>
+      ${measured && tableCount > 1
+          ? `<progress class="w-full" aria-label="Tables completed" value="${tableIndex - 1}" max="${tableCount}"></progress>`
+          : '<progress class="w-full" aria-label="Comparing rows"></progress>'}
     `;
 }
 

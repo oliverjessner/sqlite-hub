@@ -144,6 +144,13 @@ test("backup comparison shows the current table and row progress with an accessi
   assert.match(checking, /<button[^>]*data-action="cancel-backup-diff"[^>]*>Cancel<\/button>/);
   assert.match(checking, /aria-label="Close backup comparison"/);
 
+  const single = panel({
+    phase: "comparing", tableIndex: 1, tableCount: 1, tableName: "events", rowsCompared: 4096,
+  });
+  assert.match(single, /4,096 rows compared/);
+  assert.match(single, /aria-label="Comparing rows"/);
+  assert.doesNotMatch(single, /<progress[^>]*value=/);
+
   const comparing = panel({
     phase: "comparing", tableIndex: 2, tableCount: 4, tableName: "a < b & c", rowsCompared: 12000,
   });

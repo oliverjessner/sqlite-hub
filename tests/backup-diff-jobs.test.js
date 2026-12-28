@@ -73,7 +73,10 @@ test("aborting a blocked diff releases its reader before retry and protects back
     assert.equal((await fetch(url + "/api/health")).status, 200);
     assert.equal((await fetch(stream)).status, 423);
     assert.throws(() => backupService.deleteBackup(backup.id), { code: "CONFLICT" });
+    assert.throws(() => backupService.verifyBackupRecord(backup.id), { code: "SQLITE_BUSY" });
+    const verify = t.mock.method(backupService, "verifyBackupRecord");
     await assert.rejects(backupService.restoreBackup(backup.id), { code: "SQLITE_BUSY" });
+    assert.equal(verify.mock.callCount(), 0);
     controller.abort();
     await job.closed;
     assert.ok(job.cancelled);

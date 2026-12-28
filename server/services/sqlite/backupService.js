@@ -407,6 +407,10 @@ class BackupService {
   verifyBackupRecord(backupId) {
     const backup = this.getBackup(backupId);
 
+    if (this.diffJobs.job?.backupId === backup.id) {
+      throw new BusyError("Wait for the backup comparison to finish before verifying this backup.");
+    }
+
     if (!backup.fileExists) {
       return this.appStateStore.updateBackupRecord(backup.id, {
         status: "failed",
@@ -611,6 +615,10 @@ class BackupService {
 
     this.queryWorker?.assertCanSwitch();
     return this.withOperation(`restore:${backup.id}`, async () => {
+      // Avoid a second, synchronous quick_check while a comparison is running.
+      if (this.diffJobs.isReading(this.connectionManager.activeSession.fileId)) {
+        throw new BusyError("Wait for the backup comparison to finish before restoring a backup.");
+      }
       const verified = this.verifyBackupRecord(backup.id);
       this.updateManifestForBackup(verified);
 

@@ -73,10 +73,14 @@ class BackupDiffJobs {
       }
     });
     try {
-      child.send({
-        type: "backup-diff", backup, backupFileId, currentConnection, fileId: session.fileId,
-        sampleLimit, timeout,
-      });
+      try {
+        child.send({
+          type: "backup-diff", backup, backupFileId, currentConnection, fileId: session.fileId,
+          sampleLimit, timeout,
+        });
+      } catch (error) {
+        job.cancel(error);
+      }
       const code = await job.closed;
       if (job.cancelled) throw job.cancelled;
       if (code !== 0 || !reply) throw new AppError("The backup comparison stopped unexpectedly.");

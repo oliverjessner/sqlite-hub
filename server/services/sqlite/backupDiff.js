@@ -663,22 +663,14 @@ function* orderedRows(db, tableName, columns, keyColumns, orderBy) {
   }
 }
 
-function readSampleRows(db, tableName, columns, keyColumns, sampleLimit) {
+function readSampleRows(db, tableName, columns, sampleLimit) {
   if (!columns.length) {
     return [];
   }
 
-  const rows = db.prepare(`${buildSelectSql(tableName, columns)} LIMIT ?`).safeIntegers().all(sampleLimit);
-
-  return rows.map((row) => {
-    const identity = keyColumns.length ? rowIdentity(row, keyColumns) : [];
-
-    return {
-      identity,
-      identityLabel: identity.length ? rowIdentityLabel(identity) : "",
-      values: rowValues(row, columns),
-    };
-  });
+  // Discard each raw BLOB after producing its preview, even for one-sided tables.
+  const rows = db.prepare(`${buildSelectSql(tableName, columns)} LIMIT ?`).safeIntegers().iterate(sampleLimit);
+  return Array.from(rows, row => ({ identity: [], identityLabel: "", values: rowValues(row, columns) }));
 }
 
 function buildSkippedDataTable(name, reason) {
@@ -804,7 +796,7 @@ function compareDataTables(baseDb, currentDb, baseSchema, currentSchema, sampleL
           changed: 0,
           removed: 0,
           samples: {
-            added: readSampleRows(currentDb, tableName, columns, [], sampleLimit),
+            added: readSampleRows(currentDb, tableName, columns, sampleLimit),
             changed: [],
             removed: [],
           },
@@ -826,7 +818,7 @@ function compareDataTables(baseDb, currentDb, baseSchema, currentSchema, sampleL
           samples: {
             added: [],
             changed: [],
-            removed: readSampleRows(baseDb, tableName, columns, [], sampleLimit),
+            removed: readSampleRows(baseDb, tableName, columns, sampleLimit),
           },
         });
         return;
