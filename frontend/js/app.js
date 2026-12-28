@@ -1,6 +1,7 @@
 import { focusDataCellEditor, handleDataCellKeydown, patchDataGridCells } from './components/editableDataCell.js';
 import { browsePageKey, handleBrowseRowKeydown, restoreBrowseFocus, syncBrowseRowFocus } from './components/browseRowNavigation.js';
 import { renderAppShell } from './components/appShell.js';
+import { mountDocumentPreview } from './components/documentPreview.js';
 import { setupMobileNavigation } from './components/mobileNavigation.js';
 import { downloadTextFile } from './utils/download.js';
 import { renderModal } from './components/modal.js';
@@ -5382,5 +5383,6 @@ document.addEventListener('submit', async event => {
 subscribe((state, change) => {
     router.syncDataRoute(state.route);
     renderApp(state, change);
+    if (state.route.name === 'documents') mountDocumentPreview(shellRefs.view, state);
 });
 router.start(initializeApp);

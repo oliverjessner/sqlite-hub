@@ -1,5 +1,6 @@
 # v4.0.0
 
+- **Charts**, **Structure** and **Documents** load their local rendering libraries on first use and reuse them across page changes. Structure no longer loads the unused ELK layout engine.
 - SQLite Hub opens the requested page directly and loads connections and settings once at startup. Without an active database, the home page now makes four API requests, down from ten.
 - **Sheets** keeps **Add row** in the table header at every scroll position. Use **Show new row** to edit the latest addition even when a filter hides it. If the table requires values or is read-only, the header explains why adding a row is unavailable.
 - Table reads and row changes check the active database so switching databases in another tab cannot redirect a row edit. **Add row** stops on a uniqueness conflict even if the table specifies `ON CONFLICT REPLACE`.

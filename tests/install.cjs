@@ -76,7 +76,11 @@ test("the npm tarball installs with a working CLI, frontend and SQL worker", asy
       return response;
     }
     assert.match(await (await request("/")).text(), /<title>SQLite Hub<\/title>/);
-    for (const route of ["/js/app.js", "/styles/tailwind.generated.css", "/vendor/material-symbols/outlined.css"]) {
+    for (const route of [
+      "/js/app.js", "/styles/tailwind.generated.css", "/vendor/material-symbols/outlined.css",
+      "/js/lib/featureLibraries.js", "/vendor/echarts/dist/echarts.min.js",
+      "/vendor/marked/lib/marked.umd.js", "/vendor/cytoscape/dist/cytoscape.esm.min.mjs",
+    ]) {
       assert.ok((await (await request(route)).text()).length > 0, route);
     }
     await (await request("/api/connections/create", { path: path.join(root, "sample.db") })).json();

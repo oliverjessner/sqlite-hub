@@ -1884,6 +1884,90 @@ function trackStartupRequests(page) {
   return requests;
 }
 
+test("local feature libraries load on demand and are reused on return", t =>
+  require("./feature-loading.cjs")(t, createBrowserSession, seedLinkedCharts));
+
+test("a hidden preview skips Marked and a delayed retry renders the latest draft in place", async t => {
+  const { page, url, services, sample } = await createBrowserSession(t);
+  const doc = services.appStateStore.createDatabaseDocument(sample.id, { filename: "readme.md", content: "**First**" });
+  await page.addInitScript(() => localStorage.setItem("sqlite_hub_documents_preview_visible", "false"));
+  const gate = Promise.withResolvers();
+  let requests = 0;
+  await page.route("**/vendor/marked/lib/marked.umd.js", async route => {
+    if (++requests === 1) return route.abort();
+    await gate.promise;
+    await route.continue();
+  });
+  await page.goto(`${url}/#/documents/${doc.id}`);
+  const editor = page.locator('textarea[data-bind="document-field"][data-field="content"]');
+  await editor.waitFor();
+  assert.equal(requests, 0);
+  assert.equal(await page.locator("[data-document-preview]").count(), 0);
+  await page.locator('.documents-titlebar summary[title="View options"]').click();
+  await page.locator('[data-action="toggle-document-pane"][data-pane="preview"]').click();
+  const preview = page.locator("[data-document-preview]");
+  await preview.getByText("**First**", { exact: true }).waitFor();
+  await preview.locator("[data-retry-markdown]").click();
+  try {
+    await preview.and(page.locator('[aria-busy="true"]')).waitFor();
+    await editor.fill("**Last**");
+    await editor.evaluate(input => input.setSelectionRange(2, 6));
+  } finally {
+    gate.resolve();
+  }
+  await preview.locator("strong").getByText("Last", { exact: true }).waitFor();
+  assert.deepEqual(await editor.evaluate(input => [input === document.activeElement, input.selectionStart, input.selectionEnd]), [true, 2, 6]);
+  assert.equal(requests, 2);
+});
+
+test("a failed ECharts request can be retried for all cards and still publishes a PNG", async t => {
+  const session = await createBrowserSession(t);
+  const { page, url } = session;
+  const { query, first } = await seedLinkedCharts(session);
+  let requests = 0;
+  await page.route("**/vendor/echarts/dist/echarts.min.js", route =>
+    ++requests === 1 ? route.abort() : route.continue());
+  await page.goto(`${url}/#/charts/${query.id}`);
+  const charts = page.locator("[data-query-chart-id]");
+  await charts.locator("[data-chart-load-error]").nth(1).waitFor();
+  const save = page.locator(`[data-action="export-query-chart-png"][data-chart-id="${first.id}"]`);
+  assert.equal(await save.isDisabled(), true);
+  await Promise.all([
+    waitForSuccessfulPost(page, `/api/charts/${first.id}/png`),
+    charts.first().locator("[data-retry-chart-load]").click(),
+  ]);
+  for (const chart of await charts.all()) await chart.locator("canvas").first().waitFor();
+  assert.equal(requests, 2);
+  assert.equal(await save.isEnabled(), true);
+});
+
+test("leaving Charts during the first script request never paints or publishes a stale chart", async t => {
+  const session = await openEditor(t);
+  const { page, editor, url } = session;
+  await editor.waitFor();
+  const { query } = await seedLinkedCharts(session);
+  const gate = Promise.withResolvers();
+  const publications = [];
+  page.on("request", request => {
+    if (request.method() === "POST" && request.url().endsWith("/png")) publications.push(request.url());
+  });
+  await page.route("**/vendor/echarts/dist/echarts.min.js", async route => {
+    await gate.promise;
+    await route.continue();
+  });
+  try {
+    await page.goto(`${url}/#/charts/${query.id}`);
+    await page.locator("[data-chart-loading]").first().waitFor();
+    await page.goto(`${url}/#/editor`);
+    await editor.waitFor();
+  } finally {
+    gate.resolve();
+  }
+  await page.waitForFunction(() => typeof window.echarts?.init === "function");
+  assert.equal(await page.locator("[data-query-chart-id]").count(), 0);
+  assert.deepEqual(publications, []);
+});
+
 test("a fresh landing page without a database makes only four API calls on startup and reload", async t => {
   const { page, url } = await createBrowserSession(t, { sampleFile: null });
   const requests = trackStartupRequests(page);

@@ -210,6 +210,8 @@ SQLite Hub stores query history per database. You can browse recent and saved ta
 
 Documents are local Markdown notes scoped to the active database. SQLite Hub creates a document folder per database. You can import `.md` files, export the current document as Markdown.
 
+The first nonempty preview loads the Markdown parser from the local SQLite Hub server. If loading fails, a basic preview stays available. Choose **Retry** to restore full formatting without leaving the editor.
+
 The preview supports regular Markdown, ordered and unordered lists, tables, code blocks, links, and clickable task-list checkboxes. Documents can also pull context from saved SQL Editor queries:
 
 - Insert Table opens a saved-query picker and inserts that query's result using the same Markdown table export logic as the SQL Editor.

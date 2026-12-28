@@ -5,14 +5,39 @@ import {
   buildScatterChartOption,
 } from "../lib/queryChartOptions.js";
 import { analyzeQueryChartResult, validateQueryChartConfig } from "../lib/queryCharts.js";
+import { loadECharts } from "../lib/featureLibraries.js";
 import { publishQueryHistoryChartPng } from "../api.js";
 
 const chartInstances = new Map();
 const chartHosts = new Map();
 const resizeObservers = new Map();
+let mountVersion = 0;
 
-function getEchartsRuntime() {
-  return window.echarts ?? null;
+function showChartStatus({ host, exportButton }, retry) {
+  if (exportButton) {
+    exportButton.disabled = true;
+  }
+
+  const status = document.createElement("div");
+  status.className = "query-chart-surface-state flex items-center justify-center gap-2 text-sm";
+  status.setAttribute("role", retry ? "alert" : "status");
+
+  if (retry) {
+    status.dataset.chartLoadError = "";
+    status.textContent = "Could not load the chart.";
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "standard-button";
+    button.dataset.retryChartLoad = "";
+    button.textContent = "Retry";
+    button.addEventListener("click", retry, { once: true });
+    status.append(button);
+  } else {
+    status.dataset.chartLoading = "";
+    status.textContent = "Loading chart…";
+  }
+
+  host.replaceChildren(status);
 }
 
 function getOptionBuilder(chartType) {
@@ -67,7 +92,7 @@ function scheduleChartPngPublication(chartId, instance, host) {
   let attempts = 0;
 
   const publish = async () => {
-    if (published || publishing || chartInstances.get(chartId) !== instance) {
+    if (published || publishing || !host.isConnected || chartInstances.get(chartId) !== instance) {
       return;
     }
 
@@ -80,7 +105,7 @@ function scheduleChartPngPublication(chartId, instance, host) {
 
       published = true;
 
-      if (publicUrl && host instanceof HTMLElement) {
+      if (publicUrl && host.isConnected && chartInstances.get(chartId) === instance) {
         host.dataset.chartPublicUrl = publicUrl;
       }
     } catch (error) {
@@ -98,12 +123,30 @@ function scheduleChartPngPublication(chartId, instance, host) {
   window.setTimeout(publish, 350);
 }
 
+function renderChart(runtime, { chartId, chart, host, exportButton, buildOption }, result, analysis) {
+  host.replaceChildren();
+  const instance = runtime.init(host);
+  chartInstances.set(chartId, instance);
+  chartHosts.set(chartId, host);
+  scheduleChartPngPublication(chartId, instance, host);
+  instance.setOption(buildOption(chart, result.rows ?? [], analysis), true);
+
+  const resizeObserver = new ResizeObserver(() => instance.resize());
+  resizeObserver.observe(host);
+  resizeObservers.set(chartId, resizeObserver);
+
+  if (exportButton) {
+    exportButton.disabled = false;
+  }
+}
+
 export function teardownQueryChartRenderer() {
+  mountVersion += 1;
   Array.from(chartInstances.keys()).forEach((chartId) => disposeChart(chartId));
 }
 
 export function mountQueryChartRenderer(state) {
-  const echartsRuntime = getEchartsRuntime();
+  const version = ++mountVersion;
   const charts = state.charts.detail?.charts ?? [];
   const result = state.charts.result;
 
@@ -117,10 +160,11 @@ export function mountQueryChartRenderer(state) {
     }
   });
 
-  if (!echartsRuntime || !result || !charts.length) {
+  if (!result || !charts.length) {
     return;
   }
 
+  const targets = [];
   const analysis = analyzeQueryChartResult(result);
 
   charts.forEach((chart) => {
@@ -155,34 +199,56 @@ export function mountQueryChartRenderer(state) {
       disposeChart(chartId);
     }
 
-    const instance = echartsRuntime.init(host);
+    const exportButton = host.closest(".query-chart-card")
+      ?.querySelector('[data-action="export-query-chart-png"]');
+    targets.push({ chartId, chart, host, exportButton, buildOption });
+  });
 
-    chartInstances.set(chartId, instance);
-    chartHosts.set(chartId, host);
-    scheduleChartPngPublication(chartId, instance, host);
-    instance.setOption(buildOption(chart, result.rows ?? [], analysis), true);
+  if (!targets.length) {
+    return;
+  }
 
-    const resizeObserver = new ResizeObserver(() => {
-      instance.resize();
+  // The library request can outlive a route change or a replacement set of charts.
+  const isCurrent = ({ host }) => version === mountVersion && host.isConnected;
+  const retry = () => {
+    if (targets.some(isCurrent)) {
+      mountQueryChartRenderer(state);
+    }
+  };
+
+  const render = (runtime) => {
+    targets.filter(isCurrent).forEach((target) => {
+      try {
+        renderChart(runtime, target, result, analysis);
+      } catch (error) {
+        disposeChart(target.chartId);
+        showChartStatus(target, retry);
+        console.warn(`Failed to render chart ${target.chartId}.`, error);
+      }
     });
+  };
 
-    resizeObserver.observe(host);
-    resizeObservers.set(chartId, resizeObserver);
+  if (typeof globalThis.echarts?.init === "function") {
+    render(globalThis.echarts);
+    return;
+  }
+
+  targets.forEach((target) => showChartStatus(target));
+  loadECharts().then(render, () => {
+    targets.filter(isCurrent).forEach((target) => showChartStatus(target, retry));
   });
 }
 
 export function exportQueryChartAsPng(chartId) {
   const instance = chartInstances.get(String(chartId));
+  const chartNode = chartHosts.get(String(chartId));
 
-  if (!instance) {
+  if (!instance || !chartNode?.isConnected) {
     return false;
   }
 
   const link = document.createElement("a");
-  const chartNode = document.querySelector(
-    `[data-query-chart-id="${CSS.escape(String(chartId))}"]`
-  );
-  const fileName = chartNode?.dataset.chartExportName ?? `chart-${chartId}`;
+  const fileName = chartNode.dataset.chartExportName ?? `chart-${chartId}`;
 
   link.href = buildChartPngDataUrl(instance);
   link.download = `${fileName}.png`;
