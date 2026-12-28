@@ -218,6 +218,27 @@ function findTableDetail(tableCatalog, tableName) {
   return tableCatalog.find((table) => table.name === tableName) ?? null;
 }
 
+function hasUniqueId(table) {
+  const key = table.identityStrategy;
+  if (key.type === "primaryKey" && key.columns.length === 1 && key.columns[0] === "id") return true;
+  return table.indexes.some(
+    (index) => index.unique && !index.partial && index.columns.length === 1 && index.columns[0].name === "id"
+  );
+}
+
+// SQLite can accept a CREATE TABLE whose foreign keys would fail at the first insert.
+function defaultMappingWarning(mediaTable, tagTable) {
+  if (mediaTable?.name !== "media_assets") {
+    return "The default SQL links to media_assets(id). For this source, adapt the SQL in the SQL Editor before creating the join table.";
+  }
+  for (const table of [mediaTable, tagTable]) {
+    if (table && !hasUniqueId(table)) {
+      return `The default SQL requires a unique id column in ${table.name}. Adapt the SQL in the SQL Editor to use the table’s key.`;
+    }
+  }
+  return "";
+}
+
 function chooseBestPathColumn(tableDetail) {
   const visibleColumns = getVisibleColumns(tableDetail);
 
@@ -756,13 +777,21 @@ class MediaTaggingService {
 
   createDefaultMappingTable(payload = {}) {
     return this.withMediaWrite((db) => {
-      if (findTableDetail(getTableCatalog(db), DEFAULT_MAPPING_TABLE_NAME)) {
+      const tables = getTableCatalog(db);
+      if (findTableDetail(tables, DEFAULT_MAPPING_TABLE_NAME)) {
         throw new ConflictError(`${DEFAULT_MAPPING_TABLE_NAME} already exists.`);
       }
 
+      const config = payload.config ?? this.getPersistedConfig()?.config ?? { mediaTable: "media_assets" };
+      const warning = defaultMappingWarning(
+        findTableDetail(tables, config.mediaTable),
+        findTableDetail(tables, DEFAULT_TAG_TABLE_NAME)
+      );
+      if (warning) throw new ValidationError(warning);
+
       db.exec(DEFAULT_MAPPING_TABLE_CREATE_SQL);
       return this.getViewState({
-        config: payload.config ?? this.getPersistedConfig()?.config ?? {},
+        config,
         skippedMediaKeys: payload.skippedMediaKeys ?? [],
       });
     });
@@ -972,6 +1001,9 @@ class MediaTaggingService {
       mappingSelection: {
         selectedTableName: inferredMapping.selectedTableName,
         autoDetected: inferredMapping.autoDetected,
+        defaultSqlWarning: mediaTableDetail && !requestedMappingTableDetail
+          ? defaultMappingWarning(mediaTableDetail, tagTableDetail)
+          : "",
       },
       tags: tagOptions,
       workflow,

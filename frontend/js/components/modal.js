@@ -21,7 +21,6 @@ import {
     QUERY_CHART_TYPES,
 } from '../lib/queryCharts.js';
 import {
-    getMediaMappingTemplateWarning,
     hasDefaultMediaTaggingTagTable,
     hasDefaultMediaTaggingMappingTable,
     MEDIA_TAGGING_DEFAULT_MAPPING_TABLE,
@@ -2820,7 +2819,7 @@ export function renderCopyColumnModal(modal, state) {
 function renderCreateMediaTaggingMappingTableForm(modal, state) {
     const mappingExists = hasDefaultMediaTaggingMappingTable(state.mediaTagging.schemaTables ?? []);
     const readOnly = Boolean(state.mediaTagging.connection?.readOnly);
-    const templateWarning = getMediaMappingTemplateWarning(state.mediaTagging);
+    const templateWarning = state.mediaTagging.mappingSelection?.defaultSqlWarning;
 
     return `
     <form class="space-y-5" data-form="create-media-tagging-mapping-table">

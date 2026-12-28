@@ -27,11 +27,7 @@ import {
     validateQueryChartConfig,
 } from './lib/queryCharts.js';
 import { buildChartMarkdownImage, buildChartPublicUrl } from './lib/chartPublicUrl.js';
-import {
-    getMediaMappingTemplateWarning,
-    MEDIA_TAGGING_DEFAULT_MAPPING_TABLE,
-    MEDIA_TAGGING_DEFAULT_TAG_TABLE,
-} from './lib/mediaTaggingDefaults.js';
+import { MEDIA_TAGGING_DEFAULT_MAPPING_TABLE, MEDIA_TAGGING_DEFAULT_TAG_TABLE } from './lib/mediaTaggingDefaults.js';
 import { buildTextExportFilename } from './utils/exportFilenames.js';
 import { trackResultNumbers, trackEditedNumbers } from './utils/tableDuplicate.js';
 import { downloadTextFile } from './utils/download.js';
@@ -9066,7 +9062,7 @@ export async function submitCreateMediaTaggingTagTable() {
 }
 
 export async function submitCreateMediaTaggingMappingTable() {
-    if (state.modal?.kind !== 'create-media-tagging-mapping-table' || getMediaMappingTemplateWarning(state.mediaTagging)) {
+    if (state.modal?.kind !== 'create-media-tagging-mapping-table' || state.mediaTagging.mappingSelection?.defaultSqlWarning) {
         return null;
     }
 

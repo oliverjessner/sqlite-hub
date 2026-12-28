@@ -1,6 +1,5 @@
 import { escapeHtml, formatCellValue, formatNumber, highlightSql, truncateMiddle } from '../utils/format.js';
 import {
-    getMediaMappingTemplateWarning,
     hasDefaultMediaTaggingTagTable,
     hasDefaultMediaTaggingMappingTable,
     MEDIA_TAGGING_DEFAULT_MAPPING_TABLE,
@@ -762,7 +761,7 @@ function renderMappingSection(state) {
     const mappingCandidate =
         candidates.find(candidate => candidate.tableName === MEDIA_TAGGING_DEFAULT_MAPPING_TABLE) ?? null;
     const mappingReady = mappingCandidate && !mappingCandidate.requiredColumns?.length;
-    const templateWarning = getMediaMappingTemplateWarning(state.mediaTagging);
+    const templateWarning = state.mediaTagging.mappingSelection?.defaultSqlWarning;
 
     return `
     <section class="media-tagging-card shell-section">
@@ -780,6 +779,7 @@ function renderMappingSection(state) {
             data-action="open-modal"
             data-modal="create-media-tagging-mapping-table"
             type="button"
+            ${state.mediaTagging.previewLoading ? 'disabled' : ''}
           >
             ${mappingExists || templateWarning || state.mediaTagging.connection?.readOnly ? 'Preview SQL' : 'Create Mapping Table'}
           </button>

@@ -6,7 +6,7 @@ const test = require("node:test");
 const Database = require("better-sqlite3");
 const { MediaTaggingService } = require("../server/services/sqlite/mediaTaggingService");
 const { AppStateStore } = require("../server/services/storage/appStateStore");
-const { ConflictError, ReadOnlyError } = require("../server/utils/errors");
+const { ConflictError, ReadOnlyError, ValidationError } = require("../server/utils/errors");
 
 const config = { mediaTable: "media_assets", pathColumn: "path", taggedColumn: "tagged" };
 
@@ -71,6 +71,27 @@ test("explicit media columns work without name hints but must exist", (t) => {
     assert.equal(invalid.workflow.ready, false);
     assert.ok(invalid.issues.some(issue => issue.code === code && issue.severity === "alert"));
   }
+});
+
+test("the join template requires a unique id on both sides and rechecks before writing", (t) => {
+  const { db, service } = fixture(t);
+  db.exec(`
+    DROP TABLE media_assets;
+    CREATE TABLE media_assets (id INTEGER, path TEXT, tagged INTEGER, PRIMARY KEY (id, path));
+    CREATE UNIQUE INDEX some_ids ON media_assets(id) WHERE tagged = 1;
+    CREATE TABLE media_tags (id INTEGER, name TEXT, UNIQUE(id, name));
+  `);
+  const warning = () => service.getViewState({ config }).mappingSelection.defaultSqlWarning;
+  assert.match(warning(), /unique id column in media_assets/);
+  db.exec("CREATE UNIQUE INDEX asset_ids ON media_assets(id)");
+  assert.match(warning(), /unique id column in media_tags/);
+  db.exec("CREATE UNIQUE INDEX tag_ids ON media_tags(id)");
+  assert.equal(warning(), "");
+  db.exec("DROP INDEX tag_ids");
+  assert.throws(() => service.createDefaultMappingTable({ config }), ValidationError);
+  assert.equal(db.prepare("SELECT name FROM sqlite_schema WHERE name = 'media_asset_tags'").get(), undefined);
+  db.exec("CREATE UNIQUE INDEX tag_ids ON media_tags(id)");
+  assert.equal(service.createDefaultMappingTable({ config }).mappingCandidates.length, 1);
 });
 
 test("media table setup rolls back DDL when the updated view cannot be loaded", (t) => {

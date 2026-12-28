@@ -1,6 +1,6 @@
 # v4.0.0
 
-- **Media Tagging** starts with **Media Source**. A checklist shows the remaining steps as you create each table and keeps your source selected. Expand **Technical details** for diagnostics. Both SQL previews remain available when the default join table would link to a different source.
+- **Media Tagging** starts with **Media Source**. A checklist shows the remaining steps as you create each table and keeps your source selected. Expand **Technical details** for diagnostics. If the default join table would link to the wrong source or a non-unique key, you can still preview its SQL.
 - The safety dialog shows the age and creation date of the last verified backup for the active database. Before restoring, choose **Preview changes** to see which tables and rows would be added, changed or removed. Return to the confirmation dialog to decide whether to proceed.
 - **Charts** shows the source query and last run time on each card. When SQLite Hub limits the result, a yellow **Partial data** notice also appears in PNG downloads and linked charts in **Documents**.
 - **Table Advisor** shows **Issue severity** by each finding and **Change risk** with the recommendation. Full analyses explain how each finding affects the **Table health score**.
