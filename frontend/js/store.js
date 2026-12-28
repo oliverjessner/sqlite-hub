@@ -726,6 +726,8 @@ const state = {
 };
 
 function emitChange(change) {
+    // Keep the loading message until the latest route can use the restored connection and tabs.
+    if (initializing) return;
     listeners.forEach(listener => listener(getState(), change));
 }
 

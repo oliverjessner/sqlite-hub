@@ -84,14 +84,18 @@ test("navigation during startup loads only the latest route after the active dat
   const { store, handlers, start, navigate, checkRequests } = await fixture(t, "#/documents/first");
   const pending = Promise.withResolvers();
   handlers["/api/connections/active"] = () => pending.promise;
+  const views = [];
+  store.subscribe(state => views.push(state.route.name));
   const initializing = start();
   assert.equal(store.getState().route.params.documentId, "first");
   await navigate("#/settings");
   await navigate("#/editor/results");
   checkRequests(startup);
+  assert.deepEqual(views, []);
   pending.resolve(ok(active));
   await initializing;
   checkRequests(["/api/db/status", "/api/sql/history"]);
+  assert.deepEqual([...new Set(views)], ["editorResults"]);
   const { ready, route, editor } = store.getState();
   assert.equal(ready, true);
   assert.equal(route.name, "editorResults");
