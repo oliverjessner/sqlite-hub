@@ -49,17 +49,19 @@ function seed(file, implementation, size) {
   }
 }
 
-function measure(implementation, file, offset) {
+function measure(implementation, file, offset, previousSnapshot) {
   const { AppStateStore } = require(implementation);
   const store = new AppStateStore(file, { alreadyInitialized: true });
   try {
+    const [query, access] = previousSnapshot?.split(":").map(Number) ?? [];
     const start = performance.now();
-    const { snapshot, ...page } = store.listActivityLogs({
+    const page = store.listActivityLogs({
       databaseKey: "shop", limit: LIMIT, offset: Number(offset), includeSnapshot: true,
+      snapshot: previousSnapshot ? { query, access } : null,
     });
     const elapsedMs = performance.now() - start;
     const { maxRSS } = process.resourceUsage();
-    if (implementation === CURRENT) assert.ok(snapshot);
+    if (implementation === CURRENT) assert.ok(page.snapshot);
     process.stdout.write(JSON.stringify({ page, elapsedMs, maxRSS }));
   } finally {
     store.db.close();
@@ -69,10 +71,15 @@ function measure(implementation, file, offset) {
 function benchmark(file, size, baseline) {
   seed(file, baseline ?? CURRENT, size);
   const total = size * 9 / 10;
+  let snapshot;
   function read(version, implementation, offset = 0) {
     // Each child has its own lifetime RSS peak. Run only one at a time.
-    const { page, elapsedMs, maxRSS } = JSON.parse(execFileSync(process.execPath,
-      [__filename, "--measure", implementation, file, String(offset)], { encoding: "utf8" }));
+    const args = [__filename, "--measure", implementation, file, String(offset)];
+    if (offset) args.push(snapshot);
+    const { page, elapsedMs, maxRSS } = JSON.parse(execFileSync(process.execPath, args, { encoding: "utf8" }));
+    if (offset) assert.equal(page.snapshot, snapshot);
+    snapshot = page.snapshot;
+    delete page.snapshot;
     assert.deepEqual([page.total, page.offset, page.limit, page.items.length, page.hasMore],
       [total, offset, LIMIT, LIMIT, offset + LIMIT < total]);
     page.items.forEach((item, index) => {
@@ -100,6 +107,7 @@ function benchmark(file, size, baseline) {
   } else {
     read("current", CURRENT);
   }
+  read("current", CURRENT, Math.floor(total / 2 / LIMIT) * LIMIT);
   read("current", CURRENT, total - LIMIT);
 }
 
