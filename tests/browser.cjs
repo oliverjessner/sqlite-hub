@@ -157,6 +157,71 @@ test("backup comparison cancels a locked reader, restores focus and can be reope
   await page.locator(trigger + ":focus").waitFor();
 });
 
+test("restore preview compares the selected backup and returns to confirmation without writes", async t => {
+  const { page, url, connectionManager, services, sample } = await createBrowserSession(t);
+  const db = connectionManager.getActiveDatabase();
+  const { backupService } = services;
+  // Backup filenames have second precision. Separate both creation dates from re-verification.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() - 120_000 });
+  db.exec("INSERT INTO notes VALUES (1, 'Original')");
+  const selected = await backupService.createActiveBackup({ name: "Earlier copy" });
+  t.mock.timers.tick(60_000);
+  db.exec("UPDATE notes SET title = 'Current'; CREATE TABLE current_only (id INTEGER PRIMARY KEY)");
+  const latest = await backupService.createActiveBackup({ name: "Latest copy" });
+  t.mock.timers.reset();
+  backupService.verifyBackupRecord(latest.id);
+  db.exec("INSERT INTO notes VALUES (2, 'Only in live database')");
+
+  const writes = [];
+  const sessions = [];
+  await page.route(url => url.pathname.startsWith("/api/backups"), route => {
+    const request = route.request();
+    if (/\/(latest-verified|diff)$/.test(new URL(request.url()).pathname)) {
+      sessions.push(request.headers()["x-database-session"]);
+    }
+    if (request.method() === "GET") return route.continue();
+    writes.push(`${request.method()} ${request.url()}`);
+    return route.abort();
+  });
+  await page.goto(url + "/#/backups");
+  await page.locator(`[data-action="open-restore-backup-modal"][data-backup-id="${selected.id}"]`).click();
+  const safety = page.locator('[data-modal-kind="backup-safety"]');
+  const preview = page.locator('[data-modal-kind="backup-restore-preview"]');
+  const trigger = '[data-action="preview-restore-backup"]';
+  const confirm = '[data-action="backup-safety-continue"]';
+  const latestTime = safety.locator("[data-latest-verified-backup] time[datetime]");
+  assert.equal(await latestTime.getAttribute("datetime"), latest.createdAt);
+  assert.match(await safety.locator(trigger).textContent(), /Preview changes/);
+
+  for (const action of ["back", "escape"]) {
+    await safety.locator(trigger).click();
+    const dataTab = preview.locator('[data-action="set-backup-diff-tab"][data-tab="data"]');
+    await dataTab.waitFor();
+    assert.equal(await preview.locator(confirm).count(), 0);
+    if (action === "back") {
+      await preview.getByText("current_only", { exact: true }).waitFor();
+      await dataTab.click();
+      await preview.locator("details summary").click();
+      const groups = preview.locator("details section");
+      const changed = groups.filter({ hasText: "Rows changed" }).locator("tbody td");
+      assert.deepEqual(await changed.allTextContents(), ["title", "Original", "Current"]);
+      await groups.filter({ hasText: "Rows removed" }).getByText("Only in live database").waitFor();
+      await preview.locator('[data-action="close-modal"]').filter({ hasText: "Back to restore" }).click();
+    } else {
+      await page.keyboard.press("Escape");
+    }
+    await safety.locator(trigger + ":focus").waitFor();
+    assert.ok(await safety.locator(confirm).isEnabled());
+    assert.ok((await safety.textContent()).includes(selected.name));
+  }
+  await safety.locator('[data-action="backup-safety-cancel"]').click();
+  await safety.waitFor({ state: "hidden" });
+  assert.deepEqual(writes, []);
+  assert.ok(sessions.length >= 3 && sessions.every(id => id === connectionManager.activeSession.id));
+  assert.deepEqual(committedTitles(sample), ["Current", "Only in live database"]);
+  assert.ok(db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'current_only'").get());
+});
+
 async function openEditor(t, options = {}) {
   const session = await createBrowserSession(t, options);
   const { page, url, connectionManager } = session;

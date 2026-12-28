@@ -455,6 +455,7 @@ const state = {
     connections: {
         recent: [],
         active: null,
+        sessionId: null,
         transactionId: null,
         resolvingTransaction: false,
         tags: [],
@@ -838,6 +839,7 @@ function createEmptyBackupDiffState() {
 }
 
 function resetBackupDiff() {
+    if (state.modal?.kind === 'backup-restore-preview') state.modal = null;
     if (backupDiffController) {
         backupDiffController.abort();
         backupDiffController = null;
@@ -1842,9 +1844,14 @@ async function refreshConnectionsState() {
 
         // A failed sidebar request must not leave the previous database's drafts active.
         const connectionChanged = !sameDatabase(state.connections.active, activeResponse.data);
+        const sessionId = activeResponse.metadata?.sessionId ?? null;
+        if (connectionChanged || sessionId !== state.connections.sessionId) {
+            if (state.modal?.kind === 'backup-safety') state.modal = null;
+            resetBackupDiff();
+        }
+        state.connections.sessionId = sessionId;
         if (connectionChanged) {
             state.logs = createLogsState(state.logs.filters);
-            resetBackupDiff();
             resetTableAdvisor();
             if (state.route.name === 'data') {
                 ++routeLoadVersion;
@@ -3639,6 +3646,16 @@ function startModalSubmission() {
 }
 
 function closeModalInternal() {
+    if (state.modal?.kind === 'backup-restore-preview') {
+        const { backupId, connectionId } = state.modal;
+        resetBackupDiff();
+        if (state.route.name === 'backups' && state.connections.active?.id === connectionId) {
+            openRestoreBackupModal(backupId, { fromPreview: true });
+        } else {
+            emitChange();
+        }
+        return;
+    }
     if (state.modal?.kind === 'discard-table-draft') {
         finishDiscardTableDraft?.(false);
         return;
@@ -3790,6 +3807,10 @@ export async function setRoute(route, { initial = false } = {}) {
     if (state.route.name === 'tableDesigner' && route.name !== 'tableDesigner') clearActiveDesignerDraft();
     if (state.modal?.kind === 'transaction-switch' && !state.modal.submitting) closeModalInternal();
     if (state.modal?.kind === 'row-update-preview') state.modal = null;
+    if (state.modal?.kind === 'backup-restore-preview') resetBackupDiff();
+    if (state.modal?.kind === 'backup-safety' && state.modal.operation === 'restore' && !state.modal.submitting) {
+        state.modal = null;
+    }
     const browser = state.dataBrowser;
     const isDataRoute = route.name === 'data';
     const nextMode = route.params?.rowPrimaryKey != null ? 'browse' : (route.params?.mode === 'sheets' ? 'sheets' : 'browse');
@@ -7065,18 +7086,14 @@ export async function submitImportSql(payload) {
             const preview = await api.previewImportSql(payload);
 
             if (preview.data?.requiresSafetyBackup) {
-                state.modal = {
-                    kind: 'backup-safety',
+                openBackupSafetyDialog({
                     operation: 'import',
                     importPayload: payload,
                     backupType: 'pre_import',
                     backupName: 'Before import',
                     notes: `SQL import, ${preview.data.statementCount ?? 0} statements, ${preview.data.sizeBytes ?? 0} bytes`,
                     description: 'This SQL dump is large enough to change substantial data. Creating a backup allows you to restore the current state if the import goes wrong.',
-                    error: null,
-                    submitting: false,
-                };
-                emitChange();
+                });
                 return null;
             }
         } catch (error) {
@@ -7345,7 +7362,18 @@ export async function downloadBackup(backupId) {
     }
 }
 
-export async function openBackupDiffDrawer(backupId) {
+export function openBackupDiffDrawer(backupId) {
+    return loadBackupDiff(backupId, false);
+}
+
+export function previewRestoreBackup() {
+    const modal = state.modal;
+    if (modal?.kind !== 'backup-safety' || modal.operation !== 'restore' || modal.submitting ||
+        modal.connectionId !== state.connections.active?.id || state.route.name !== 'backups') return;
+    return loadBackupDiff(modal.backupId, true);
+}
+
+async function loadBackupDiff(backupId, preview) {
     const backup = state.backups.items.find(item => String(item.id) === String(backupId));
     const active = state.connections.active;
     if (!backup || !active) {
@@ -7354,11 +7382,14 @@ export async function openBackupDiffDrawer(backupId) {
     }
 
     resetBackupDiff();
+    if (preview) {
+        state.modal = { kind: 'backup-restore-preview', backupId: backup.id, connectionId: active.id };
+    }
     const controller = new AbortController();
     backupDiffController = controller;
     const diff = state.backups.diff;
     Object.assign(diff, {
-        visible: true,
+        visible: !preview,
         backupId: backup.id,
         backupName: backup.name,
         backupCreatedAt: backup.createdAt,
@@ -7372,6 +7403,7 @@ export async function openBackupDiffDrawer(backupId) {
     try {
         const { data } = await api.getBackupDiff(backup.id, {
             connectionId: active.id,
+            sessionId: state.connections.sessionId,
             signal: controller.signal,
             onProgress(progress) {
                 if (controller !== backupDiffController) return;
@@ -7400,7 +7432,7 @@ export async function openBackupDiffDrawer(backupId) {
 }
 
 export function setBackupDiffTab(tab) {
-    if (!state.backups.diff.visible) {
+    if (!state.backups.diff.visible && state.modal?.kind !== 'backup-restore-preview') {
         return;
     }
 
@@ -7415,33 +7447,61 @@ export function closeBackupDiffDrawer() {
     return backupId;
 }
 
-export function openRestoreBackupModal(backupId) {
-    const backup = state.backups.items.find(item => String(item.id) === String(backupId));
+function openBackupSafetyDialog(options) {
+    const connectionId = state.connections.active?.id;
+    const modal = {
+        kind: 'backup-safety',
+        ...options,
+        connectionId,
+        sessionId: state.connections.sessionId,
+        backupStatus: connectionId ? 'loading' : 'error',
+        latestVerifiedBackup: null,
+        error: null,
+        submitting: false,
+    };
+    state.modal = modal;
+    emitChange();
+    if (connectionId) void loadLatestVerifiedBackup(modal);
+}
 
-    if (!backup) {
+async function loadLatestVerifiedBackup(modal) {
+    try {
+        const { data } = await api.getLatestVerifiedBackup(modal.connectionId, modal.sessionId);
+        modal.latestVerifiedBackup = data;
+        modal.backupStatus = 'ready';
+    } catch {
+        modal.backupStatus = 'error';
+    }
+    if (state.modal === modal && state.connections.active?.id === modal.connectionId) emitChange();
+}
+
+export function openRestoreBackupModal(backupId, { fromPreview = false } = {}) {
+    const backup = state.backups.items.find(item => String(item.id) === String(backupId));
+    const active = state.connections.active;
+    if (!active || active.readOnly || !backup?.fileExists || backup.status !== 'verified' || backup.connectionId !== active.id) {
         pushToast('The selected backup could not be loaded.', 'alert');
         return;
     }
 
-    state.modal = {
-        kind: 'backup-safety',
+    openBackupSafetyDialog({
         operation: 'restore',
+        fromPreview,
         backupId: backup.id,
         backupName: backup.name,
+        backupCreatedAt: backup.createdAt,
+        backupSourcePath: backup.sourcePath,
+        restoreTargetPath: active.path,
         backupType: 'pre_restore',
         backupNameBeforeOperation: `Before restore of ${backup.name}`,
         description: 'Restoring replaces the current database file with this backup.',
-        error: null,
-        submitting: false,
-    };
-    emitChange();
+    });
 }
 
-async function restoreBackupById(backupId) {
+async function restoreBackupById(backupId, sessionId) {
     state.backups.operationLoading = true;
 
     try {
-        const response = await api.restoreBackup(backupId);
+        const response = await api.restoreBackup(backupId, sessionId);
         scheduleDatabaseStatusRefresh();
         pushToast(response.message || 'Backup restored.', 'success');
         await Promise.all([refreshConnectionsState(), refreshBackupsState()]);
@@ -7458,7 +7518,7 @@ async function createSafetyBackupFromModal(modal) {
         name: modal.backupNameBeforeOperation ?? modal.backupName,
         notes: modal.notes,
         type: modal.backupType,
-    });
+    }, modal.sessionId);
 
     if (state.route.name === 'backups') {
         await refreshBackupsState();
@@ -7470,7 +7530,7 @@ async function createSafetyBackupFromModal(modal) {
 export async function submitBackupSafetyChoice(choice) {
     const modal = state.modal;
 
-    if (modal?.kind !== 'backup-safety' || modal.submitting) {
+    if (modal?.kind !== 'backup-safety' || modal.submitting || !['cancel', 'create', 'continue'].includes(choice)) {
         return false;
     }
 
@@ -7484,12 +7544,12 @@ export async function submitBackupSafetyChoice(choice) {
     try {
         if (choice === 'create') {
             await createSafetyBackupFromModal(modal);
+            if (state.modal !== modal) return false;
         }
 
         if (modal.operation === 'restore') {
-            await restoreBackupById(modal.backupId);
+            await restoreBackupById(modal.backupId, modal.sessionId);
         } else if (modal.operation === 'sql') {
-            if (state.modal !== modal) return false;
             closeModalInternal();
             if (modal.sqlText !== state.editor.sqlText || modal.executionVersion !== editorExecutionVersion) {
                 pushToast('The query or active database changed. Review it before running again.', 'alert');
@@ -7503,10 +7563,10 @@ export async function submitBackupSafetyChoice(choice) {
             });
         }
 
-        closeModalInternal();
+        if (state.modal === modal) closeModalInternal();
         return true;
     } catch (error) {
-        withModalError(error);
+        if (state.modal === modal) withModalError(error);
         return false;
     }
 }
@@ -7720,8 +7780,7 @@ export async function executeCurrentQuery(options = {}) {
 
     if (!options.skipSafety && riskyOperations.length) {
         const context = buildRiskySqlBackupContext(riskyOperations);
-        state.modal = {
-            kind: 'backup-safety',
+        openBackupSafetyDialog({
             operation: 'sql',
             backupType: context.type,
             backupName: context.name,
@@ -7729,10 +7788,7 @@ export async function executeCurrentQuery(options = {}) {
             description: context.description,
             sqlText,
             executionVersion: editorExecutionVersion,
-            error: null,
-            submitting: false,
-        };
-        emitChange();
+        });
         return false;
     }
 

@@ -87,6 +87,7 @@ import {
     openGenerateTypesModal,
     openDeleteBackupModal,
     openRestoreBackupModal,
+    previewRestoreBackup,
     openDeleteQueryChartModal,
     openDataExportModal,
     openGenerateDataModal,
@@ -1912,10 +1913,11 @@ async function handleDocumentMarkdownImport(fileInput) {
 function renderApp(state, change) {
     // Keep Cancel and its keyboard focus in place throughout a streamed comparison.
     if (change === 'backup-diff-progress' && state.route.name === 'backups') {
-        const status = shellRefs.panel.querySelector('[data-backup-diff-progress]');
+        const preview = state.modal?.kind === 'backup-restore-preview';
+        const status = (preview ? shellRefs.modal : shellRefs.panel).querySelector('[data-backup-diff-progress]');
         if (status) {
             replaceChildrenFromRenderedMarkup(status, renderBackupDiffProgress(state.backups.diff.progress));
-            lastRenderedPanelMarkup = renderBackupDiffDrawer(state);
+            if (!preview) lastRenderedPanelMarkup = renderBackupDiffDrawer(state);
             return;
         }
     }
@@ -3586,6 +3588,9 @@ async function handleAction(actionNode) {
             return;
         case 'open-restore-backup-modal':
             openRestoreBackupModal(actionNode.dataset.backupId);
+            return;
+        case 'preview-restore-backup':
+            await previewRestoreBackup();
             return;
         case 'open-compare-backup-drawer':
             await openBackupDiffDrawer(actionNode.dataset.backupId);

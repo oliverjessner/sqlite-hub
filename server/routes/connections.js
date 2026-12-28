@@ -299,7 +299,10 @@ function createConnectionsRouter({ connectionManager, importService, backupServi
       res.json(
         successResponse({
           data: active,
-          metadata: { transactionId: queryWorker?.transactionId ?? null },
+          metadata: {
+            transactionId: queryWorker?.transactionId ?? null,
+            sessionId: connectionManager.activeSession?.id ?? null,
+          },
           readOnly: active?.readOnly,
         })
       );

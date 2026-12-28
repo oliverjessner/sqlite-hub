@@ -535,14 +535,14 @@ function renderDataSampleGroup(title, samples, renderer) {
   `;
 }
 
-function renderDataTableDetails(table) {
+function renderDataTableDetails(table, preview) {
     const sampleMarkup = [
         renderDataSampleGroup('Rows added', table.samples?.added, sample =>
-            renderAddedOrRemovedSample(sample, 'Current'),
+            renderAddedOrRemovedSample(sample, preview ? 'Backup' : 'Current'),
         ),
         renderDataSampleGroup('Rows changed', table.samples?.changed, renderChangedRowSample),
         renderDataSampleGroup('Rows removed', table.samples?.removed, sample =>
-            renderAddedOrRemovedSample(sample, 'Backup'),
+            renderAddedOrRemovedSample(sample, preview ? 'Current' : 'Backup'),
         ),
     ]
         .filter(Boolean)
@@ -559,7 +559,7 @@ function renderDataTableDetails(table) {
     return `<div class="space-y-4 border-t border-outline-variant/10 px-4 py-4">${sampleMarkup}</div>`;
 }
 
-function renderDataTableRow(table) {
+function renderDataTableRow(table, preview) {
     const canExpand =
         table.status === 'comparable' &&
         ((table.samples?.added?.length ?? 0) ||
@@ -586,12 +586,12 @@ function renderDataTableRow(table) {
     return `
     <details class="border-t border-outline-variant/10">
       <summary class="cursor-pointer list-none">${summary}</summary>
-      ${renderDataTableDetails(table)}
+      ${renderDataTableDetails(table, preview)}
     </details>
   `;
 }
 
-function renderBackupDiffData(diff) {
+function renderBackupDiffData(diff, preview) {
     const tables = diff?.data?.tables ?? [];
 
     if (!tables.length) {
@@ -610,7 +610,7 @@ function renderBackupDiffData(diff) {
         <div>Changed</div>
         <div>Removed</div>
       </div>
-      ${tables.map(renderDataTableRow).join('')}
+      ${tables.map(table => renderDataTableRow(table, preview)).join('')}
     </div>
   `;
 }
@@ -637,7 +637,53 @@ export function renderBackupDiffProgress(progress) {
     `;
 }
 
-function renderBackupDiffDrawerBody(diffState) {
+// Compare describes changes since the backup. A restore would apply the opposite
+// changes. Keep the actual Backup / Current values paired with their source.
+function restoreImpact(diff) {
+    const { summary, schema, data } = diff;
+    const reverse = group => ({ ...group, added: group.removed, removed: group.added });
+    const actions = { added: 'removed', removed: 'added' };
+    const changed = schema.changed.map(entry => ({
+        ...entry,
+        changes: entry.changes.map(change => ({ ...change, action: actions[change.action] ?? change.action })),
+    }));
+    const tables = data.tables.map(table => ({
+        ...reverse(table),
+        samples: reverse(table.samples),
+        statusLabel: table.status === 'added_table' ? 'Removed table'
+            : table.status === 'removed_table' ? 'Added table' : table.statusLabel,
+    }));
+    return {
+        ...diff,
+        summary: {
+            ...summary,
+            tablesAdded: summary.tablesRemoved,
+            tablesRemoved: summary.tablesAdded,
+            rowsAdded: summary.rowsRemoved,
+            rowsRemoved: summary.rowsAdded,
+        },
+        schema: { ...reverse(schema), changed },
+        data: { tables },
+    };
+}
+
+export function renderRestorePreview(diffState) {
+    return `
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="min-w-0 break-words font-bold text-on-surface">${escapeHtml(diffState.backupName)}</div>
+        <button class="standard-button" type="button" data-action="close-modal" autofocus>
+          ${diffState.loading ? 'Cancel preview' : 'Back to restore'}
+        </button>
+      </div>
+      <p class="text-sm leading-6 text-on-surface-variant">
+        Restoring would replace the current database with this backup. The preview shows what would be added, changed or removed.
+        No changes have been made.
+      </p>
+      ${renderBackupDiffBody(diffState, true)}
+    `;
+}
+
+function renderBackupDiffBody(diffState, preview = false) {
     if (diffState.loading) {
         return `
       <div class="custom-scrollbar min-h-0 flex-1 overflow-auto px-5 py-5">
@@ -645,7 +691,7 @@ function renderBackupDiffDrawerBody(diffState) {
         <div class="mt-2 space-y-2 text-sm text-on-surface" data-backup-diff-progress role="status" aria-atomic="true">
           ${renderBackupDiffProgress(diffState.progress)}
         </div>
-        <button class="standard-button mt-4" data-action="cancel-backup-diff" type="button">Cancel</button>
+        ${preview ? '' : '<button class="standard-button mt-4" data-action="cancel-backup-diff" type="button">Cancel</button>'}
       </div>
     `;
     }
@@ -661,22 +707,24 @@ function renderBackupDiffDrawerBody(diffState) {
     `;
     }
 
-    const diff = diffState.data;
-
-    if (!diff) {
+    if (!diffState.data) {
         return '';
     }
 
+    const diff = preview ? restoreImpact(diffState.data) : diffState.data;
     const activeTab = diffState.activeTab === 'data' ? 'data' : 'schema';
 
     return `
-    <div class="custom-scrollbar min-h-0 flex-1 overflow-auto px-5 py-5">
+    <div class="${preview ? 'min-w-0' : 'custom-scrollbar min-h-0 flex-1 overflow-auto px-5 py-5'}">
       <div class="grid grid-cols-1 gap-3">
         ${renderBackupDiffMetaItem('Created', formatDateTime(diff.backup?.createdAt ?? diffState.backupCreatedAt))}
         ${renderBackupDiffMetaItem('Current', diff.current?.label || diffState.currentLabel || 'Current database')}
       </div>
       <section class="mt-5">
         ${renderBackupDiffSummary(diff.summary)}
+        ${preview && diff.summary.skippedTables ? `
+          <p class="mt-2 text-sm text-primary-container">Row counts exclude skipped tables. Restoring will replace those tables too.</p>
+        ` : ''}
       </section>
       ${
           hasBackupDiffChanges(diff.summary)
@@ -692,7 +740,7 @@ function renderBackupDiffDrawerBody(diffState) {
               `
       }
       ${renderBackupDiffTabs(activeTab)}
-      ${activeTab === 'schema' ? renderBackupDiffSchema(diff) : renderBackupDiffData(diff)}
+      ${activeTab === 'schema' ? renderBackupDiffSchema(diff) : renderBackupDiffData(diff, preview)}
     </div>
   `;
 }
@@ -735,7 +783,7 @@ export function renderBackupDiffDrawer(state) {
           ${diffState.error ? renderStatusBadge('error', 'muted') : ''}
         </div>
       </div>
-      ${renderBackupDiffDrawerBody(diffState)}
+      ${renderBackupDiffBody(diffState)}
     </section>
   `;
 }

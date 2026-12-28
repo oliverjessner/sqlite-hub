@@ -229,6 +229,17 @@ export function getBackups(options = {}) {
   return request(`/api/backups${query ? `?${query}` : ""}`);
 }
 
+function backupSessionHeaders(sessionId) {
+  return sessionId ? { "X-Database-Session": sessionId } : {};
+}
+
+export function getLatestVerifiedBackup(connectionId, sessionId) {
+  return request(`/api/backups/latest-verified?connectionId=${encodeURIComponent(connectionId)}`, {
+    headers: backupSessionHeaders(sessionId),
+    validateData: data => data === null || (data?.id != null && typeof data.createdAt === "string"),
+  });
+}
+
 export function getBackup(backupId) {
   return request(`/api/backups/${encodeURIComponent(backupId)}`);
 }
@@ -244,7 +255,7 @@ export async function getBackupDiff(backupId, options = {}) {
 
   const query = params.toString();
   const path = `/api/backups/${encodeURIComponent(backupId)}/diff${query ? `?${query}` : ""}`;
-  const response = await fetchResponse(path, { signal: options.signal });
+  const response = await fetchResponse(path, { signal: options.signal, headers: backupSessionHeaders(options.sessionId) });
   if (!response.ok || !options.onProgress || response.headers.get("content-type")?.includes("application/json")) {
     return parseResponse(response);
   }
@@ -255,9 +266,10 @@ export async function getBackupDiff(backupId, options = {}) {
   return { data };
 }
 
-export function createBackup(payload = {}) {
+export function createBackup(payload = {}, sessionId) {
   return request("/api/backups", {
     method: "POST",
+    headers: backupSessionHeaders(sessionId),
     body: payload,
   });
 }
@@ -269,9 +281,10 @@ export function updateBackup(backupId, payload = {}) {
   });
 }
 
-export function restoreBackup(backupId) {
+export function restoreBackup(backupId, sessionId) {
   return request(`/api/backups/${encodeURIComponent(backupId)}/restore`, {
     method: "POST",
+    headers: backupSessionHeaders(sessionId),
   });
 }
 
