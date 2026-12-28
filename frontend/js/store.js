@@ -156,6 +156,7 @@ function createClosedTableDesignerConstraintsDrawer() {
 }
 
 let routeLoadVersion = 0;
+let initializing = false;
 let browseController = null;
 let sheetRequest = null;
 let dataSearchTimer = null;
@@ -725,6 +726,8 @@ const state = {
 };
 
 function emitChange(change) {
+    // Keep the loading message until the latest route can use the restored connection and tabs.
+    if (initializing) return;
     listeners.forEach(listener => listener(getState(), change));
 }
 
@@ -3563,7 +3566,7 @@ async function loadRouteData(route, options = {}) {
     }
 
     if (route.name === 'landing' || route.name === 'connections') {
-        await refreshConnectionsState();
+        if (!options.initial) await refreshConnectionsState();
         return;
     }
 
@@ -3604,7 +3607,7 @@ async function loadRouteData(route, options = {}) {
             await loadMediaTagging(version);
             return;
         case 'settings':
-            await refreshSettingsState();
+            if (!options.initial) await refreshSettingsState();
             await refreshSettingsMcpStatus();
             await checkSettingsAppVersion({ silent: true });
             return;
@@ -3765,20 +3768,27 @@ export function subscribe(listener) {
     return () => listeners.delete(listener);
 }
 
-export async function initializeApp() {
+export async function initializeApp(route = state.route) {
+    initializing = true;
     state.ready = false;
-    emitChange();
-
-    await Promise.all([refreshConnectionsState(), refreshSettingsState(), refreshQueryHistoryState()]);
+    state.route = route;
+    try {
+        await Promise.all([refreshConnectionsState(), refreshSettingsState()]);
+    } finally {
+        initializing = false;
+    }
 
     state.ready = true;
     void refreshDatabaseStatus();
-    emitChange();
-
-    await loadRouteData(state.route);
+    await setRoute(state.route, { initial: true });
 }
 
-export async function setRoute(route) {
+export async function setRoute(route, { initial = false } = {}) {
+    // While the shared requests are pending, only the latest destination needs data.
+    if (initializing) {
+        state.route = route;
+        return;
+    }
     if (hasPendingDocumentChanges() && !await prepareDocumentNavigation()) return;
     if (state.modal?.kind === 'discard-table-draft') {
         closeModalInternal();
@@ -3814,7 +3824,7 @@ export async function setRoute(route) {
     }
     syncRouteContext();
     emitChange();
-    await loadRouteData(route);
+    await loadRouteData(route, { initial });
 }
 
 export function openModal(kind, options = {}) {
@@ -5870,7 +5880,7 @@ async function flushDocumentChanges() {
 }
 
 export function prepareDocumentNavigation() {
-    if (state.route.name !== 'documents') return null;
+    if (initializing || state.route.name !== 'documents') return null;
     if (state.documents.creating || state.documents.deleting || state.connections.loading) return Promise.resolve(false);
     if (!hasPendingDocumentChanges()) return null;
     documentNavigation ??= flushDocumentChanges().finally(() => { documentNavigation = null; });

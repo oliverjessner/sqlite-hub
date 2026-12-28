@@ -5383,7 +5383,4 @@ subscribe((state, change) => {
     router.syncDataRoute(state.route);
     renderApp(state, change);
 });
-renderApp(getState());
-initializeApp().then(() => {
-    router.start();
-});
+router.start(initializeApp);

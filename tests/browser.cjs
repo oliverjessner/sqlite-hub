@@ -14,7 +14,7 @@ test.before(async () => {
 });
 test.after(() => browser?.close());
 
-async function openEditor(t, { withSecondConnection = false, beforeOpen, sampleFile = "sample.db" } = {}) {
+async function createBrowserSession(t, { withSecondConnection = false, sampleFile = "sample.db" } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "sqlite-hub-browser-"));
   const errors = [];
   let runtime, server, page;
@@ -28,7 +28,7 @@ async function openEditor(t, { withSecondConnection = false, beforeOpen, sampleF
 
   runtime = createRuntime({ appStateDbPath: path.join(root, "state.db") });
   const { connectionManager, queryWorker } = runtime.services;
-  const sample = connectionManager.createConnection({
+  const sample = sampleFile && connectionManager.createConnection({
     filePath: path.join(root, sampleFile),
     initialize: db => db.exec("CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT UNIQUE)"),
   });
@@ -41,15 +41,6 @@ async function openEditor(t, { withSecondConnection = false, beforeOpen, sampleF
   server = listening.server;
   page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   page.on("pageerror", error => errors.push(error.message));
-  await beforeOpen?.(page, connectionManager.getActiveDatabase());
-  await page.goto(`${listening.url}/#/editor`);
-
-  const editor = page.locator('textarea[data-bind="current-query"]');
-  const results = page.locator('[data-action="set-editor-tab"][data-tab="results"]');
-  async function execute(sql) {
-    await editor.fill(sql);
-    await page.locator('[data-action="execute-query"]').click();
-  }
   async function changePort() {
     const previous = server;
     const next = await listen(runtime.app, 0);
@@ -58,9 +49,23 @@ async function openEditor(t, { withSecondConnection = false, beforeOpen, sampleF
     return next.url;
   }
   return {
-    page, editor, results, execute, sample, other, connectionManager, queryWorker,
+    page, url: listening.url, sample, other, connectionManager, queryWorker,
     root, services: runtime.services, changePort,
   };
+}
+
+async function openEditor(t, options = {}) {
+  const session = await createBrowserSession(t, options);
+  const { page, url, connectionManager } = session;
+  await options.beforeOpen?.(page, connectionManager.getActiveDatabase());
+  await page.goto(`${url}/#/editor`);
+  const editor = page.locator('textarea[data-bind="current-query"]');
+  const results = page.locator('[data-action="set-editor-tab"][data-tab="results"]');
+  async function execute(sql) {
+    await editor.fill(sql);
+    await page.locator('[data-action="execute-query"]').click();
+  }
+  return { ...session, editor, results, execute };
 }
 
 function committedTitles(connection) {
@@ -1866,6 +1871,47 @@ test("Query and Browse exports warn while the editor has uncommitted changes", a
   await page.locator('[data-action="open-query-export-modal"]').click();
   await cancel.waitFor();
   assert.equal(await warning.count(), 0);
+});
+
+const startupPaths = ["/api/connections/active", "/api/connections/recent", "/api/connections/tags", "/api/settings"];
+
+function trackStartupRequests(page) {
+  const requests = [];
+  page.on("request", request => {
+    const { pathname } = new URL(request.url());
+    if (pathname.startsWith("/api/")) requests.push(`${request.method()} ${pathname}`);
+  });
+  return requests;
+}
+
+test("a fresh landing page without a database makes only four API calls on startup and reload", async t => {
+  const { page, url } = await createBrowserSession(t, { sampleFile: null });
+  const requests = trackStartupRequests(page);
+  for (const navigate of [() => page.goto(`${url}/`), () => page.reload()]) {
+    requests.length = 0;
+    const responses = startupPaths.map(async path => {
+      const response = await page.waitForResponse(`**${path}`);
+      assert.ok(response.ok() || response.status() === 304);
+      await response.finished();
+    });
+    await Promise.all([...responses, navigate()]);
+    await page.waitForURL(`${url}/#/`);
+    await page.locator(".landing-view").getByText(/Open a local SQLite file/).waitFor();
+    assert.equal(await page.locator("[data-landing-database]").count(), 0);
+    assert.deepEqual(requests.toSorted(), startupPaths.map(path => `GET ${path}`));
+  }
+});
+
+test("a direct Sheets startup loads the linked table once without fetching query history", async t => {
+  const { page, url, sample, connectionManager } = await createBrowserSession(t);
+  connectionManager.getActiveDatabase().exec("CREATE TABLE archive (id INTEGER PRIMARY KEY); INSERT INTO notes (title) VALUES ('Linked note')");
+  const requests = trackStartupRequests(page);
+  await page.goto(`${url}/${tableHash(sample, "notes", "sheets")}`);
+  await page.locator('[data-sheet-cell][data-column-name="title"]').getByText("Linked note", { exact: true }).waitFor();
+  await waitForTableUrl(page, sample, "notes", "sheets");
+  await page.locator("#status-bar [data-db-main-size]").waitFor();
+  const expected = [...startupPaths, "/api/db/status", "/api/data", "/api/data/notes"];
+  assert.deepEqual(requests.toSorted(), expected.map(path => `GET ${path}`).sort());
 });
 
 test("the landing page shows the active file and opens all database dialogs on a narrow screen", async t => {
