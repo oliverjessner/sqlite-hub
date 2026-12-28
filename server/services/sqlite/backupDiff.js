@@ -6,6 +6,11 @@ const MIN_SAMPLE_LIMIT = 1;
 const MAX_SAMPLE_LIMIT = 100;
 const USER_SCHEMA_TYPES = new Set(["table", "index", "view", "trigger"]);
 
+function readQuickCheckResult(db) {
+  const value = db.prepare("PRAGMA quick_check").pluck().get();
+  return String(value ?? "").trim().toLowerCase();
+}
+
 function normalizeBackupDiffSampleLimit(value) {
   if (value === undefined) {
     return DEFAULT_SAMPLE_LIMIT;
@@ -50,6 +55,7 @@ function serializeSqliteValue(value) {
   }
 
   if (typeof value === "bigint") {
+    if (Number.isSafeInteger(Number(value))) return Number(value);
     return {
       __type: "integer",
       value: value.toString(),
@@ -59,20 +65,13 @@ function serializeSqliteValue(value) {
   return value;
 }
 
-function valueComparisonKey(value) {
-  if (Buffer.isBuffer(value)) {
-    return `blob:${value.toString("base64")}`;
-  }
-
-  if (typeof value === "bigint") {
-    return `bigint:${value.toString()}`;
-  }
-
-  return JSON.stringify([typeof value, value]);
-}
-
 function valuesEqual(left, right) {
-  return valueComparisonKey(left) === valueComparisonKey(right);
+  if (left === right) return true;
+  if (Buffer.isBuffer(left)) return Buffer.isBuffer(right) && left.equals(right);
+  // SQLite compares INTEGER and REAL numerically. Never round a 64-bit key to a JS number.
+  if (typeof left === "bigint" && typeof right === "number") return Number.isInteger(right) && left === BigInt(right);
+  if (typeof right === "bigint" && typeof left === "number") return Number.isInteger(left) && right === BigInt(left);
+  return false;
 }
 
 function buildColumnDefinition(column) {
@@ -602,53 +601,76 @@ function rowValues(row, columns) {
   return Object.fromEntries(columns.map((column) => [column, serializeSqliteValue(row[column])]));
 }
 
-function buildRowKey(row, keyColumns) {
-  return JSON.stringify(keyColumns.map((column) => valueComparisonKey(row[column])));
-}
-
 function buildSelectSql(tableName, columns) {
-  return `SELECT ${columns.map((column) => quoteIdentifier(column)).join(", ")} FROM ${quoteIdentifier(
-    tableName
-  )}`;
+  return `SELECT ${columns.map(quoteIdentifier).join(", ")} FROM ${quoteIdentifier(tableName)}`;
 }
 
-function readRowsByKey(db, tableName, columns, keyColumns) {
-  const rows = new Map();
-  let duplicateKey = null;
+// Match SQLite's NULL < number < text < BLOB order on both sides. Text keys
+// have always matched exactly, even when the declared collation is NOCASE.
+function storageOrder(value) {
+  if (value === null) return 0;
+  if (typeof value === "string") return 2;
+  if (Buffer.isBuffer(value)) return 3;
+  return 1;
+}
 
-  for (const row of db.prepare(buildSelectSql(tableName, columns)).iterate()) {
-    const key = buildRowKey(row, keyColumns);
-
-    if (rows.has(key)) {
-      duplicateKey = rowIdentityLabel(rowIdentity(row, keyColumns));
-      break;
+function compareKeys(left, right, columns) {
+  for (const column of columns) {
+    const a = left[column];
+    const b = right[column];
+    if (a === b) continue;
+    const typeOrder = storageOrder(a) - storageOrder(b);
+    if (typeOrder) return typeOrder;
+    if (typeof a === "string") return Buffer.compare(Buffer.from(a), Buffer.from(b));
+    if (Buffer.isBuffer(a)) {
+      const order = a.compare(b);
+      if (order) return order;
+    } else {
+      if (a < b) return -1;
+      if (a > b) return 1;
     }
-
-    rows.set(key, row);
   }
+  return 0;
+}
 
-  return {
-    rows,
-    duplicateKey,
+function keyOrdering(db) {
+  if (db.pragma("encoding", { simple: true }) === "UTF-8") {
+    return column => `${quoteIdentifier(column)} COLLATE BINARY`;
+  }
+  // BINARY uses the file encoding. Normalize UTF-16 text to UTF-8 bytes for
+  // the merge, keeping actual BLOB keys in their own, later storage class.
+  db.function("sqlite_hub_diff_utf8", { directOnly: true }, text => Buffer.from(text));
+  return column => {
+    const name = quoteIdentifier(column);
+    return `typeof(${name}) = 'blob', CASE WHEN typeof(${name}) = 'text' THEN sqlite_hub_diff_utf8(${name}) ELSE ${name} END`;
   };
 }
 
-function readSampleRows(db, tableName, columns, keyColumns, sampleLimit) {
+function* orderedRows(db, tableName, columns, keyColumns, orderBy) {
+  const sql = `${buildSelectSql(tableName, columns)} ORDER BY ${keyColumns.map(orderBy).join(", ")}`;
+  let previous;
+  for (const row of db.prepare(sql).safeIntegers().iterate()) {
+    if (previous) {
+      const order = compareKeys(previous, row, keyColumns);
+      if (order === 0) {
+        const label = rowIdentityLabel(rowIdentity(row, keyColumns));
+        throw new ValidationError(`Stable key contains duplicate values (${label}).`);
+      }
+      if (order > 0) throw new ValidationError("Stable key order could not be verified.");
+    }
+    previous = row;
+    yield row;
+  }
+}
+
+function readSampleRows(db, tableName, columns, sampleLimit) {
   if (!columns.length) {
     return [];
   }
 
-  const rows = db.prepare(`${buildSelectSql(tableName, columns)} LIMIT ?`).all(sampleLimit);
-
-  return rows.map((row) => {
-    const identity = keyColumns.length ? rowIdentity(row, keyColumns) : [];
-
-    return {
-      identity,
-      identityLabel: identity.length ? rowIdentityLabel(identity) : "",
-      values: rowValues(row, columns),
-    };
-  });
+  // Discard each raw BLOB after producing its preview, even for one-sided tables.
+  const rows = db.prepare(`${buildSelectSql(tableName, columns)} LIMIT ?`).safeIntegers().iterate(sampleLimit);
+  return Array.from(rows, row => ({ identity: [], identityLabel: "", values: rowValues(row, columns) }));
 }
 
 function buildSkippedDataTable(name, reason) {
@@ -669,9 +691,8 @@ function buildSkippedDataTable(name, reason) {
   };
 }
 
-function compareTableRows({ baseDb, currentDb, tableName, baseTable, currentTable, sampleLimit }) {
+function compareTableRows({ baseDb, currentDb, baseOrder, currentOrder, tableName, baseTable, currentTable, sampleLimit, report }) {
   const stableKey = resolveSharedStableKey(baseTable, currentTable);
-
   if (!stableKey) {
     return buildSkippedDataTable(
       tableName,
@@ -679,96 +700,68 @@ function compareTableRows({ baseDb, currentDb, tableName, baseTable, currentTabl
     );
   }
 
-  const baseVisibleColumns = getVisibleColumnNames(baseTable);
-  const currentVisibleColumns = getVisibleColumnNames(currentTable);
-  const commonColumns = baseVisibleColumns.filter((column) => currentVisibleColumns.includes(column));
-  const compareColumns = commonColumns.filter((column) => !stableKey.columns.includes(column));
-  const selectColumns = [...new Set([...stableKey.columns, ...commonColumns])];
-  const baseRows = readRowsByKey(baseDb, tableName, selectColumns, stableKey.columns);
-  const currentRows = readRowsByKey(currentDb, tableName, selectColumns, stableKey.columns);
-
-  if (baseRows.duplicateKey || currentRows.duplicateKey) {
-    return buildSkippedDataTable(
-      tableName,
-      `Stable key contains duplicate values (${baseRows.duplicateKey || currentRows.duplicateKey}).`
-    );
-  }
-
-  const samples = {
-    added: [],
-    changed: [],
-    removed: [],
-  };
-  const seenCurrentKeys = new Set();
+  const keys = stableKey.columns;
+  const baseColumns = getVisibleColumnNames(baseTable);
+  const currentColumns = getVisibleColumnNames(currentTable);
+  const compareColumns = baseColumns.filter(column => currentColumns.includes(column) && !keys.includes(column));
+  // Compare only shared columns, but keep each side's own columns for added/removed samples.
+  const base = orderedRows(baseDb, tableName, [...new Set([...keys, ...baseColumns])], keys, baseOrder);
+  const current = orderedRows(currentDb, tableName, [...new Set([...keys, ...currentColumns])], keys, currentOrder);
+  const samples = { added: [], changed: [], removed: [] };
   let added = 0;
   let changed = 0;
   let removed = 0;
+  let rowsCompared = 0;
 
-  baseRows.rows.forEach((baseRow, key) => {
-    const currentRow = currentRows.rows.get(key);
+  function sampleRow(group, row, columns) {
+    if (group.length >= sampleLimit) return;
+    const identity = rowIdentity(row, keys);
+    group.push({ identity, identityLabel: rowIdentityLabel(identity), values: rowValues(row, columns) });
+  }
 
-    if (!currentRow) {
-      removed += 1;
-
-      if (samples.removed.length < sampleLimit) {
-        const identity = rowIdentity(baseRow, stableKey.columns);
-        samples.removed.push({
-          identity,
-          identityLabel: rowIdentityLabel(identity),
-          values: rowValues(baseRow, baseVisibleColumns),
-        });
+  // Advance only the smaller key, or both for a match. Keep scanning after
+  // the sample fills so totals and duplicate-key checks cover the whole table.
+  try {
+    let before = base.next().value;
+    let after = current.next().value;
+    while (before || after) {
+      const order = !before ? 1 : !after ? -1 : compareKeys(before, after, keys);
+      if (order < 0) {
+        removed++;
+        sampleRow(samples.removed, before, baseColumns);
+      } else if (order > 0) {
+        added++;
+        sampleRow(samples.added, after, currentColumns);
+      } else if (compareColumns.some(column => !valuesEqual(before[column], after[column]))) {
+        changed++;
+        if (samples.changed.length < sampleLimit) {
+          const identity = rowIdentity(before, keys);
+          const columns = compareColumns
+            .filter(column => !valuesEqual(before[column], after[column]))
+            .map(name => ({
+              name,
+              backup: serializeSqliteValue(before[name]),
+              current: serializeSqliteValue(after[name]),
+            }));
+          samples.changed.push({ identity, identityLabel: rowIdentityLabel(identity), columns });
+        }
       }
-
-      return;
+      if (++rowsCompared % 1024 === 0) report(rowsCompared);
+      if (order <= 0) before = base.next().value;
+      if (order >= 0) after = current.next().value;
     }
-
-    seenCurrentKeys.add(key);
-
-    const changedColumns = compareColumns
-      .filter((column) => !valuesEqual(baseRow[column], currentRow[column]))
-      .map((column) => ({
-        name: column,
-        backup: serializeSqliteValue(baseRow[column]),
-        current: serializeSqliteValue(currentRow[column]),
-      }));
-
-    if (changedColumns.length) {
-      changed += 1;
-
-      if (samples.changed.length < sampleLimit) {
-        const identity = rowIdentity(baseRow, stableKey.columns);
-        samples.changed.push({
-          identity,
-          identityLabel: rowIdentityLabel(identity),
-          columns: changedColumns,
-        });
-      }
-    }
-  });
-
-  currentRows.rows.forEach((currentRow, key) => {
-    if (seenCurrentKeys.has(key) || baseRows.rows.has(key)) {
-      return;
-    }
-
-    added += 1;
-
-    if (samples.added.length < sampleLimit) {
-      const identity = rowIdentity(currentRow, stableKey.columns);
-      samples.added.push({
-        identity,
-        identityLabel: rowIdentityLabel(identity),
-        values: rowValues(currentRow, currentVisibleColumns),
-      });
-    }
-  });
+  } finally {
+    base.return();
+    current.return();
+  }
+  report(rowsCompared);
 
   return {
     name: tableName,
     status: "comparable",
     statusLabel: "Comparable",
     reason: "",
-    keyColumns: stableKey.columns,
+    keyColumns: keys,
     added,
     changed,
     removed,
@@ -776,11 +769,17 @@ function compareTableRows({ baseDb, currentDb, tableName, baseTable, currentTabl
   };
 }
 
-function compareDataTables(baseDb, currentDb, baseSchema, currentSchema, sampleLimit) {
+function compareDataTables(baseDb, currentDb, baseSchema, currentSchema, sampleLimit, onProgress) {
   const tables = [];
+  const baseOrder = keyOrdering(baseDb);
+  const currentOrder = keyOrdering(currentDb);
   const tableNames = [...new Set([...baseSchema.tables.keys(), ...currentSchema.tables.keys()])].sort();
 
-  tableNames.forEach((tableName) => {
+  tableNames.forEach((tableName, index) => {
+    const report = rowsCompared => onProgress?.({
+      phase: "comparing", tableIndex: index + 1, tableCount: tableNames.length, tableName, rowsCompared,
+    });
+    report(0);
     const baseTable = baseSchema.tables.get(tableName);
     const currentTable = currentSchema.tables.get(tableName);
 
@@ -797,7 +796,7 @@ function compareDataTables(baseDb, currentDb, baseSchema, currentSchema, sampleL
           changed: 0,
           removed: 0,
           samples: {
-            added: readSampleRows(currentDb, tableName, columns, [], sampleLimit),
+            added: readSampleRows(currentDb, tableName, columns, sampleLimit),
             changed: [],
             removed: [],
           },
@@ -819,7 +818,7 @@ function compareDataTables(baseDb, currentDb, baseSchema, currentSchema, sampleL
           samples: {
             added: [],
             changed: [],
-            removed: readSampleRows(baseDb, tableName, columns, [], sampleLimit),
+            removed: readSampleRows(baseDb, tableName, columns, sampleLimit),
           },
         });
         return;
@@ -829,6 +828,9 @@ function compareDataTables(baseDb, currentDb, baseSchema, currentSchema, sampleL
         compareTableRows({
           baseDb,
           currentDb,
+          baseOrder,
+          currentOrder,
+          report,
           tableName,
           baseTable,
           currentTable,
@@ -881,11 +883,11 @@ function buildSummary(schema, data) {
   };
 }
 
-function buildBackupDiff({ backupDb, currentDb, backup, currentConnection, comparedAt, sampleLimit }) {
+function buildBackupDiff({ backupDb, currentDb, backup, currentConnection, comparedAt, sampleLimit, onProgress }) {
   const baseSchema = readSchemaSnapshot(backupDb);
   const currentSchema = readSchemaSnapshot(currentDb);
   const schema = buildSchemaDiff(baseSchema, currentSchema);
-  const data = compareDataTables(backupDb, currentDb, baseSchema, currentSchema, sampleLimit);
+  const data = compareDataTables(backupDb, currentDb, baseSchema, currentSchema, sampleLimit, onProgress);
 
   return {
     backup: {
@@ -911,4 +913,5 @@ module.exports = {
   MIN_SAMPLE_LIMIT,
   buildBackupDiff,
   normalizeBackupDiffSampleLimit,
+  readQuickCheckResult,
 };

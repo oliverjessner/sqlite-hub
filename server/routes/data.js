@@ -1,26 +1,7 @@
 const express = require("express");
-const { ConflictError, errorResponse, route, successResponse } = require("../utils/errors");
+const { ConflictError, route, successResponse } = require("../utils/errors");
 const { recordUserAction } = require("../utils/userActionLog");
-
-// Closing the HTTP stream cancels only this request's reader, including during a COUNT.
-async function streamRead(res, run) {
-  const controller = new AbortController();
-  res.once("close", () => controller.abort());
-  function send(message) {
-    if (res.destroyed) return;
-    if (!res.headersSent) res.set({ "Content-Type": "application/x-ndjson", "Cache-Control": "no-store" });
-    res.write(JSON.stringify(message) + "\n");
-  }
-  try {
-    const data = await run(controller.signal, send);
-    send(successResponse({ data, readOnly: true }));
-  } catch (error) {
-    if (res.destroyed) return;
-    if (!res.headersSent) throw error;
-    send(errorResponse(error));
-  }
-  res.end();
-}
+const { streamRead } = require("../utils/streamRead");
 
 function createDataRouter({ dataBrowserService, browseJobs, tableAdvisorJobs, appStateStore = null, connectionManager = null }) {
   const router = express.Router();

@@ -17,6 +17,7 @@ function createRuntime(paths = resolveAppStatePaths(PACKAGE_ROOT)) {
     appStateStore,
     shouldFailFast: () => services?.queryWorker.busy || services?.overviewService.busy ||
       services?.tableAdvisorJobs.isReading(connectionManager.activeSession?.fileId) ||
+      services?.backupService.diffJobs.isReading(connectionManager.activeSession?.fileId) ||
       services?.browseJobs.isReading(connectionManager.activeSession?.fileId),
     assertCanSwitch: () => services?.queryWorker.assertCanSwitch(),
   });
@@ -30,6 +31,7 @@ function createRuntime(paths = resolveAppStatePaths(PACKAGE_ROOT)) {
     return Promise.all([
       services?.queryWorker.close(), services?.overviewService.close(),
       services?.tableAdvisorJobs.close(), services?.browseJobs.close(),
+      services?.backupService.diffJobs.close(),
     ]);
   }
 
