@@ -875,6 +875,146 @@ test("displayed query CSV follows the visible sort order without re-running unch
   assert.deepEqual(posts, []);
 });
 
+async function scrollSqlResults(page, fraction) {
+  // Opening Results also refreshes Query History, which can replace the grid.
+  // Read and scroll the live element together to avoid a detached handle.
+  await page.locator(".query-history-panel").getByText("Loading query history...", { exact: true })
+    .waitFor({ state: "detached" });
+  return page.evaluate(position => {
+    const grid = document.querySelector("[data-virtual-results]");
+    const width = grid.querySelector("[data-result-row] td:last-child").offsetWidth;
+    grid.scrollTop = position * (grid.scrollHeight - grid.querySelector("thead").offsetHeight);
+    return width;
+  }, fraction);
+}
+
+test("virtual SQL results restore the edited row and export every sorted row", async t => {
+  const { page, posts } = await openQueryResults(t, `
+    WITH RECURSIVE seq(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM seq WHERE id < 5000)
+    INSERT INTO notes (id, title) SELECT id, 'Note ' || id FROM seq;
+    SELECT id, title FROM notes ORDER BY id DESC;
+  `);
+  const scroller = page.locator("[data-virtual-results]");
+  const rows = scroller.locator("tbody tr[data-result-row]");
+  const row = index => scroller.locator(`tr[data-result-row][data-action="select-editor-row"][data-row-index="${index}"]`);
+  const first = row(0);
+  const last = row(4999);
+  await first.getByText("Note 5000", { exact: true }).waitFor();
+  const firstCount = await rows.count();
+  assert.ok(firstCount < 50);
+  assert.equal(await last.count(), 0);
+
+  await scrollSqlResults(page, 1);
+  await last.getByText("Note 1", { exact: true }).waitFor();
+  const lastCount = await rows.count();
+  assert.ok(lastCount < 50);
+  t.diagnostic(`SQL grid with 5000 rows mounted ${firstCount} data rows at the start and ${lastCount} at the end`);
+  assert.equal(await first.count(), 0);
+  await last.focus();
+  for (const [key, index] of [["ArrowUp", 4998], ["ArrowDown", 4999], ["Home", 0], ["End", 4999]]) {
+    await page.keyboard.press(key);
+    await row(index).and(page.locator(":focus")).waitFor();
+  }
+  await page.keyboard.down("Enter");
+  await page.locator('[data-action="clear-editor-row-selection"]:focus').waitFor();
+  await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  const title = page.locator('#app-panel [data-row-editor-column-name="title"] [data-row-editor-value-source]');
+  assert.equal(await title.inputValue(), "Note 1");
+  await title.fill("Unsaved edit");
+  await last.waitFor();
+  await scrollSqlResults(page, 0);
+  await first.waitFor();
+  assert.equal(await last.count(), 0);
+  assert.equal(await title.inputValue(), "Unsaved edit");
+  assert.ok(await title.evaluate(field => field === document.activeElement));
+  await page.keyboard.press("Escape");
+  await page.locator("#app-panel [data-escape-warning]").waitFor();
+  await page.keyboard.press("Escape");
+  await title.waitFor({ state: "detached" });
+  await last.and(page.locator(":focus")).waitFor();
+  await last.getByText("Note 1", { exact: true }).waitFor();
+
+  const focusedRow = await last.elementHandle();
+  await scrollSqlResults(page, 0);
+  await first.waitFor();
+  assert.ok(await focusedRow.evaluate(node => node === document.activeElement));
+  await page.keyboard.press("Home");
+  await first.and(page.locator(":focus")).waitFor();
+  await last.waitFor({ state: "detached" });
+  await scroller.locator('[data-action="sort-editor-results-column"][data-column-name="id"]').click();
+  await first.getByText("Note 1", { exact: true }).waitFor();
+  assert.ok(await rows.count() < 50);
+  const ids = Array.from({ length: 5000 }, (_, i) => i + 1);
+  await page.locator('[data-action="open-query-export-modal"]').click();
+  await checkExportSource(page, "displayed");
+  assert.deepEqual((await downloadCsv(page)).split("\n"), ["id,title", ...ids.map(id => `${id},Note ${id}`)]);
+
+  const menu = scroller.locator('[data-result-column-header][data-column-name="id"] [data-copy-column-menu]');
+  await menu.locator("summary").click();
+  await menu.locator('[data-copy-mode="column"]').click();
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.locator('[data-form="copy-column"] button[value="export"]').click(),
+  ]);
+  assert.equal(fs.readFileSync(await download.path(), "utf8"), ids.map(id => `"${id}"`).join(","));
+  assert.deepEqual(posts, []);
+});
+
+test("virtual SQL results refresh an edited row outside the initial window", async t => {
+  const { page, sample } = await openQueryResults(t, `
+    WITH RECURSIVE seq(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM seq WHERE id < 250)
+    INSERT INTO notes (id, title) SELECT id, 'Note ' || id FROM seq;
+    SELECT id, title FROM notes ORDER BY id;
+  `);
+  const scroller = page.locator("[data-virtual-results]");
+  await scrollSqlResults(page, 1);
+  const last = scroller.locator('[data-result-row][data-row-index="249"]');
+  await last.click();
+  await last.locator('td').first().waitFor();
+  assert.equal(await last.getAttribute("aria-current"), "true");
+  await page.locator('#app-panel [data-row-editor-column-name="title"] [data-row-editor-value-source]').fill("Changed");
+  await page.locator('button[form="save-editor-row-panel-form"]').click();
+  await page.locator('[data-form="apply-row-update-preview"] button[type="submit"]').click();
+  await last.getByText("Changed", { exact: true }).waitFor();
+  assert.equal(committedTitles(sample).at(-1), "Changed");
+  await scrollSqlResults(page, 0);
+  await scroller.locator('[data-result-row][data-row-index="0"]').waitFor();
+  await last.waitFor({ state: "detached" });
+  await scrollSqlResults(page, 1);
+  await last.getByText("Changed", { exact: true }).waitFor();
+});
+
+test("virtual read-only results wrap long values and keep the next row visible on keyboard navigation", async t => {
+  const { page } = await openQueryResults(t, `
+    WITH RECURSIVE seq(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM seq WHERE id < 500)
+    SELECT id, CASE WHEN id = 251 THEN hex(zeroblob(1000)) ELSE 'short' END AS title FROM seq;
+  `);
+  const scroller = page.locator("[data-virtual-results]");
+  const row = index => scroller.locator(`[data-result-row][data-row-index="${index}"]`);
+  const width = await scrollSqlResults(page, 0.5);
+  assert.ok(width > 0);
+  const long = row(250);
+  await long.waitFor();
+  assert.equal(await long.getAttribute("data-action"), null);
+  assert.equal((await long.locator("td").last().innerText()).trim(), "0".repeat(2000));
+  assert.equal(await long.locator("td").last().evaluate(cell => cell.offsetWidth), width);
+  assert.ok(await long.evaluate(node => node.offsetHeight > node.nextElementSibling.offsetHeight));
+  await long.focus();
+  await page.keyboard.press("ArrowDown");
+  await row(251).and(page.locator(":focus")).waitFor();
+  await row(251).evaluate(node => {
+    const scroll = node.closest("[data-virtual-results]");
+    const bounds = node.getBoundingClientRect();
+    if (bounds.top < scroll.querySelector("thead").getBoundingClientRect().bottom - 1 ||
+        bounds.bottom > scroll.getBoundingClientRect().bottom + 1) throw new Error("Focused row outside result viewport");
+  });
+  await page.keyboard.press("End");
+  await row(499).and(page.locator(":focus")).waitFor();
+  await page.keyboard.press("Home");
+  await row(0).and(page.locator(":focus")).waitFor();
+});
+
 const phoneSize = { width: 390, height: 720 };
 
 test("mobile navigation opens the sidebar for Browse, Settings and the database picker", async t => {

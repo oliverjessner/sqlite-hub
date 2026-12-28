@@ -283,6 +283,7 @@ function renderResultsSurface(state, isResultsRoute) {
                   sortColumn: state.editor.resultSortColumn,
                   sortDirection: state.editor.resultSortDirection,
                   resultScope: 'editor',
+                  revision: state.editor.resultRevision,
                   sortAction: 'sort-editor-results-column',
                   scrollKey: `editor:${state.editor.result?.historyId ?? 'current'}`,
               })

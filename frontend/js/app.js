@@ -9,6 +9,7 @@ import { closeMenusOutside, dismissMenuOnEscape } from './components/menuDismiss
 import { protectDraftOnEscape } from './components/draftEscape.js';
 import { renderQueryHistoryDetail } from './components/queryHistoryDetail.js';
 import { renderQueryHistoryListItem } from './components/queryHistoryPanel.js';
+import { mountVirtualResults } from './components/virtualResults.js';
 import { handleSidebarGroupKeydown, renderSidebar, toggleSidebarGroup } from './components/sidebar.js';
 import { renderStatusBar } from './components/statusBar.js';
 import {
@@ -365,6 +366,8 @@ let lastRenderedTopNavMarkup = '';
 let lastRenderedSidebarMarkup = '';
 let lastRenderedStatusBarMarkup = '';
 let lastRenderedMainMarkup = '';
+let virtualResults = null;
+let resultPosition = null;
 let lastRenderedPanelMarkup = '';
 let lastRenderedModalMarkup = '';
 let lastRenderedToastMarkup = '';
@@ -1932,6 +1935,8 @@ function renderApp(state, change) {
     const sidebarChanged = sidebarMarkup !== lastRenderedSidebarMarkup;
     const statusBarChanged = statusBarMarkup !== lastRenderedStatusBarMarkup;
     const mainChanged = main !== lastRenderedMainMarkup;
+    if (!mainChanged) virtualResults?.select(state.editor.selectedRowIndex);
+    if (!state.editor.result) resultPosition = null;
     const panelChanged = panel !== lastRenderedPanelMarkup;
     const modalChanged = modalMarkup !== lastRenderedModalMarkup;
     const chartsHistoryChanged = chartsHistorySignature !== lastRenderedChartsHistorySignature;
@@ -2057,6 +2062,11 @@ function renderApp(state, change) {
             document.activeElement?.closest('[data-advisor-controls]') ? document.activeElement : null;
         const overviewFocus = previousRouteName === 'overview' && state.route.name === 'overview' &&
             shellRefs.view.contains(document.activeElement) ? document.activeElement : null;
+        if (virtualResults) {
+            const position = virtualResults.destroy();
+            resultPosition = state.editor.result ? position : null;
+            virtualResults = null;
+        }
         replaceChildrenFromRenderedMarkup(shellRefs.view, main);
         if (advisorFocus) {
             const action = state.tableAdvisor.running ? 'cancel-table-analysis' : 'analyze-table-data';
@@ -2111,6 +2121,9 @@ function renderApp(state, change) {
     }
 
     if (mainChanged && !mainPatched && (state.route.name === 'editor' || state.route.name === 'editorResults')) {
+        virtualResults = mountVirtualResults(shellRefs.view, state.editor, resultPosition);
+        if (virtualResults) resultPosition = null;
+        else if (resultPosition) resultPosition.focus = null;
         shellRefs.view.querySelector('[data-action="select-editor-query-tab"][aria-selected="true"]')
             ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
@@ -4044,14 +4057,21 @@ async function handleAction(actionNode) {
         case 'select-editor-row':
             if (actionNode.dataset.rowIndex) {
                 selectEditorRow(actionNode.dataset.rowIndex);
+                if (virtualResults) {
+                    shellRefs.panel.querySelector('[data-action="clear-editor-row-selection"]')
+                        ?.focus({ preventScroll: true });
+                }
             }
             return;
         case 'clear-data-row-selection':
             closeBrowseRowEditor();
             return;
-        case 'clear-editor-row-selection':
+        case 'clear-editor-row-selection': {
+            const index = virtualResults?.selectedIndex;
             clearEditorRowSelection();
+            virtualResults?.focusRow(index);
             return;
+        }
         case 'set-data-page':
             if (actionNode.dataset.page) {
                 await setDataPage(actionNode.dataset.page);
@@ -4096,6 +4116,7 @@ async function handleAction(actionNode) {
         case 'sort-editor-results-column':
             if (actionNode.dataset.columnName) {
                 sortEditorResultsByColumn(actionNode.dataset.columnName);
+                if (virtualResults) findControl(shellRefs.view, actionNode)?.focus({ preventScroll: true });
             }
             return;
         case 'set-data-page-size':
@@ -4504,7 +4525,8 @@ document.addEventListener('keydown', event => {
     if (state.route.name === 'editorResults' && typeof state.editor.selectedRowIndex === 'number') {
         event.preventDefault();
         clearEditorRowSelection();
-        focusDrawerTrigger('select-editor-row', 'row-index', state.editor.selectedRowIndex);
+        if (virtualResults) virtualResults.focusRow(state.editor.selectedRowIndex);
+        else focusDrawerTrigger('select-editor-row', 'row-index', state.editor.selectedRowIndex);
         return;
     }
 

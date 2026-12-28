@@ -87,6 +87,38 @@ function renderSortableHeader(columnName, sortColumn, sortDirection, { resultSco
   `;
 }
 
+// Keep column widths independent of the current window. Sample only the
+// initial rows, and wrap longer values without clipping the actual text.
+const INITIAL_ROWS = 32;
+
+function columnWidth(name, sample) {
+  let length = name.length + 6;
+  for (const row of sample) {
+    if (typeof row[name] === "string") length = Math.max(length, row[name].length);
+  }
+  return Math.min(32, Math.max(10, Math.ceil(length / 2) + 3));
+}
+
+export function queryGridRows(names, { editable, virtual, selectedRowIndex }) {
+  return {
+    columns: names.map(name => ({
+      cellClassName: "px-4 py-3 align-top text-on-surface",
+      render: row => renderDataValueBadge(row[name]) ||
+        `<span class="text-on-surface">${escapeHtml(formatCellValue(row[name]))}</span>`,
+    })),
+    getRowClass: (_, index) =>
+      `${!virtual && selectedRowIndex === index ? "bg-surface-bright" : index % 2 === 0 ? "bg-surface-container-low" : "bg-surface-container-lowest"} transition-colors ${
+        editable ? "cursor-pointer hover:bg-surface-bright" : "hover:bg-surface-bright"
+      }`,
+    getRowAttrs: (_, index) => {
+      const action = editable ? 'data-action="select-editor-row" ' : "";
+      if (!virtual) return editable ? `${action}data-row-index="${index}"` : "";
+      // The header occupies the first row in the accessible table.
+      return `${action}data-result-row data-row-index="${index}" aria-rowindex="${index + 2}"`;
+    },
+  };
+}
+
 export function renderQueryResultsPane(
   result,
   {
@@ -97,6 +129,7 @@ export function renderQueryResultsPane(
     resultScope = "editor",
     sortAction = "sort-editor-results-column",
     scrollKey = "",
+    revision = 0,
   } = {}
 ) {
   if (!result) {
@@ -110,16 +143,23 @@ export function renderQueryResultsPane(
     `;
   }
 
-  const columns = (result.columns ?? []).map((columnName) => ({
-    headerClassName:
-      "query-result-header-cell border-b-2 border-primary-container px-4 py-3 text-[10px] font-bold uppercase tracking-widest",
-    renderHeader: () => renderSortableHeader(columnName, sortColumn, sortDirection, { resultScope, sortAction }),
-    cellClassName: "px-4 py-3 align-top text-on-surface",
-    render: (row) => {
-      const value = row[columnName];
-      return renderDataValueBadge(value) || `<span class="text-on-surface">${escapeHtml(formatCellValue(value))}</span>`;
-    },
-  }));
+  const names = result.columns ?? [];
+  const rows = result.rows ?? [];
+  const virtual = resultScope === "editor" && names.length > 0 && rows.length > 100;
+  const initial = virtual ? rows.slice(0, INITIAL_ROWS) : rows;
+  const grid = queryGridRows(names, { editable, selectedRowIndex, virtual });
+  let minWidth = 0;
+  grid.columns.forEach((column, index) => {
+    const name = names[index];
+    column.headerClassName =
+      "query-result-header-cell border-b-2 border-primary-container px-4 py-3 text-[10px] font-bold uppercase tracking-widest";
+    column.renderHeader = () => renderSortableHeader(name, sortColumn, sortDirection, { resultScope, sortAction });
+    if (virtual) {
+      const width = columnWidth(name, initial);
+      column.colStyle = `width:${width}rem`;
+      minWidth += width;
+    }
+  });
 
   return `
     <div class="relative flex h-full min-h-0 flex-col overflow-hidden bg-surface-container">
@@ -134,6 +174,7 @@ export function renderQueryResultsPane(
       }
       <div
         class="custom-scrollbar min-h-0 flex-1 overflow-auto bg-surface-container-lowest"
+        ${virtual ? `data-virtual-results data-revision="${Number(revision)}" data-editable="${Boolean(editable)}"` : ""}
         ${
           scrollKey
             ? `data-table-horizontal-scroll data-table-scroll-key="${escapeHtml(scrollKey)}"`
@@ -143,19 +184,13 @@ export function renderQueryResultsPane(
         ${
           result.columns?.length
               ? renderDataGrid({
-                  columns,
-                  rows: result.rows ?? [],
+                  ...grid,
+                  rows: initial,
+                  rowCount: virtual ? rows.length + 1 : null,
+                  tableStyle: virtual ? `min-width:${minWidth}rem` : "",
                   tableClass: "data-table min-w-full border-collapse text-left font-mono text-xs",
                   theadClass: "sticky top-0 z-10 bg-surface-container-highest text-on-surface",
                   tbodyClass: "divide-y divide-outline-variant/5",
-                  getRowClass: (_, index) =>
-                    `${selectedRowIndex === index ? "bg-surface-bright" : index % 2 === 0 ? "bg-surface-container-low" : "bg-surface-container-lowest"} transition-colors ${
-                      editable ? "cursor-pointer hover:bg-surface-bright" : "hover:bg-surface-bright"
-                    }`,
-                  getRowAttrs: (_, index) =>
-                    editable
-                      ? ['data-action="select-editor-row" data-row-index="', index, '"'].join("")
-                      : "",
                 })
             : `
                 <div class="flex h-full flex-col items-center justify-center text-center text-on-surface-variant/35">

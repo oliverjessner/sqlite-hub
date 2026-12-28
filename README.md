@@ -151,6 +151,8 @@ Write queries in a syntax-highlighted editor, execute them with the Run button o
 
 Query drafts survive reloads, query history can be searched and saved, and direct single-table `SELECT` results can be edited or deleted from the result grid when a stable row identity is available.
 
+For results over 100 rows, the grid renders a window of rows as you scroll. Use ↑, ↓, Home and End to move between rows. Enter opens an editable row and Escape returns to it. Sorting, column actions and **Export displayed rows** use the entire loaded result. The browser’s Find command can only search rows currently in the page.
+
 You can navigate to another view while a query runs. Leaving the editor does not cancel the query. The server runs SQL, chart queries, and exports in submission order on a background worker. The editor keeps its transaction and temporary tables across runs until you switch or close the database. The data browser uses a separate connection and sees committed changes.
 
 While **Transaction open** is visible, use **COMMIT** to save changes or **ROLLBACK** to discard them. Both actions keep the SQL draft. Switching databases asks you to commit, roll back, or cancel the switch and keep working. If the commit fails, SQLite Hub stays on the current database.

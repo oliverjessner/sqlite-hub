@@ -5,7 +5,8 @@ const sortSelector = 'button[data-action="sort-data-column"]';
 export function handleBrowseRowKeydown(event, openRow) {
     const row = event.target;
     // Holding Enter after opening the panel must not activate its newly focused close button.
-    if (event.key === 'Enter' && event.repeat && row?.matches?.('[data-action="clear-data-row-selection"]')) {
+    if (event.key === 'Enter' && event.repeat &&
+        row?.matches?.('[data-action="clear-data-row-selection"], [data-action="clear-editor-row-selection"]')) {
         event.preventDefault();
         return true;
     }

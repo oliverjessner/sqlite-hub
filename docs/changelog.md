@@ -1,5 +1,6 @@
 # v4.0.0
 
+- The **SQL Editor** renders large results as you scroll. Sort, copy a column or export displayed rows across the entire loaded result. Use ↑, ↓, Home and End to navigate, Enter to edit an editable row and Escape to return to it.
 - **Browse** searches after a 200 ms pause or immediately on Enter. Changing the search stops the previous SQLite read. Matching rows appear first, with totals following in the background.
 - Fixed a server crash during SQL execution under `npm run dev`. Node's file watcher can no longer interfere with SQL requests, Overview checks or Table Advisor results.
 - **Table Advisor** shows schema findings immediately. Choose **Analyze data** for a full profile or sample up to 1,000 rows. Follow progress by column, cancel a running analysis and see when the table was last analyzed. Only a full profile earns a score.
