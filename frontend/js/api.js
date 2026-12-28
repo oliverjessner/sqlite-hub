@@ -233,15 +233,26 @@ export function getBackup(backupId) {
   return request(`/api/backups/${encodeURIComponent(backupId)}`);
 }
 
-export function getBackupDiff(backupId, options = {}) {
+export async function getBackupDiff(backupId, options = {}) {
   const params = new URLSearchParams();
 
+  if (options.onProgress) params.set("stream", "1");
+  if (options.connectionId) params.set("connectionId", options.connectionId);
   if (options.sampleLimit !== undefined) {
     params.set("sampleLimit", String(options.sampleLimit));
   }
 
   const query = params.toString();
-  return request(`/api/backups/${encodeURIComponent(backupId)}/diff${query ? `?${query}` : ""}`);
+  const path = `/api/backups/${encodeURIComponent(backupId)}/diff${query ? `?${query}` : ""}`;
+  const response = await fetchResponse(path, { signal: options.signal });
+  if (!response.ok || !options.onProgress || response.headers.get("content-type")?.includes("application/json")) {
+    return parseResponse(response);
+  }
+  const data = await readDataStream(response, options.signal, event => {
+    if (!event?.progress) throw unexpectedResponse(response);
+    options.onProgress(event.progress);
+  });
+  return { data };
 }
 
 export function createBackup(payload = {}) {

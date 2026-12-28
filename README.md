@@ -299,6 +299,8 @@ The Settings view reports the installed SQLite Hub version and the actual SQLite
 
 Create verified local backups of the active SQLite database, compare backup contents with the current database, review backup metadata, edit backup notes, download backup files, restore verified backups, and delete managed backups from the Backups view. SQLite Hub stores backup files under its local app-state backup directory by connection id and keeps a `manifest.json` beside each database's backup files. Each backup is created through SQLite's backup API, hashed with SHA-256, and verified with `PRAGMA quick_check` before it is marked as verified.
 
+**Compare with current** reads a consistent snapshot of the committed database in a separate read-only process. For tables with a shared primary key or a non-null unique key, it compares rows in key order and keeps up to 25 examples per change type and table by default. The totals cover the entire table. Tables without an unambiguous key are marked as skipped. You can follow the table and row counters, choose **Cancel**, or press Escape to stop the comparison.
+
 SQLite Hub also proposes a safety backup before operations that can be hard to undo:
 
 - SQL Editor execution when the statement set contains `DROP TABLE`, `ALTER TABLE`, `CREATE TABLE`, `CREATE INDEX`, `CREATE VIEW`, `CREATE TRIGGER`, `DROP INDEX`, `DROP VIEW`, `DROP TRIGGER`, `REINDEX`, or `VACUUM`.
@@ -333,7 +335,7 @@ File information and object counts appear first. Table statistics and the schema
 
 Select **Run integrity check** to run SQLite's full `integrity_check` on a separate read-only connection. The check sees committed data and may take time on large files. **Not checked** means there is no recorded result for this file. SQLite Hub stores the last completed result and timestamp in its local app state. Run the check again after changes to verify the latest data.
 
-If a backup restore reports that Browse, Overview or Table Advisor is still reading the database, retry when the reader finishes.
+If a backup restore reports that Browse, Overview, Table Advisor or a backup comparison is still reading the database, retry when the reader finishes.
 
 ### Connections
 

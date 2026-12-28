@@ -132,6 +132,29 @@ test("backup manager usage summary excludes missing backup files", async () => {
   assert.doesNotMatch(usageSummary, /2\.0 KB/);
 });
 
+test("backup comparison shows the current table and row progress with an accessible Cancel button", async () => {
+  const { renderBackupDiffDrawer } = await loadModule();
+  const panel = progress => renderBackupDiffDrawer(createState({
+    backups: { diff: { visible: true, loading: true, progress } },
+  }));
+  const checking = panel({ phase: "checking" });
+  assert.match(checking, /data-backup-diff-progress[^>]*role="status"/);
+  assert.match(checking, /Checking backup/);
+  assert.doesNotMatch(checking, /<progress[^>]*value=|rows compared/);
+  assert.match(checking, /<button[^>]*data-action="cancel-backup-diff"[^>]*>Cancel<\/button>/);
+  assert.match(checking, /aria-label="Close backup comparison"/);
+
+  const comparing = panel({
+    phase: "comparing", tableIndex: 2, tableCount: 4, tableName: "a < b & c", rowsCompared: 12000,
+  });
+  assert.match(comparing, /Table 2 of 4/);
+  assert.match(comparing, /a &lt; b &amp; c/);
+  assert.match(comparing, /12,000 rows compared in this table/);
+  assert.match(comparing, /<progress[^>]*value="1" max="4"/);
+  assert.match(comparing, /data-action="cancel-backup-diff"/);
+  assert.doesNotMatch(comparing, /set-backup-diff-tab/);
+});
+
 test("backup manager renders compare results in the right drawer", async () => {
   const { renderBackupsView } = await loadModule();
   const rendered = renderBackupsView(
@@ -148,7 +171,6 @@ test("backup manager renders compare results in the right drawer", async () => {
           backupCreatedAt: "2026-06-24T12:30:00.000Z",
           currentLabel: "Customers",
           activeTab: "data",
-          requestId: "request-one",
           loading: false,
           error: null,
           data: {
@@ -184,7 +206,10 @@ test("backup manager renders compare results in the right drawer", async () => {
                   changed: 1,
                   removed: 0,
                   samples: {
-                    added: [],
+                    added: [{
+                      identityLabel: "id = 9223372036854775807",
+                      values: { id: { __type: "integer", value: "9223372036854775807" } },
+                    }],
                     removed: [],
                     changed: [
                       {
@@ -194,6 +219,11 @@ test("backup manager renders compare results in the right drawer", async () => {
                             name: "status",
                             backup: "trial",
                             current: "active",
+                          },
+                          {
+                            name: "total",
+                            backup: { __type: "integer", value: "-9223372036854775808" },
+                            current: { __type: "integer", value: "9007199254740993" },
                           },
                         ],
                       },
@@ -224,4 +254,9 @@ test("backup manager renders compare results in the right drawer", async () => {
   assert.match(rendered.panel, /id = 42/);
   assert.match(rendered.panel, /trial/);
   assert.match(rendered.panel, /active/);
+  assert.match(rendered.panel, /id = 9223372036854775807/);
+  assert.match(rendered.panel, />9223372036854775807<\/td>/);
+  assert.match(rendered.panel, />-9223372036854775808<\/td>/);
+  assert.match(rendered.panel, />9007199254740993<\/td>/);
+  assert.doesNotMatch(rendered.panel, /data-backup-diff-progress|cancel-backup-diff/);
 });

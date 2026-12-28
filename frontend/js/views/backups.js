@@ -615,11 +615,36 @@ function renderBackupDiffData(diff) {
   `;
 }
 
+export function renderBackupDiffProgress(progress) {
+    const { phase, tableName, tableIndex, tableCount, rowsCompared } = progress ?? {};
+    if (phase !== 'comparing') {
+        return `
+          <div>Checking backup…</div>
+          <progress class="w-full" aria-label="Checking backup"></progress>
+        `;
+    }
+
+    // The current table is still being scanned. Only earlier tables are complete.
+    const measured = Number.isInteger(tableIndex) && Number.isInteger(tableCount) &&
+        tableIndex > 0 && tableIndex <= tableCount;
+    return `
+      <div>${measured ? `Table ${formatNumber(tableIndex)} of ${formatNumber(tableCount)}` : 'Comparing tables…'}</div>
+      <div class="font-mono text-primary-container [overflow-wrap:anywhere]">${escapeHtml(tableName)}</div>
+      <div>${formatNumber(rowsCompared)} ${rowsCompared === 1 ? 'row' : 'rows'} compared in this table</div>
+      <progress class="w-full" aria-label="Tables completed"
+                ${measured ? `value="${tableIndex - 1}" max="${tableCount}"` : ''}></progress>
+    `;
+}
+
 function renderBackupDiffDrawerBody(diffState) {
     if (diffState.loading) {
         return `
-      <div class="flex flex-1 items-center justify-center px-6 text-[10px] font-mono uppercase tracking-[0.18em] text-on-surface-variant/55">
-        Comparing backup...
+      <div class="custom-scrollbar min-h-0 flex-1 overflow-auto px-5 py-5">
+        <h3 class="font-body text-sm font-black uppercase text-on-surface">Comparing backup...</h3>
+        <div class="mt-2 space-y-2 text-sm text-on-surface" data-backup-diff-progress role="status" aria-atomic="true">
+          ${renderBackupDiffProgress(diffState.progress)}
+        </div>
+        <button class="standard-button mt-4" data-action="cancel-backup-diff" type="button">Cancel</button>
       </div>
     `;
     }
@@ -627,7 +652,7 @@ function renderBackupDiffDrawerBody(diffState) {
     if (diffState.error) {
         return `
       <div class="p-5">
-        <div class="border border-error/30 bg-error-container/20 px-4 py-4 text-sm text-error">
+        <div role="alert" class="border border-error/30 bg-error-container/20 px-4 py-4 text-sm text-error">
           <div class="font-mono text-[10px] uppercase tracking-[0.18em]">${escapeHtml(diffState.error.code || 'REQUEST_FAILED')}</div>
           <div class="mt-2">${escapeHtml(diffState.error.message || 'Backup comparison failed.')}</div>
         </div>
@@ -696,6 +721,7 @@ export function renderBackupDiffDrawer(state) {
           <button
             class="query-history-icon-button"
             data-action="close-backup-diff-drawer"
+            aria-label="Close backup comparison"
             title="Close backup comparison"
             type="button"
           >

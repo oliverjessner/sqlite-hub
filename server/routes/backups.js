@@ -1,6 +1,7 @@
 const express = require("express");
 const { route, successResponse } = require("../utils/errors");
 const { recordUserAction } = require("../utils/userActionLog");
+const { streamRead } = require("../utils/streamRead");
 
 function createBackupsRouter({ backupService, appStateStore = null, connectionManager = null }) {
   const router = express.Router();
@@ -30,15 +31,13 @@ function createBackupsRouter({ backupService, appStateStore = null, connectionMa
 
   router.get(
     "/:backupId/diff",
-    route((req, res) => {
-      res.json(
-        successResponse({
-          data: backupService.diffBackupWithCurrent(req.params.backupId, {
-            sampleLimit: req.query.sampleLimit,
-          }),
-        })
-      );
-    })
+    route((req, res) => streamRead(res, (signal, send) =>
+      backupService.diffBackupWithCurrent(req.params.backupId, {
+        sampleLimit: req.query.sampleLimit,
+        connectionId: req.query.connectionId,
+        signal,
+        onProgress: send ? progress => send({ progress }) : undefined,
+      }), { stream: req.query.stream === "1" }))
   );
 
   router.post(

@@ -157,7 +157,7 @@ test("backup diff compares a verified backup with the active database", async (t
     CREATE VIEW company_names AS SELECT name FROM companies;
   `);
 
-  const diff = backupService.diffBackupWithCurrent(backup.id, { sampleLimit: 1 });
+  const diff = await backupService.diffBackupWithCurrent(backup.id, { sampleLimit: 1 });
   const companies = diff.data.tables.find((table) => table.name === "companies");
   const companiesSchema = diff.schema.changed.find((entry) => entry.name === "companies");
 
@@ -196,11 +196,11 @@ test("backup diff validates sample limit", async (t) => {
     name: "Before migration",
   });
 
-  assert.throws(
+  await assert.rejects(
     () => backupService.diffBackupWithCurrent(backup.id, { sampleLimit: 0 }),
     /sampleLimit must be an integer/
   );
-  assert.throws(
+  await assert.rejects(
     () => backupService.diffBackupWithCurrent(backup.id, { sampleLimit: "many" }),
     /sampleLimit must be an integer/
   );
@@ -221,7 +221,7 @@ test("backup diff skips common tables without a stable key", async (t) => {
 
   db.exec("INSERT INTO logs (message) VALUES ('after');");
 
-  const diff = backupService.diffBackupWithCurrent(backup.id);
+  const diff = await backupService.diffBackupWithCurrent(backup.id);
   const logs = diff.data.tables.find((table) => table.name === "logs");
 
   assert.equal(logs.status, "skipped");
@@ -248,7 +248,7 @@ test("backup diff can use non-null unique constraints as stable keys", async (t)
     INSERT INTO tags (slug, label) VALUES ('gamma', 'Gamma');
   `);
 
-  const diff = backupService.diffBackupWithCurrent(backup.id);
+  const diff = await backupService.diffBackupWithCurrent(backup.id);
   const tags = diff.data.tables.find((table) => table.name === "tags");
 
   assert.equal(tags.status, "comparable");
@@ -274,7 +274,7 @@ test("backup diff works when the active database is opened read-only", async (t)
     readOnly: true,
   });
 
-  const diff = backupService.diffBackupWithCurrent(backup.id);
+  const diff = await backupService.diffBackupWithCurrent(backup.id);
 
   assert.equal(connectionManager.getActiveConnection().readOnly, true);
   assert.equal(diff.summary.rowsChanged, 1);

@@ -22,10 +22,8 @@ const {
   validateSqlitePath,
 } = require("../../utils/fileValidation");
 const { quoteIdentifier } = require("../../utils/identifier");
-const {
-  buildBackupDiff,
-  normalizeBackupDiffSampleLimit,
-} = require("./backupDiff");
+const { normalizeBackupDiffSampleLimit, readQuickCheckResult } = require("./backupDiff");
+const { BackupDiffJobs } = require("./backupDiffJobs");
 
 const BACKUP_TYPES = new Set([
   "manual",
@@ -137,18 +135,13 @@ function writeJsonAtomic(filePath, value, backupRootDirectory) {
   fs.renameSync(temporaryPath, resolvedPath);
 }
 
-function readQuickCheckResult(db) {
-  const row = db.prepare("PRAGMA quick_check").get();
-  const value = Object.values(row ?? {})[0];
-  return String(value ?? "").trim().toLowerCase();
-}
-
 class BackupService {
   constructor({ connectionManager, appStateStore, backupRootDirectory = null, queryWorker = null, readers = [] }) {
     this.connectionManager = connectionManager;
     this.appStateStore = appStateStore;
     this.queryWorker = queryWorker;
-    this.readers = readers;
+    this.diffJobs = new BackupDiffJobs(connectionManager);
+    this.readers = [...readers, this.diffJobs];
     this.backupRootDirectory = path.resolve(
       backupRootDirectory ?? path.join(appStateStore.stateDirectory, "backups")
     );
@@ -518,12 +511,16 @@ class BackupService {
     return false;
   }
 
-  diffBackupWithCurrent(backupId, { sampleLimit } = {}) {
+  async diffBackupWithCurrent(backupId, { sampleLimit, connectionId, signal, onProgress } = {}) {
     const normalizedSampleLimit = normalizeBackupDiffSampleLimit(sampleLimit);
     const activeConnection = this.connectionManager.getActiveConnection();
 
     if (!activeConnection) {
       throw new DatabaseRequiredError("No active SQLite database selected for backup comparison.");
+    }
+
+    if (connectionId !== undefined && connectionId !== activeConnection.id) {
+      throw new ConflictError("The database changed. Reload Backups.", { code: "BACKUP_DIFF_DATABASE_CHANGED" });
     }
 
     if (this.activeOperations.size > 0) {
@@ -544,39 +541,13 @@ class BackupService {
       throw new ValidationError("Backup does not belong to the active database.");
     }
 
-    let backupDb = null;
-
-    try {
-      backupDb = new Database(backup.path, {
-        readonly: true,
-        fileMustExist: true,
-      });
-
-      const quickCheck = readQuickCheckResult(backupDb);
-
-      if (quickCheck !== "ok") {
-        throw new ValidationError(`Backup verification failed: ${quickCheck}`);
-      }
-
-      return buildBackupDiff({
-        backupDb,
-        currentDb: this.connectionManager.getActiveDatabase(),
-        backup,
-        currentConnection: activeConnection,
-        comparedAt: new Date(),
-        sampleLimit: normalizedSampleLimit,
-      });
-    } catch (error) {
-      throw mapSqliteError(error);
-    } finally {
-      backupDb?.close();
-    }
+    return this.diffJobs.run(backup, activeConnection, { sampleLimit: normalizedSampleLimit, signal, onProgress });
   }
 
   deleteBackup(backupId) {
     const backup = this.getBackup(backupId);
 
-    if (ACTIVE_BACKUP_STATUSES.has(backup.status)) {
+    if (ACTIVE_BACKUP_STATUSES.has(backup.status) || this.diffJobs.job?.backupId === backup.id) {
       throw new ConflictError("Backup is currently busy and cannot be deleted.");
     }
 
@@ -656,7 +627,7 @@ class BackupService {
     // After releasing the editor session, no reader may retain the old WAL
     // across the synchronous file swap, including readers from an earlier tab.
     if (this.readers.some(reader => reader.isReading(this.connectionManager.activeSession.fileId))) {
-      throw new BusyError("Wait for Browse, Overview or Table Advisor to finish before restoring a backup.");
+      throw new BusyError("Wait for Browse, Overview, Table Advisor or backup comparison to finish before restoring a backup.");
     }
     const targetPath = activeConnection.path;
     const rollbackPath = `${targetPath}.sqlite-hub-restore-${Date.now()}.bak`;

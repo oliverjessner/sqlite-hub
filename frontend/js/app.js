@@ -293,7 +293,7 @@ import {
     transferTextToStructSqlToEditor,
 } from './store.js';
 import { renderChartsDetail, renderChartsView } from './views/charts.js';
-import { renderBackupsView } from './views/backups.js';
+import { renderBackupDiffDrawer, renderBackupDiffProgress, renderBackupsView } from './views/backups.js';
 import { renderConnectionsView } from './views/connections.js';
 import { browsePagination, buildDataSidebarSignature, renderDataRowEditorPanel, renderDataView } from './views/data.js';
 import { describeTableCount } from './components/tableScope.js';
@@ -1902,6 +1902,16 @@ async function handleDocumentMarkdownImport(fileInput) {
 }
 
 function renderApp(state, change) {
+    // Keep Cancel and its keyboard focus in place throughout a streamed comparison.
+    if (change === 'backup-diff-progress' && state.route.name === 'backups') {
+        const status = shellRefs.panel.querySelector('[data-backup-diff-progress]');
+        if (status) {
+            replaceChildrenFromRenderedMarkup(status, renderBackupDiffProgress(state.backups.diff.progress));
+            lastRenderedPanelMarkup = renderBackupDiffDrawer(state);
+            return;
+        }
+    }
+
     modalFocus.updateContext(state);
     if (state.modal || state.route.path !== lastRenderedRoutePath) mobileNavigation.close();
     syncDocumentTitle(state);
@@ -2115,7 +2125,14 @@ function renderApp(state, change) {
     }
 
     if (panelChanged) {
+        const hadDiffFocus = state.route.name === 'backups' && shellRefs.panel.contains(document.activeElement) &&
+            shellRefs.panel.querySelector('[data-backup-diff-progress]');
         replaceChildrenFromRenderedMarkup(shellRefs.panel, panel);
+        if (state.route.name === 'backups' && state.backups.diff.loading) {
+            shellRefs.panel.querySelector('[data-action="cancel-backup-diff"]')?.focus({ preventScroll: true });
+        } else if (hadDiffFocus) {
+            shellRefs.panel.querySelector('[data-action="close-backup-diff-drawer"]')?.focus({ preventScroll: true });
+        }
     }
 
     if (toastMarkup !== lastRenderedToastMarkup) {
@@ -3568,9 +3585,12 @@ async function handleAction(actionNode) {
         case 'set-backup-diff-tab':
             setBackupDiffTab(actionNode.dataset.tab);
             return;
-        case 'close-backup-diff-drawer':
-            closeBackupDiffDrawer();
+        case 'cancel-backup-diff':
+        case 'close-backup-diff-drawer': {
+            const backupId = closeBackupDiffDrawer();
+            focusDrawerTrigger('open-compare-backup-drawer', 'backup-id', backupId);
             return;
+        }
         case 'open-edit-backup-modal':
             openEditBackupModal(actionNode.dataset.backupId);
             return;

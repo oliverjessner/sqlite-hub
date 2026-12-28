@@ -54,6 +54,46 @@ async function createBrowserSession(t, { withSecondConnection = false, sampleFil
   };
 }
 
+test("backup comparison cancels a locked reader, restores focus and can be reopened", async t => {
+  const { page, url, connectionManager, services, sample } = await createBrowserSession(t);
+  const db = connectionManager.getActiveDatabase();
+  db.exec("PRAGMA journal_mode = DELETE; INSERT INTO notes VALUES (1, 'Old title')");
+  const backup = await services.backupService.createActiveBackup({ name: "Original" });
+  db.exec("UPDATE notes SET title = 'New title'");
+  await page.goto(url + "/#/backups");
+  const trigger = '[data-action="open-compare-backup-drawer"]';
+  const cancel = '[data-action="cancel-backup-diff"]';
+  await page.locator(trigger).waitFor();
+  db.exec("BEGIN EXCLUSIVE");
+  try {
+    for (const action of ["cancel", "escape"]) {
+      const [response] = await Promise.all([
+        page.waitForResponse(r => new URL(r.url()).pathname === `/api/backups/${backup.id}/diff`),
+        page.locator(trigger).click(),
+      ]);
+      assert.equal(new URL(response.url()).searchParams.get("connectionId"), sample.id);
+      assert.match(response.headers()["content-type"], /application\/x-ndjson/);
+      const job = services.backupService.diffJobs.job;
+      await page.locator("[data-backup-diff-progress]").getByText(/Checking backup/).waitFor();
+      await page.locator(cancel + ":focus").waitFor();
+      if (action === "cancel") await page.locator(cancel).click();
+      else await page.keyboard.press("Escape");
+      await page.locator(trigger + ":focus").waitFor();
+      await job.closed;
+      assert.ok(job.cancelled);
+    }
+  } finally {
+    db.exec("ROLLBACK");
+  }
+  await page.locator(trigger).click();
+  await page.locator('[data-action="set-backup-diff-tab"][data-tab="data"]').click();
+  await page.locator("#app-panel details summary").click();
+  const cells = page.locator("#app-panel details tbody td");
+  assert.deepEqual(await cells.allTextContents(), ["title", "Old title", "New title"]);
+  await page.locator('[data-action="close-backup-diff-drawer"]').click();
+  await page.locator(trigger + ":focus").waitFor();
+});
+
 async function openEditor(t, options = {}) {
   const session = await createBrowserSession(t, options);
   const { page, url, connectionManager } = session;

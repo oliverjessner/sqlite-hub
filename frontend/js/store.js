@@ -161,6 +161,7 @@ let browseController = null;
 let sheetRequest = null;
 let dataSearchTimer = null;
 let advisorController = null;
+let backupDiffController = null;
 let connectionsLoadVersion = 0;
 let databaseStatusVersion = 0;
 let databaseStatusTimer = null;
@@ -454,18 +455,7 @@ const state = {
         loading: false,
         operationLoading: false,
         error: null,
-        diff: {
-            visible: false,
-            backupId: null,
-            backupName: '',
-            backupCreatedAt: null,
-            currentLabel: '',
-            activeTab: 'schema',
-            requestId: null,
-            loading: false,
-            error: null,
-            data: null,
-        },
+        diff: createEmptyBackupDiffState(),
     },
     settings: {
         data: { ...DEFAULT_SETTINGS },
@@ -836,11 +826,20 @@ function createEmptyBackupDiffState() {
         backupCreatedAt: null,
         currentLabel: '',
         activeTab: 'schema',
-        requestId: null,
+        progress: null,
         loading: false,
         error: null,
         data: null,
     };
+}
+
+function resetBackupDiff() {
+    if (backupDiffController) {
+        backupDiffController.abort();
+        backupDiffController = null;
+        state.backups.operationLoading = false;
+    }
+    state.backups.diff = createEmptyBackupDiffState();
 }
 
 function syncDismissedMediaTaggingIssues() {
@@ -1737,7 +1736,7 @@ function syncRouteContext() {
     }
 
     if (route.name !== 'backups') {
-        state.backups.diff = createEmptyBackupDiffState();
+        resetBackupDiff();
     }
 
     if (route.name !== 'mediaTaggingSetup' && route.name !== 'mediaTaggingQueue') {
@@ -1842,6 +1841,7 @@ async function refreshConnectionsState() {
         // A failed sidebar request must not leave the previous database's drafts active.
         const connectionChanged = !sameDatabase(state.connections.active, activeResponse.data);
         if (connectionChanged) {
+            resetBackupDiff();
             resetTableAdvisor();
             if (state.route.name === 'data') {
                 ++routeLoadVersion;
@@ -1978,10 +1978,10 @@ async function loadLogs(options = {}) {
 }
 
 async function refreshBackupsState() {
+    if (backupDiffController || !state.connections.active) resetBackupDiff();
     if (!state.connections.active) {
         state.backups.items = [];
         state.backups.error = null;
-        state.backups.diff = createEmptyBackupDiffState();
         emitChange();
         return;
     }
@@ -3461,7 +3461,7 @@ function invalidateDatabaseCaches(options = {}) {
     }
 
     state.overview.data = null;
-    state.backups.diff = createEmptyBackupDiffState();
+    resetBackupDiff();
     state.dataBrowser.tables = [];
     if (!preserveDataBrowserState) {
         state.dataBrowser.selectedTable = null;
@@ -7146,6 +7146,7 @@ export async function submitEditConnection(id, payload) {
 export async function selectConnection(id) {
     // The active card is labelled "Open Overview". Keep its existing session.
     if (state.connections.active?.id === id && state.connections.transactionId) return state.connections.active;
+    if (backupDiffController) resetBackupDiff();
     state.connections.loading = true;
     emitChange();
 
@@ -7318,7 +7319,7 @@ export async function submitDeleteBackupConfirmation() {
         const response = await api.deleteBackup(backupId);
         state.backups.items = state.backups.items.filter(item => String(item.id) !== String(backupId));
         if (String(state.backups.diff.backupId ?? '') === String(backupId)) {
-            state.backups.diff = createEmptyBackupDiffState();
+            resetBackupDiff();
         }
         closeModalInternal();
         pushToast(response.message || 'Backup deleted.', 'muted');
@@ -7352,56 +7353,55 @@ export async function downloadBackup(backupId) {
 
 export async function openBackupDiffDrawer(backupId) {
     const backup = state.backups.items.find(item => String(item.id) === String(backupId));
-
-    if (!backup) {
+    const active = state.connections.active;
+    if (!backup || !active) {
         pushToast('The selected backup could not be loaded.', 'alert');
         return null;
     }
 
-    const requestId = crypto.randomUUID();
-    state.backups.diff = {
+    resetBackupDiff();
+    const controller = new AbortController();
+    backupDiffController = controller;
+    const diff = state.backups.diff;
+    Object.assign(diff, {
         visible: true,
         backupId: backup.id,
         backupName: backup.name,
         backupCreatedAt: backup.createdAt,
-        currentLabel: state.connections.active?.label ?? 'Current database',
-        activeTab: 'schema',
-        requestId,
+        currentLabel: active.label ?? 'Current database',
+        progress: { phase: 'checking' },
         loading: true,
-        error: null,
-        data: null,
-    };
+    });
     state.backups.operationLoading = true;
     emitChange();
 
     try {
-        const response = await api.getBackupDiff(backup.id);
-
-        if (state.backups.diff.requestId === requestId) {
-            state.backups.diff.data = response.data ?? null;
-            state.backups.diff.backupName = response.data?.backup?.name ?? state.backups.diff.backupName;
-            state.backups.diff.backupCreatedAt = response.data?.backup?.createdAt ?? state.backups.diff.backupCreatedAt;
-            state.backups.diff.currentLabel = response.data?.current?.label ?? state.backups.diff.currentLabel;
-            state.backups.diff.error = null;
-        }
-
-        return response.data ?? null;
+        const { data } = await api.getBackupDiff(backup.id, {
+            connectionId: active.id,
+            signal: controller.signal,
+            onProgress(progress) {
+                if (controller !== backupDiffController) return;
+                diff.progress = progress;
+                emitChange('backup-diff-progress');
+            },
+        });
+        if (controller !== backupDiffController) return null;
+        diff.data = data;
+        diff.backupName = data.backup?.name ?? diff.backupName;
+        diff.backupCreatedAt = data.backup?.createdAt ?? diff.backupCreatedAt;
+        diff.currentLabel = data.current?.label ?? diff.currentLabel;
+        return data;
     } catch (error) {
-        if (state.backups.diff.requestId === requestId) {
-            state.backups.diff.error = normalizeError(error);
-        } else {
-            pushToast(normalizeError(error).message || 'Backup comparison failed.', 'alert');
-        }
-
+        if (controller === backupDiffController) diff.error = normalizeError(error);
         return null;
     } finally {
-        state.backups.operationLoading = false;
-
-        if (state.backups.diff.requestId === requestId) {
-            state.backups.diff.loading = false;
+        if (controller === backupDiffController) {
+            backupDiffController = null;
+            state.backups.operationLoading = false;
+            diff.loading = false;
+            diff.progress = null;
+            emitChange();
         }
-
-        emitChange();
     }
 }
 
@@ -7415,8 +7415,10 @@ export function setBackupDiffTab(tab) {
 }
 
 export function closeBackupDiffDrawer() {
-    state.backups.diff = createEmptyBackupDiffState();
+    const { backupId } = state.backups.diff;
+    resetBackupDiff();
     emitChange();
+    return backupId;
 }
 
 export function openRestoreBackupModal(backupId) {
