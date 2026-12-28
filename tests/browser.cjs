@@ -2141,10 +2141,13 @@ async function openLargeSheet(t, { filtered = false } = {}) {
 }
 
 test("virtual Sheets jumps to the last row and fetches an evicted page again", async t => {
-  const { db, reads, title, jump } = await openLargeSheet(t);
+  const { db, reads, title, jump, grid } = await openLargeSheet(t);
+  const mounted = grid.locator("td.data-sheet-row-number");
   await jump(0, 0, "Note 1");
+  const firstCount = await mounted.count();
   assert.equal(await title(4999).count(), 0);
   await jump(1, 4999, "Note 5000");
+  t.diagnostic(`Sheets with 5000 rows mounted ${firstCount} data rows at the start and ${await mounted.count()} at the end`);
   assert.equal(await title(0).count(), 0);
   assert.ok(reads.some(params => params.get("offset") === "4900"));
   assert.ok(reads.length <= 5, "Jumping to the end should skip intermediate pages");
@@ -2159,6 +2162,16 @@ test("virtual Sheets jumps to the last row and fetches an evicted page again", a
   assert.ok(reads.slice(before).some(params => params.get("offset") === "4900"));
   await jump(0, 0, "Note 1");
   assert.ok(reads.every(params => params.get("limit") === "100"));
+});
+
+test("virtual Sheets preserves a focused cell when the next page arrives", async t => {
+  const { title, jump } = await openLargeSheet(t);
+  await title(5).focus();
+  const cell = await title(5).elementHandle();
+  await jump(90 / 5000, 103, "Note 104");
+  assert.ok(await cell.evaluate(node => node === document.activeElement));
+  await jump(0, 0, "Note 1");
+  assert.ok(await cell.evaluate(node => node === document.activeElement));
 });
 
 test("virtual Sheets keeps an offscreen draft focused and saves the filtered, sorted row by identity", async t => {

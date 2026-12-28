@@ -1167,6 +1167,51 @@ test('Sheets Tab and Shift+Tab can cross uncached page boundaries', async t => {
   assert.equal(browser().editingCell.identity.values.id, 700);
 });
 
+test('Sheets cancels an older read before inserting on the last page', async t => {
+  const { db, store } = await fixture(t);
+  db.exec(`WITH RECURSIVE seq(id) AS (SELECT 2 UNION ALL SELECT id + 1 FROM seq WHERE id < 307)
+    INSERT INTO other_items(id, label) SELECT id, 'Item ' || id FROM seq`);
+  await store.setRoute({ name: 'data', path: '/sheets', params: { tableName: 'other_items', mode: 'sheets' } });
+  await store.loadMoreDataSheets(306);
+  const gate = Promise.withResolvers();
+  const fetch = global.fetch;
+  global.fetch = async (url, init) => {
+    const response = await fetch(url, init);
+    if (url.startsWith('/api/data/other_items?')) await gate.promise;
+    return response;
+  };
+  let errors = 0;
+  const pending = store.loadMoreDataSheets(299, { onError: () => { errors++; } });
+  assert.equal(await store.insertDataSheetRow(), true);
+  gate.resolve();
+  assert.equal(await pending, false);
+  assert.equal(errors, 0);
+  const { table, sheetsLoadingMore } = store.getState().dataBrowser;
+  assert.equal(sheetsLoadingMore, false);
+  assert.equal(table.offset, 300);
+  assert.equal(table.rowCount, 308);
+  assert.equal(table.rows.at(-1).id, 308);
+});
+
+test('Sheet viewport bounds the DOM and scroll extent for large row counts', async () => {
+  const { sheetViewport } = await import(moduleUrl('components/virtualSheets.js'));
+  for (const count of [101, 5000, 250000, 1000000]) {
+    const start = sheetViewport(count, 0, 600);
+    const max = start.offset(count) - 600;
+    assert.ok(max < 16000000);
+    assert.equal(start.first, 0);
+    assert.equal(sheetViewport(count, max, 600).end, count);
+    for (const fraction of [0, 0.1, 0.5, 0.9, 1]) {
+      const top = max * fraction;
+      const view = sheetViewport(count, top, 600);
+      assert.ok(view.end - view.first <= 32);
+      assert.ok(view.offset(view.first) <= top);
+      assert.ok(view.offset(view.end) >= top + 600);
+      assert.equal(view.offset(view.anchor + 1) - view.offset(view.anchor), 40);
+    }
+  }
+});
+
 test('Sheets shares a pending batch and ignores its late response after switching tables', async t => {
   const { store, browser, requests } = await largeSheet(t);
   const gate = Promise.withResolvers();

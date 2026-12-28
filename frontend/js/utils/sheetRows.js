@@ -6,7 +6,7 @@ export function sheetPageStart(index) {
 }
 
 export function sheetRow(table, index) {
-    return table?.rows?.[index - (table.offset ?? 0)];
+    return table?.rows?.[index - (table?.offset ?? 0)];
 }
 
 // The cache is one contiguous range. A scrollbar jump can replace it in

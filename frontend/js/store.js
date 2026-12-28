@@ -2673,9 +2673,14 @@ async function resolvePendingDataBrowserRow(version) {
     }
 }
 
-function stopBrowseRequest() {
+function stopSheetRequest() {
     sheetRequest?.controller.abort();
     sheetRequest = null;
+    state.dataBrowser.sheetsLoadingMore = false;
+}
+
+function stopBrowseRequest() {
+    stopSheetRequest();
     clearTimeout(dataSearchTimer);
     dataSearchTimer = null;
     browseController?.abort();
@@ -9320,11 +9325,7 @@ export async function commitDataCellEdit(direction = 0, { setNull = false } = {}
         const affectsSelection = [table.filter?.column, table.sort?.column]
             .some(column => column && row[column] !== updated[column]);
         // An older read must never overwrite the newly committed value.
-        if (sheetRequest?.table === table) {
-            sheetRequest.controller.abort();
-            sheetRequest = null;
-            browser.sheetsLoadingMore = false;
-        }
+        if (sheetRequest?.table === table) stopSheetRequest();
         const local = findDataBrowserRowIndexByIdentity(table.rows, cell.identity);
         if (local >= 0) table.rows[local] = updated;
         browser.sheetRevision++;
@@ -9584,7 +9585,7 @@ export async function setDataPage(page) {
     }
 }
 
-export async function loadMoreDataSheets(index) {
+export async function loadMoreDataSheets(index, { onError } = {}) {
     const browser = state.dataBrowser;
     const table = browser.table;
     if (state.route.name !== 'data' || browser.mode !== 'sheets' || !table ||
@@ -9627,7 +9628,10 @@ export async function loadMoreDataSheets(index) {
             browser.sheetRevision++;
             return true;
         } catch (error) {
-            if (current()) pushToast(normalizeError(error).message, 'alert');
+            if (current()) {
+                onError?.();
+                pushToast(normalizeError(error).message, 'alert');
+            }
             return false;
         } finally {
             if (sheetRequest?.controller === controller) {
@@ -9811,6 +9815,8 @@ export async function insertDataSheetRow() {
         browser.loading || browser.tableLoading || browser.sheetInsertingRow || browser.sheetsHasMore ||
         browser.sheetSchemaChanging || browser.savingCell || state.connections.active?.readOnly || table.isShadow ||
         hasPendingSheetEdit()) return false;
+    // Keep an older read from replacing the last page during the insert.
+    stopSheetRequest();
     browser.sheetInsertingRow = true;
     emitChange();
     try {

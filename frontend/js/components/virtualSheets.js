@@ -86,10 +86,12 @@ export function mountVirtualSheets(scroll, state, loadPage, previous) {
         status.hidden = false;
         retry.hidden = true;
         label.hidden = false;
-        loadPage(missing).then(loaded => {
+        let failed = false;
+        loadPage(missing, { onError: () => { failed = true; } }).then(() => {
             if (destroyed) return;
             pending = false;
-            if (!loaded && !sheetRow(browser.table, missing)) {
+            // A read superseded by a write is retried on the next frame.
+            if (failed) {
                 failedPage = page;
                 label.hidden = true;
                 retry.hidden = false;
@@ -132,9 +134,14 @@ export function mountVirtualSheets(scroll, state, loadPage, previous) {
         add.disabled = disabled || Boolean(browser.savingCell);
         scroll.setAttribute('aria-busy', String(browser.sheetsLoadingMore));
         if (dataChanged || editingChanged || !old) {
+            const extending = old && (old.table.offset !== browser.table.offset ||
+                old.table.rows.length !== browser.table.rows.length);
             grid = dataGridDefinition({ dataBrowser: browser, connections: next.connections });
             render(top, index => {
                 if (index === draft?.rowIndex || index === prior?.rowIndex) return editingChanged;
+                // A page extension leaves the overlapping rows untouched.
+                // Replacing their nodes would drop keyboard focus.
+                if (extending && sheetRow(old.table, index)) return false;
                 return dataChanged;
             });
         }
