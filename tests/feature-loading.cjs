@@ -56,15 +56,22 @@ async function landing(page, url, variant) {
 }
 
 async function visit(page, hash, selector) {
-  // Measure from a common SPA route, without a Playwright round trip in the timed interval.
-  await page.evaluate(() => { location.hash = "#/"; });
+  // The active card can appear before the landing page finishes refreshing connections.
+  const responses = ["active", "recent", "tags"].map(async name => {
+    const response = await page.waitForResponse(`**/api/connections/${name}`);
+    assert.ok(response.ok() || response.status() === 304);
+    await response.finished();
+  });
+  await Promise.all([...responses, page.evaluate(() => { location.hash = "#/"; })]);
   await page.locator('[data-landing-database="active"]').waitFor();
+  // Keep Playwright round trips outside the timed interval.
   return page.evaluate(async ({ hash, selector }) => {
     const start = window.performance.now();
     location.hash = hash;
     while (window.performance.now() - start < 30000) {
       await new Promise(resolve => requestAnimationFrame(resolve));
       const ready = [...document.querySelectorAll(selector)].some(node => {
+        if (node.closest("[inert]")) return false;
         const box = node.getBoundingClientRect();
         if (!box.width || !box.height) return false;
         if (node instanceof HTMLCanvasElement) return node.width > 0 && node.height > 0;
