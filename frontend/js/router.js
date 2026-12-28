@@ -134,6 +134,15 @@ export function createRouter(onRouteChange, beforeRouteChange) {
     let lastMenuHash = '#/';
     let navigationVersion = 0;
 
+    function resolveRoute(hash) {
+        const route = parseHash(hash);
+        if (route.name !== 'logs') {
+            lastMenuHash = route.name === 'data' ? `#${route.path}` : hash;
+            if (hash !== lastMenuHash) window.history.replaceState(null, '', lastMenuHash);
+        }
+        return route;
+    }
+
     const handleRouteChange = async () => {
         const version = ++navigationVersion;
         const hash = window.location.hash || '#/';
@@ -145,24 +154,15 @@ export function createRouter(onRouteChange, beforeRouteChange) {
             if (!await pending || version !== navigationVersion) return;
             window.history.replaceState(null, '', hash);
         }
-        const route = parseHash(hash);
-        if (route.name !== 'logs') {
-            lastMenuHash = route.name === 'data' ? `#${route.path}` : hash;
-            if (hash !== lastMenuHash) window.history.replaceState(null, '', lastMenuHash);
-        }
-        onRouteChange(route);
+        return onRouteChange(resolveRoute(hash));
     };
 
     return {
-        start() {
+        start(onStart = onRouteChange) {
             window.addEventListener('hashchange', handleRouteChange);
-
-            if (!window.location.hash) {
-                window.location.hash = '#/';
-                return;
-            }
-
-            handleRouteChange();
+            // Fill the default URL without a second history entry or hashchange.
+            if (!window.location.hash) window.history.replaceState(null, '', '#/');
+            return onStart(resolveRoute(window.location.hash));
         },
         syncDataRoute(route) {
             // A selection changes the current entry without another route load.

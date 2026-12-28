@@ -5380,10 +5380,9 @@ document.addEventListener('submit', async event => {
 });
 
 subscribe((state, change) => {
+    // Wait for the active database and saved tabs before painting a linked workspace.
+    if (!state.ready && state.route.name !== 'landing' && state.route.name !== 'connections') return;
     router.syncDataRoute(state.route);
     renderApp(state, change);
 });
-renderApp(getState());
-initializeApp().then(() => {
-    router.start();
-});
+router.start(initializeApp);
