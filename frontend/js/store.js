@@ -2655,6 +2655,7 @@ async function resolvePendingDataBrowserRow(version) {
 
     try {
         const response = await api.getDataTableRow(tableName, {
+            connectionId: state.connections.active?.id,
             identity: pendingTarget.identity,
         });
 
@@ -2749,6 +2750,7 @@ async function loadDataTable(version, options = {}) {
         const request = {
             limit: pageSize,
             offset: sheetsMode ? (options.sheetOffset ?? 0) : (page - 1) * pageSize,
+            connectionId: state.connections.active?.id,
             sortColumn,
             sortDirection,
             filterColumn: state.dataBrowser.searchColumn,
@@ -2757,7 +2759,6 @@ async function loadDataTable(version, options = {}) {
         };
         let response = await api.getDataTable(tableName, {
             ...request, signal: controller.signal, stream: !sheetsMode,
-            connectionId: state.connections.active?.id,
         });
 
         if (version !== routeLoadVersion || controller.signal.aborted) return;
@@ -6385,6 +6386,7 @@ async function openRowUpdatePreview(target, rowIndex, values, identity = null) {
 
     try {
         const response = await api.previewDataTableRowUpdate(modal.tableName, {
+            connectionId: modal.connectionId,
             identity: modal.identity,
             values: modal.values,
         });
@@ -9328,6 +9330,7 @@ export async function commitDataCellEdit(direction = 0, { setNull = false } = {}
     emitChange();
     try {
         const response = await api.updateDataTableRow(tableName, {
+            connectionId,
             identity: cell.identity,
             values: { [cell.columnName]: setNull ? null : cell.value },
         });
@@ -9616,6 +9619,7 @@ export async function loadMoreDataSheets(index, { onError } = {}) {
         state.route.name === 'data' && browser.mode === 'sheets' && browser.table === table &&
         browser.selectedTable === table.name && state.connections.active?.id === connectionId;
     const readPage = start => api.getDataTable(table.name, {
+        connectionId,
         limit: SHEET_BATCH_SIZE,
         offset: start,
         sortColumn: table.sort?.column,
@@ -9845,7 +9849,7 @@ export async function insertDataSheetRow() {
     browser.sheetInsertingRow = true;
     emitChange();
     try {
-        const response = await api.insertDataTableRow(table.name, {});
+        const response = await api.insertDataTableRow(table.name, { connectionId });
         scheduleDatabaseStatusRefresh();
         if (browser.table !== table || !activeSheet(table, connectionId, version)) return false;
 
@@ -9891,7 +9895,7 @@ export async function showNewSheetRow() {
     browser.sheetOpeningRow = true;
     emitChange();
     try {
-        const response = await api.getDataTableRow(table.name, { identity });
+        const response = await api.getDataTableRow(table.name, { connectionId, identity });
         if (!current()) return false;
         const row = response.data?.row;
         if (!areRowIdentitiesEqual(row?.__identity, identity)) {
@@ -9958,6 +9962,7 @@ export async function submitDataRowDelete(rowIndex, options = {}) {
 
     try {
         const response = await api.deleteDataTableRow(tableName, {
+            connectionId: state.connections.active?.id,
             identity: selected.identity,
         });
         scheduleDatabaseStatusRefresh();
@@ -10005,6 +10010,7 @@ export async function submitEditorRowDelete(rowIndex, options = {}) {
 
     try {
         const response = await api.deleteDataTableRow(tableName, {
+            connectionId: state.connections.active?.id,
             identity: row.__identity,
         });
         scheduleDatabaseStatusRefresh();
@@ -10088,6 +10094,7 @@ export async function submitRowUpdatePreviewConfirmation() {
     startModalSubmission();
     try {
         const response = await api.updateDataTableRow(modal.tableName, {
+            connectionId: modal.connectionId,
             identity: modal.identity,
             values: modal.values,
         });

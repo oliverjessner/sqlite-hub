@@ -502,7 +502,7 @@ test('Browse applies the reviewed values only once for a targeted row outside th
   assert.equal(store.getState().modal, null);
   const patches = requests.filter(request => request.method === 'PATCH');
   assert.equal(patches.length, 1);
-  assert.deepEqual(JSON.parse(patches[0].body), { identity, values: { name: 'Reviewed', score: '12' } });
+  assert.deepEqual(JSON.parse(patches[0].body), { connectionId: 'test', identity, values: { name: 'Reviewed', score: '12' } });
   assert.deepEqual(db.prepare('SELECT name, score FROM items ORDER BY id').raw().all(), [['Alpha', 5], ['Reviewed', 12]]);
 });
 
@@ -720,7 +720,7 @@ test('Browse and Sheets persist table-panel visibility independently', async t =
   assert.equal(store.getState().dataBrowser.tablesVisible, false);
 });
 
-test('Enter PATCHes only the changed column and identity; returned generated values update locally without GETs', async t => {
+test('Enter targets the active database and row with just the changed column and refreshes generated values without GETs', async t => {
   const { store, requests, db } = await fixture(t);
   store.setDataMode('sheets');
   const before = store.getState().dataBrowser;
@@ -731,7 +731,7 @@ test('Enter PATCHes only the changed column and identity; returned generated val
   assert.equal(requests.length, count + 1);
   assert.equal(requests.at(-1).method, 'PATCH');
   assert.equal(requests.at(-1).url, '/api/data/items/rows');
-  assert.deepEqual(JSON.parse(requests.at(-1).body), { identity: before.table.rows[0].__identity, values: { name: 'Changed' } });
+  assert.deepEqual(JSON.parse(requests.at(-1).body), { connectionId: 'test', identity: before.table.rows[0].__identity, values: { name: 'Changed' } });
   const after = store.getState().dataBrowser;
   assert.equal(after.table.rows[0].name, 'Changed');
   assert.equal(after.table.rows[0].derived, 'CHANGED');
@@ -1429,6 +1429,10 @@ test('Sheets adds from both headers and refreshes the same full cache in SQLite 
   assert.deepEqual(table.rows.map(row => row.id), expected);
   const writes = requests.slice(count).filter(request => request.method === 'POST');
   assert.deepEqual(writes.map(request => request.url), ['/api/data/other_items/rows']);
+  assert.equal(JSON.parse(writes[0].body).connectionId, 'test');
+  for (const { url } of requests.slice(count).filter(request => request.url.startsWith('/api/data/other_items?'))) {
+    assert.equal(new URL(url, 'http://test').searchParams.get('connectionId'), 'test');
+  }
   checkHeaders(true);
 });
 
@@ -1465,7 +1469,7 @@ test('Show new row opens the latest inserted identity without clearing the filte
   const targeted = requests.slice(count).filter(request => request.url === '/api/data/other_items/row');
   assert.equal(targeted.length, 1);
   assert.equal(targeted[0].method, 'POST');
-  assert.deepEqual(JSON.parse(targeted[0].body).identity, selectedRow.__identity);
+  assert.deepEqual(JSON.parse(targeted[0].body), { connectionId: 'test', identity: selectedRow.__identity });
   const { main, panel } = renderDataView(state);
   assert.match(sheetHeaderAction(main, 'show-new-sheet-row'), /aria-expanded="true"/);
   assert.match(panel, /data-form="save-data-row"/);

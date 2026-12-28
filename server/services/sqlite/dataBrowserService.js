@@ -431,9 +431,10 @@ class DataBrowserService {
 
       const selectExpression =
         tableDetail.identityStrategy?.type === "rowid" ? "rowid AS __rowid__, *" : "*";
+      // Add row must never silently replace a row on a UNIQUE conflict.
       const rawRow = db
         .prepare(
-          `INSERT INTO ${quoteIdentifier(tableDetail.name)} DEFAULT VALUES RETURNING ${selectExpression}`
+          `INSERT OR ABORT INTO ${quoteIdentifier(tableDetail.name)} DEFAULT VALUES RETURNING ${selectExpression}`
         )
         .get();
 

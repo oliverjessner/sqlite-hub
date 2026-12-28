@@ -41,7 +41,7 @@ async function fixture(t) {
     assert.ok(reader.child?.pid, "request should start a reader");
     return { reader, response };
   }
-  return { ...runtime.services, root, endpoint, start, db: connectionManager.getActiveDatabase() };
+  return { ...runtime.services, root, url, endpoint, start, db: connectionManager.getActiveDatabase() };
 }
 
 async function readStream(response) {
@@ -143,4 +143,43 @@ test("switching databases rejects a locked search before sending data from eithe
   const second = await start("keep");
   const { page } = await readStream(await second.response);
   assert.deepEqual(page.rows.map(row => row.id), [9]);
+});
+
+test("stale table and row requests cannot target matching primary keys in another database", async t => {
+  const { root, url, connectionManager } = await fixture(t);
+  const connectionId = connectionManager.getActiveConnection().id;
+  const endpoint = url + "/api/data/notes";
+  const query = "?connectionId=" + encodeURIComponent(connectionId);
+  const original = await fetch(endpoint + query);
+  assert.equal(original.status, 200);
+  const identity = (await original.json()).data.rows[0].__identity;
+  assert.equal(identity.values.id, 1);
+  connectionManager.createConnection({
+    filePath: path.join(root, "other.db"),
+    initialize: db => db.exec(`
+      CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT);
+      INSERT INTO notes VALUES (1, 'One'), (2, 'Two'), (3, 'Three');
+    `),
+  });
+  assert.notEqual(connectionManager.getActiveConnection().id, connectionId);
+  const notes = connectionManager.getActiveDatabase().prepare("SELECT * FROM notes ORDER BY id");
+  const before = notes.all();
+  const update = { identity, values: { title: "Wrong database" } };
+  for (const [method, suffix, payload] of [
+    ["GET", query],
+    ["POST", "/rows", {}],
+    ["POST", "/row", { identity }],
+    ["POST", "/rows/preview-update", update],
+    ["PATCH", "/rows", update],
+    ["DELETE", "/rows", { identity }],
+  ]) {
+    const response = await fetch(endpoint + suffix, {
+      method,
+      headers: { "content-type": "application/json" },
+      body: payload && JSON.stringify({ connectionId, ...payload }),
+    });
+    assert.equal(response.status, 409, method + " " + suffix);
+    assert.equal((await response.json()).error.code, "BROWSE_DATABASE_CHANGED");
+  }
+  assert.deepEqual(notes.all(), before);
 });

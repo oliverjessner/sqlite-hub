@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const Database = require("better-sqlite3");
-const { getTableData } = require("../server/services/sqlite/dataBrowserService");
+const { DataBrowserService, getTableData } = require("../server/services/sqlite/dataBrowserService");
 
 function fixture(t, schema, setup) {
   const db = new Database(":memory:");
@@ -11,6 +11,20 @@ function fixture(t, schema, setup) {
   db.pragma("query_only = ON");
   return db;
 }
+
+test("Sheets rejects a colliding default even when the table specifies ON CONFLICT REPLACE", t => {
+  const db = new Database(":memory:");
+  t.after(() => db.close());
+  db.exec(`
+    CREATE TABLE notes (id INTEGER PRIMARY KEY, code TEXT DEFAULT 'x' UNIQUE ON CONFLICT REPLACE, body TEXT);
+    INSERT INTO notes (body) VALUES ('Keep this');
+  `);
+  const service = new DataBrowserService({
+    connectionManager: { getActiveDatabase: () => db, assertWritable() {} },
+  });
+  assert.throws(() => service.insertTableRow("notes"), { code: "SQLITE_CONSTRAINT_UNIQUE" });
+  assert.deepEqual(db.prepare("SELECT * FROM notes").all(), [{ id: 1, code: "x", body: "Keep this" }]);
+});
 
 test("Sheets reports required columns on normal and streaming pages without evaluating defaults", async t => {
   const marker = t.mock.fn(() => "marker");

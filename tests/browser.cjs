@@ -2300,6 +2300,7 @@ test("compact Sheets reviews and updates the newly inserted row outside the acti
     preview.getByRole("button", { name: /^Apply Changes$/i }).click(),
   ]);
   assert.equal(response.status(), 200);
+  assert.equal(response.request().postDataJSON().connectionId, sample.id);
   assert.equal(response.request().postDataJSON().identity.values.id, id);
   await preview.waitFor({ state: "detached" });
   await waitForTableUrl(page, sample, "notes", "sheets");

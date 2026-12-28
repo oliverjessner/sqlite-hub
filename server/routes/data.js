@@ -1,5 +1,5 @@
 const express = require("express");
-const { errorResponse, route, successResponse } = require("../utils/errors");
+const { ConflictError, errorResponse, route, successResponse } = require("../utils/errors");
 const { recordUserAction } = require("../utils/userActionLog");
 
 // Closing the HTTP stream cancels only this request's reader, including during a COUNT.
@@ -24,6 +24,14 @@ async function streamRead(res, run) {
 
 function createDataRouter({ dataBrowserService, browseJobs, tableAdvisorJobs, appStateStore = null, connectionManager = null }) {
   const router = express.Router();
+
+  // Two tabs can show identical table names and keys in different databases.
+  // Check immediately before the synchronous operation. Older clients omit the ID.
+  function checkConnection(expected) {
+    if (expected !== undefined && expected !== connectionManager.getActiveConnection()?.id) {
+      throw new ConflictError("The database changed. Reload the table.", { code: "BROWSE_DATABASE_CHANGED" });
+    }
+  }
 
   router.get(
     "/",
@@ -75,6 +83,7 @@ function createDataRouter({ dataBrowserService, browseJobs, tableAdvisorJobs, ap
           signal, connectionId: req.query.connectionId, onPage: page => send({ page }),
         }));
       }
+      checkConnection(req.query.connectionId);
       const data = dataBrowserService.getTableData(req.params.tableName, options);
 
       res.json(
@@ -89,6 +98,7 @@ function createDataRouter({ dataBrowserService, browseJobs, tableAdvisorJobs, ap
   router.post(
     "/:tableName/row",
     route((req, res) => {
+      checkConnection(req.body?.connectionId);
       const data = dataBrowserService.getTableRow(req.params.tableName, req.body ?? {});
 
       res.json(
@@ -143,6 +153,7 @@ function createDataRouter({ dataBrowserService, browseJobs, tableAdvisorJobs, ap
   router.patch(
     "/:tableName/rows",
     route((req, res) => {
+      checkConnection(req.body?.connectionId);
       const data = dataBrowserService.updateTableRow(req.params.tableName, req.body ?? {});
       recordUserAction({
         appStateStore,
@@ -164,6 +175,7 @@ function createDataRouter({ dataBrowserService, browseJobs, tableAdvisorJobs, ap
   router.post(
     "/:tableName/rows",
     route((req, res) => {
+      checkConnection(req.body?.connectionId);
       const data = dataBrowserService.insertTableRow(req.params.tableName, req.body ?? {});
       recordUserAction({
         appStateStore,
@@ -246,6 +258,7 @@ function createDataRouter({ dataBrowserService, browseJobs, tableAdvisorJobs, ap
   router.post(
     "/:tableName/rows/preview-update",
     route((req, res) => {
+      checkConnection(req.body?.connectionId);
       const data = dataBrowserService.previewTableRowUpdate(req.params.tableName, req.body ?? {});
 
       res.json(
@@ -260,6 +273,7 @@ function createDataRouter({ dataBrowserService, browseJobs, tableAdvisorJobs, ap
   router.delete(
     "/:tableName/rows",
     route((req, res) => {
+      checkConnection(req.body?.connectionId);
       const data = dataBrowserService.deleteTableRow(req.params.tableName, req.body ?? {});
       recordUserAction({
         appStateStore,
