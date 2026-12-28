@@ -2398,6 +2398,42 @@
     table-layout: fixed;
 }
 
+[data-virtual-sheets] {
+    overflow-anchor: none;
+    scrollbar-gutter: stable;
+}
+
+/* Keep the height in sync with ROW_HEIGHT in virtualSheets.js. */
+[data-sheet-row] > td {
+    height: 40px;
+    padding-block: 0;
+    vertical-align: middle;
+}
+
+[data-sheet-row] > .data-sheet-row-number {
+    padding-inline: var(--spacing-1);
+}
+
+[data-sheet-row] .data-sheet-editor {
+    background: var(--color-surface-container-high);
+    flex-wrap: nowrap;
+    inset: 0;
+    min-width: 9rem;
+    position: absolute;
+    z-index: 2;
+}
+
+[data-sheet-status] {
+    background: var(--color-surface-container-highest);
+    bottom: 0;
+    font-size: 0.75rem;
+    left: 0;
+    padding: var(--spacing-2);
+    position: sticky;
+    width: fit-content;
+    z-index: 3;
+}
+
 .data-sheet-column-header {
     min-width: 0;
     width: 100%;

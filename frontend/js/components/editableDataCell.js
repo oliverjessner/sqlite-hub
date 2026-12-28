@@ -48,11 +48,14 @@ export function getAdjacentDataCell(state, cell, direction) {
     const table = state.dataBrowser.table;
     const columns = table?.columns ?? [];
     const rows = table?.rows ?? [];
-    const start = cell.rowIndex * columns.length + columns.indexOf(cell.columnName);
+    const offset = table?.offset ?? 0;
+    const local = cell.rowIndex - offset;
+    if (local < 0 || local >= rows.length) return null;
+    const start = local * columns.length + columns.indexOf(cell.columnName);
     for (let index = start + direction; index >= 0 && index < rows.length * columns.length; index += direction) {
         const rowIndex = Math.floor(index / columns.length);
         const columnName = columns[index % columns.length];
-        if (!getDataCellReadonlyReason(state, rows[rowIndex], columnName)) return { rowIndex, columnName };
+        if (!getDataCellReadonlyReason(state, rows[rowIndex], columnName)) return { rowIndex: offset + rowIndex, columnName };
     }
     return null;
 }

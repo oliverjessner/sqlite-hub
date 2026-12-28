@@ -2105,6 +2105,103 @@ for (const resolution of ["commit", "rollback"]) {
   });
 }
 
+async function openLargeSheet(t, { filtered = false } = {}) {
+  const { page, editor, sample, connectionManager } = await openEditor(t);
+  const db = connectionManager.getActiveDatabase();
+  db.exec(`
+    WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 5000)
+    INSERT INTO notes (id, title) SELECT n * 10, 'Note ' || n FROM seq;
+  `);
+  await editor.waitFor();
+  if (filtered) {
+    await page.goto(new URL(tableHash(sample), page.url()).href);
+    await page.locator('[data-bind="data-filter-operator"]').selectOption(">");
+    await page.locator('[data-bind="data-search-query"]').fill("20000");
+    await page.locator("[data-table-scope]").filter({ hasText: /3,000 of 5,000 rows/i }).waitFor();
+  }
+  const reads = [];
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (request.method() === "GET" && url.pathname === "/api/data/notes") reads.push(url.searchParams);
+  });
+  await page.goto(new URL(tableHash(sample, "notes", "sheets"), page.url()).href);
+  const grid = page.locator("[data-sheets-infinite-scroll]");
+  const title = index => grid.locator(`[data-sheet-cell][data-column-name="title"][data-row-index="${index}"]`);
+  async function jump(fraction, index, text) {
+    await grid.evaluate((node, position) => {
+      node.scrollTop = position * (node.scrollHeight - node.clientHeight);
+    }, fraction);
+    await title(index).getByText(text, { exact: true }).waitFor();
+    await grid.locator("td.data-sheet-row-number").nth(99).waitFor({ state: "detached" });
+    const number = await title(index).evaluate(cell => cell.closest("tr").querySelector("td.data-sheet-row-number").innerText);
+    assert.equal(number.trim(), (index + 1).toLocaleString("en-US"));
+  }
+  await title(0).getByText(filtered ? "Note 2001" : "Note 1", { exact: true }).waitFor();
+  return { page, db, sample, grid, reads, title, jump };
+}
+
+test("virtual Sheets jumps to the last row and fetches an evicted page again", async t => {
+  const { db, reads, title, jump, grid } = await openLargeSheet(t);
+  const mounted = grid.locator("td.data-sheet-row-number");
+  await jump(0, 0, "Note 1");
+  const firstCount = await mounted.count();
+  assert.equal(await title(4999).count(), 0);
+  await jump(1, 4999, "Note 5000");
+  t.diagnostic(`Sheets with 5000 rows mounted ${firstCount} data rows at the start and ${await mounted.count()} at the end`);
+  assert.equal(await title(0).count(), 0);
+  assert.ok(reads.some(params => params.get("offset") === "4900"));
+  assert.ok(reads.length <= 5, "Jumping to the end should skip intermediate pages");
+
+  // Five adjacent pages should evict the last hundred rows, even without another long jump.
+  for (const index of [4850, 4750, 4650, 4550, 4450]) {
+    await jump(index / 5000, index, `Note ${index + 1}`);
+  }
+  db.exec("UPDATE notes SET title = 'Reloaded' WHERE id = 50000");
+  const before = reads.length;
+  await jump(1, 4999, "Reloaded");
+  assert.ok(reads.slice(before).some(params => params.get("offset") === "4900"));
+  await jump(0, 0, "Note 1");
+  assert.ok(reads.every(params => params.get("limit") === "100"));
+});
+
+test("virtual Sheets preserves a focused cell when the next page arrives", async t => {
+  const { title, jump } = await openLargeSheet(t);
+  await title(5).focus();
+  const cell = await title(5).elementHandle();
+  await jump(90 / 5000, 103, "Note 104");
+  assert.ok(await cell.evaluate(node => node === document.activeElement));
+  await jump(0, 0, "Note 1");
+  assert.ok(await cell.evaluate(node => node === document.activeElement));
+});
+
+test("virtual Sheets keeps an offscreen draft focused and saves the filtered, sorted row by identity", async t => {
+  const { page, sample, grid, title, jump } = await openLargeSheet(t, { filtered: true });
+  const header = grid.locator('[data-data-sheet-header][data-column-name="id"]');
+  for (const direction of ["ascending", "descending"]) {
+    await header.locator("summary").click();
+    await header.locator('[data-action="sort-data-column"]').click();
+    await header.and(page.locator(`[aria-sort="${direction}"]`)).waitFor();
+  }
+  await title(0).getByText("Note 5000", { exact: true }).waitFor();
+  await jump(1, 2999, "Note 2001");
+  await title(2999).click();
+  const input = title(2999).locator('[data-bind="data-sheet-value"]');
+  await input.fill("Changed offscreen");
+  const focused = await input.elementHandle();
+  await jump(0, 0, "Note 5000");
+  assert.ok(await focused.evaluate(node => node === document.activeElement));
+  assert.equal(await input.inputValue(), "Changed offscreen");
+  const [response] = await Promise.all([
+    page.waitForResponse(r => r.request().method() === "PATCH" && new URL(r.url()).pathname === "/api/data/notes/rows"),
+    page.keyboard.press("Enter"),
+  ]);
+  assert.equal(response.status(), 200);
+  assert.equal(response.request().postDataJSON().identity.values.id, 20010);
+  await input.waitFor({ state: "detached" });
+  assert.equal(committedTitles(sample)[2000], "Changed offscreen");
+  await jump(1, 2999, "Changed offscreen");
+});
+
 test("Sheets marks editable foreign keys as links and locks primary and generated columns", async t => {
   const { page, editor, connectionManager } = await openEditor(t);
   const db = connectionManager.getActiveDatabase();

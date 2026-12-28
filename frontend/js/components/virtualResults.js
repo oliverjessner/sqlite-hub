@@ -1,50 +1,8 @@
-import { renderDataGridRow } from './dataGrid.js';
 import { queryGridRows } from './queryResults.js';
 import { ResultRowHeights } from './resultRowHeights.js';
-import { replaceChildrenFromRenderedMarkup } from '../utils/dom.js';
+import { reconcileRows } from './virtualRows.js';
 
 const BUFFER = 6;
-
-// Only insert or remove rows at the edges of the window. Moving an existing
-// focused node through a fragment would blur it, even if it stays on screen.
-function reconcileRows(body, grid, rows, indices, heights) {
-    const wanted = new Set(indices);
-    const nodes = new Map();
-    for (const row of Array.from(body.rows)) {
-        const index = Number(row.dataset.rowIndex);
-        if (wanted.has(index)) nodes.set(index, row);
-        else row.remove();
-    }
-    const missing = indices.filter(index => !nodes.has(index));
-    if (missing.length) {
-        const scratch = document.createElement('tbody');
-        replaceChildrenFromRenderedMarkup(scratch, missing.map(index =>
-            renderDataGridRow(grid, rows[index], index)).join(''));
-        for (const row of scratch.rows) nodes.set(Number(row.dataset.rowIndex), row);
-    }
-
-    let cursor = body.firstElementChild;
-    let next = 0;
-    function leaveGap(until) {
-        if (until <= next) return;
-        const spacer = document.createElement('tr');
-        spacer.dataset.resultSpacer = '';
-        spacer.setAttribute('aria-hidden', 'true');
-        const cell = spacer.insertCell();
-        cell.colSpan = grid.columns.length;
-        cell.style.height = (heights.offset(until) - heights.offset(next)) + 'px';
-        body.insertBefore(spacer, cursor);
-    }
-    for (const index of indices) {
-        leaveGap(index);
-        const row = nodes.get(index);
-        if (row === cursor) cursor = row.nextElementSibling;
-        else body.insertBefore(row, cursor);
-        next = index + 1;
-    }
-    leaveGap(rows.length);
-    return nodes;
-}
 
 export function mountVirtualResults(view, editor, previous) {
     const scroll = view.querySelector('[data-virtual-results]');
@@ -119,7 +77,9 @@ export function mountVirtualResults(view, editor, previous) {
                 if (pinned < first) indices.unshift(pinned);
                 else indices.push(pinned);
             }
-            nodes = reconcileRows(body, grid, rows, indices, heights);
+            nodes = reconcileRows(body, grid, indices, {
+                count: rows.length, rowAt: index => rows[index], offset: index => heights.offset(index),
+            });
             range = nextRange;
         }
         if (changed || remeasure) {
