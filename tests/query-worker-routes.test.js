@@ -62,7 +62,10 @@ test("raw and saved API executions record runs, chart replay and export do not",
   const replay = await json(`${saved}/Totals/execute`, {});
   assert.equal(replay.data.historyId, historyId);
   assert.deepEqual(replay.data.rows, raw.data.rows);
+  const beforeChart = Date.now();
   const chart = await json(`/charts/query-history/${historyId}/execute`, {});
+  const executedAt = Date.parse(chart.data.executedAt);
+  assert.ok(executedAt >= beforeChart && executedAt <= Date.now());
   assert.equal(chart.data.queryHistoryId, historyId);
   assert.deepEqual(chart.data.rows, raw.data.rows);
   const exported = await json(`${saved}/Totals/export?format=json`);

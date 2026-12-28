@@ -1,7 +1,12 @@
 import { renderQueryResultsPane } from '../components/queryResults.js';
-import { analyzeQueryChartResult, getQueryChartTypeLabel, validateQueryChartConfig } from '../lib/queryCharts.js';
+import {
+    analyzeQueryChartResult,
+    chartPartialDataLabel,
+    getQueryChartTypeLabel,
+    validateQueryChartConfig,
+} from '../lib/queryCharts.js';
 import { buildChartPublicUrl } from '../lib/chartPublicUrl.js';
-import { escapeHtml, formatNumber, highlightSql } from '../utils/format.js';
+import { escapeHtml, formatDateTime, formatNumber, highlightSql } from '../utils/format.js';
 import { renderStatusBadge } from '../components/badges.js';
 import { renderQueryHistoryHeader, renderQueryHistorySearch } from '../components/queryHistoryHeader.js';
 import {
@@ -232,6 +237,26 @@ function renderEmptyChartDetail() {
   `;
 }
 
+function currentChartResult({ result, resultLoading, resultError, detail, selectedHistoryId }) {
+    if (resultLoading || resultError || !Array.isArray(result?.rows) || !result.columns?.length) return null;
+    const historyId = Number(detail?.item?.id);
+    if (historyId !== Number(selectedHistoryId)) return null;
+    if (result.queryHistoryId != null && Number(result.queryHistoryId) !== historyId) return null;
+    return result;
+}
+
+function renderPartialDataNotice(result, showAdvice = false) {
+    const label = chartPartialDataLabel(result);
+    if (!label) return '';
+
+    return `
+      <p class="break-words border-b border-primary-container/20 bg-primary-container/10 px-4 py-2 text-sm text-on-surface">
+        <strong class="text-primary-container" data-chart-partial-data>${escapeHtml(label)}</strong>
+        ${showAdvice ? 'Refine the query for a complete visualization.' : ''}
+      </p>
+    `;
+}
+
 function renderQueryResultState(state, result) {
     if (state.charts.resultLoading && !result) {
         return `
@@ -260,15 +285,7 @@ function renderQueryResultState(state, result) {
     `;
     }
 
-    if (result.truncated) {
-        return `
-      <div class="border-b border-primary-container/20 bg-primary-container/10 px-4 py-3 text-sm text-on-surface">
-        Charts use the first ${escapeHtml(String(result.rowLimit ?? result.rows?.length ?? 0))} rows. Refine the query for a complete visualization.
-      </div>
-    `;
-    }
-
-    return '';
+    return renderPartialDataNotice(result, true);
 }
 
 function renderChartsDetailDrawerMetaItem(label, value) {
@@ -297,8 +314,8 @@ function renderChartsDetailDrawerQuerySection(rawSql) {
   `;
 }
 
-function renderChartsDetailDrawerResultsSection(state) {
-    const statusMarkup = renderQueryResultState(state, state.charts.result);
+function renderChartsDetailDrawerResultsSection(state, result) {
+    const statusMarkup = renderQueryResultState(state, result);
 
     return `
     <section class="mt-5 border border-outline-variant/10 bg-surface-container-lowest">
@@ -309,10 +326,10 @@ function renderChartsDetailDrawerResultsSection(state) {
       </div>
       ${statusMarkup}
       ${
-          state.charts.result && !state.charts.resultLoading && !state.charts.resultError
+          result
               ? `
             <div class="h-[18rem] overflow-hidden">
-              ${renderQueryResultsPane(state.charts.result, {
+              ${renderQueryResultsPane(result, {
                   selectedRowIndex: null,
                   editable: false,
                   sortColumn: null,
@@ -392,7 +409,7 @@ export function renderChartsDetailDrawer(state) {
     }
 
     const charts = detail.charts ?? [];
-    const result = state.charts.result;
+    const result = currentChartResult(state.charts);
     const chartTypeBadges = charts.length
         ? charts.map(chart => renderStatusBadge(getQueryChartTypeLabel(chart.chartType), 'muted')).join('')
         : renderStatusBadge('no charts', 'muted');
@@ -466,7 +483,7 @@ export function renderChartsDetailDrawer(state) {
           </button>
         </div>
         ${renderChartsDetailDrawerQuerySection(detail.item.rawSql)}
-        ${renderChartsDetailDrawerResultsSection(state)}
+        ${renderChartsDetailDrawerResultsSection(state, result)}
       </div>
     </section>
   `;
@@ -582,7 +599,22 @@ function renderChartPublicLink(chart, state) {
     `;
 }
 
-function renderChartCard(chart, state, analysis) {
+function renderChartSource(item, result) {
+    const title = String(item.displayTitle ?? '').trim() || `#${item.id}`;
+    const executedAt = result?.executedAt;
+    const hasTime = typeof executedAt === 'string' && Number.isFinite(Date.parse(executedAt));
+
+    return `
+      <p class="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs leading-5 text-on-surface-variant">
+        <span class="min-w-0 break-words">Query <span class="text-on-surface" data-chart-query-title>${escapeHtml(title)}</span></span>
+        ${hasTime ? `
+          <span>Last run <time data-chart-executed-at datetime="${escapeHtml(executedAt)}">${escapeHtml(formatDateTime(executedAt))}</time></span>
+        ` : ''}
+      </p>
+    `;
+}
+
+function renderChartCard(chart, state, { analysis, source, notice }) {
     const sizeClass = resolveChartCardSizeClass(state);
 
     return [
@@ -594,7 +626,9 @@ function renderChartCard(chart, state, analysis) {
         escapeHtml(chart.name),
         '</h3>',
         renderStatusBadge(getQueryChartTypeLabel(chart.chartType), 'primary'),
-        '</div></div><div class="flex flex-wrap items-center gap-2">',
+        '</div>',
+        source,
+        '</div><div class="flex flex-wrap items-center gap-2">',
         '<button class="standard-button" data-action="open-edit-query-chart-modal" data-chart-id="',
         escapeHtml(chart.id),
         '" type="button">Edit</button>',
@@ -604,7 +638,9 @@ function renderChartCard(chart, state, analysis) {
         '<button class="standard-button" data-action="export-query-chart-png" data-chart-id="',
         escapeHtml(chart.id),
         '" type="button">Export PNG</button>',
-        '</div></header><div class="query-chart-card__body">',
+        '</div></header>',
+        notice,
+        '<div class="query-chart-card__body">',
         renderChartSurface(chart, state, analysis),
         '</div>',
         renderChartPublicLink(chart, state),
@@ -646,7 +682,12 @@ export function renderChartsDetail(state) {
         return renderEmptyChartDetail();
     }
 
-    const analysis = state.charts.result ? analyzeQueryChartResult(state.charts.result) : null;
+    const result = currentChartResult(state.charts);
+    const cardContext = {
+        analysis: result ? analyzeQueryChartResult(result) : null,
+        source: renderChartSource(detail.item, result),
+        notice: renderPartialDataNotice(result),
+    };
     const charts = detail.charts ?? [];
 
     return `
@@ -674,7 +715,7 @@ export function renderChartsDetail(state) {
                 class="signature-button"
                 data-action="open-create-query-chart-modal"
                 type="button"
-                ${state.charts.resultError || !state.charts.result ? 'disabled' : ''}
+                ${!result ? 'disabled' : ''}
               >
                 New Chart
               </button>
@@ -699,7 +740,7 @@ export function renderChartsDetail(state) {
         <section class="mt-6 space-y-5" data-charts-card-list>
           ${
               charts.length
-                  ? charts.map(chart => renderChartCard(chart, state, analysis)).join('')
+                  ? charts.map(chart => renderChartCard(chart, state, cardContext)).join('')
                   : `
                   <div class="flex min-h-[240px] items-center justify-center border border-dashed border-outline-variant/20 bg-surface-container-low px-8 text-center">
                     <div>

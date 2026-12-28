@@ -3,10 +3,10 @@ const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const test = require("node:test");
 
-test("chart cards show the public PNG URL and an open-in-browser action", async () => {
-  const moduleUrl = pathToFileURL(path.resolve(__dirname, "../frontend/js/views/charts.js")).href;
-  const { renderChartsDetail } = await import(`${moduleUrl}?public-chart-link=${Date.now()}`);
-  const state = {
+const moduleUrl = pathToFileURL(path.resolve(__dirname, "../frontend/js/views/charts.js")).href;
+
+function createChartState() {
+  return {
     connections: {
       active: { id: "conn_steam" },
     },
@@ -32,6 +32,7 @@ test("chart cards show the public PNG URL and an open-in-browser action", async 
         ],
       },
       result: {
+        queryHistoryId: 22,
         columns: ["category", "games"],
         rows: [
           { category: "AI", games: 1168 },
@@ -42,11 +43,79 @@ test("chart cards show the public PNG URL and an open-in-browser action", async 
       resultError: null,
     },
   };
-  const html = renderChartsDetail(state);
+}
+
+test("chart cards show the public PNG URL and an open-in-browser action", async () => {
+  const { renderChartsDetail } = await import(moduleUrl);
+  const html = renderChartsDetail(createChartState());
 
   assert.match(html, /href="\/conn_steam\/chart\/1844\.png"/);
   assert.match(html, />\/conn_steam\/chart\/1844\.png<\/a>/);
   assert.match(html, /Open in Browser/);
   assert.match(html, /target="_blank"/);
   assert.match(html, /rel="noopener noreferrer"/);
+});
+
+test("each card shows its escaped query title, actual execution time and partial data beside the chart", async () => {
+  const { renderChartsDetail, renderChartsDetailDrawer } = await import(moduleUrl);
+  const { formatDateTime } = await import("../frontend/js/utils/format.js");
+  const state = createChartState();
+  const { detail, result } = state.charts;
+  detail.item.displayTitle = "AI & <Real>";
+  detail.item.rawSql = "SELECT private_column FROM games";
+  detail.charts.push({ ...detail.charts[0], id: 1845, name: "Second chart" });
+  const executedAt = "2026-03-15T10:42:00.000Z";
+  Object.assign(result, { executedAt, truncated: true, rowLimit: 2 });
+  const cards = renderChartsDetail(state).match(/<article\b[\s\S]*?<\/article>/g);
+  assert.equal(cards?.length, 2);
+  for (const card of cards) {
+    assert.match(card, /<\/h3>[\s\S]*data-chart-query-title>AI &amp; &lt;Real&gt;<\/span>/);
+    assert.doesNotMatch(card, /private_column|<Real>/);
+    assert.ok(card.includes(`<time data-chart-executed-at datetime="${executedAt}">${formatDateTime(executedAt)}</time>`));
+    assert.match(card, /data-chart-partial-data>Partial data · First 2 rows<[\s\S]*data-query-chart-id/);
+  }
+  state.charts.detailPanelVisible = true;
+  const drawer = renderChartsDetailDrawer(state);
+  assert.match(drawer, /data-chart-partial-data>Partial data · First 2 rows</);
+  assert.doesNotMatch(drawer, /Showing the first/);
+});
+
+test("complete results use the query ID as a fallback and never substitute SQL or history dates", async () => {
+  const { renderChartsDetail } = await import(moduleUrl);
+  const state = createChartState();
+  const { detail, result } = state.charts;
+  detail.item.displayTitle = " ";
+  detail.item.rawSql = "SELECT secret FROM games";
+  detail.item.lastUsedAt = "2025-11-02T10:42:00.000Z";
+  detail.charts[0].updatedAt = "2025-11-03T11:00:00.000Z";
+  for (const executedAt of [undefined, "invalid"]) {
+    result.executedAt = executedAt;
+    const html = renderChartsDetail(state);
+    assert.match(html, /data-chart-query-title>#22</);
+    assert.doesNotMatch(html, /secret|Last run|data-chart-executed-at|data-chart-partial-data/);
+  }
+  result.executedAt = "2026-03-15T10:42:00.000Z";
+  const complete = renderChartsDetail(state);
+  assert.match(complete, /Last run <time data-chart-executed-at/);
+  assert.doesNotMatch(complete, /data-chart-partial-data/);
+});
+
+test("loading, failed and superseded results cannot leave a stale chart time or warning", async () => {
+  const { renderChartsDetail, renderChartsDetailDrawer } = await import(moduleUrl);
+  const state = createChartState();
+  const { result } = state.charts;
+  Object.assign(result, { executedAt: "2026-03-15T10:42:00.000Z", truncated: true });
+  for (const overrides of [
+    { resultLoading: true },
+    { resultError: { message: "Failed" } },
+    { result: null },
+    { result: { ...result, columns: [] } },
+    { result: { ...result, queryHistoryId: 21 } },
+  ]) {
+    const pending = { ...state, charts: { ...state.charts, detailPanelVisible: true, ...overrides } };
+    const html = renderChartsDetail(pending);
+    assert.match(html, /data-chart-query-title>AI vs REAL</);
+    assert.doesNotMatch(html, /data-chart-executed-at|data-chart-partial-data|data-query-chart-id/);
+    assert.doesNotMatch(renderChartsDetailDrawer(pending), /data-chart-partial-data|Showing the first/);
+  }
 });

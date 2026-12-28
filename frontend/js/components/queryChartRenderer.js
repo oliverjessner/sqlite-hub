@@ -4,13 +4,11 @@ import {
   buildPieChartOption,
   buildScatterChartOption,
 } from "../lib/queryChartOptions.js";
-import { analyzeQueryChartResult, validateQueryChartConfig } from "../lib/queryCharts.js";
+import { analyzeQueryChartResult, chartPartialDataLabel, validateQueryChartConfig } from "../lib/queryCharts.js";
 import { loadECharts } from "../lib/featureLibraries.js";
 import { publishQueryHistoryChartPng } from "../api.js";
 
-const chartInstances = new Map();
-const chartHosts = new Map();
-const resizeObservers = new Map();
+const renderedCharts = new Map();
 let mountVersion = 0;
 
 function showChartStatus({ host, exportButton }, retry) {
@@ -61,38 +59,44 @@ function getOptionBuilder(chartType) {
 }
 
 function disposeChart(chartId) {
-  const instance = chartInstances.get(chartId);
-
-  if (instance) {
-    instance.dispose();
-    chartInstances.delete(chartId);
-  }
-
-  chartHosts.delete(chartId);
-
-  const observer = resizeObservers.get(chartId);
-
-  if (observer) {
-    observer.disconnect();
-    resizeObservers.delete(chartId);
-  }
+  const rendered = renderedCharts.get(chartId);
+  if (!rendered) return;
+  renderedCharts.delete(chartId);
+  rendered.resizeObserver.disconnect();
+  rendered.instance.dispose();
 }
 
-function buildChartPngDataUrl(instance) {
-  return instance.getDataURL({
-    type: "png",
-    pixelRatio: 2,
-    backgroundColor: "#131313",
-  });
+function buildChartPngDataUrl({ instance, partialDataLabel }) {
+  const options = { pixelRatio: 2, backgroundColor: "#131313" };
+  if (!partialDataLabel) return instance.getDataURL({ ...options, type: "png" });
+
+  // Extend the image so the warning never covers axes, legends or data points.
+  const chart = instance.renderToCanvas(options);
+  const canvas = document.createElement("canvas");
+  const footerHeight = 32 * options.pixelRatio;
+  canvas.width = chart.width;
+  canvas.height = chart.height + footerHeight;
+  const context = canvas.getContext("2d");
+  context.drawImage(chart, 0, 0);
+  context.fillStyle = "#fce300";
+  context.fillRect(0, chart.height, canvas.width, footerHeight);
+  context.fillStyle = "#131313";
+  context.font = `bold ${13 * options.pixelRatio}px sans-serif`;
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  context.fillText(partialDataLabel, canvas.width / 2, chart.height + footerHeight / 2, canvas.width * 0.95);
+  return canvas.toDataURL("image/png");
 }
 
-function scheduleChartPngPublication(chartId, instance, host) {
+function scheduleChartPngPublication(chartId, rendered) {
+  const { instance, host } = rendered;
+  const isCurrent = () => host.isConnected && renderedCharts.get(chartId) === rendered;
   let published = false;
   let publishing = false;
   let attempts = 0;
 
   const publish = async () => {
-    if (published || publishing || !host.isConnected || chartInstances.get(chartId) !== instance) {
+    if (published || publishing || !isCurrent()) {
       return;
     }
 
@@ -100,18 +104,18 @@ function scheduleChartPngPublication(chartId, instance, host) {
     attempts += 1;
 
     try {
-      const response = await publishQueryHistoryChartPng(chartId, buildChartPngDataUrl(instance));
+      const response = await publishQueryHistoryChartPng(chartId, buildChartPngDataUrl(rendered));
       const publicUrl = response?.data?.url;
 
       published = true;
 
-      if (publicUrl && host.isConnected && chartInstances.get(chartId) === instance) {
+      if (publicUrl && isCurrent()) {
         host.dataset.chartPublicUrl = publicUrl;
       }
     } catch (error) {
       console.warn(`Failed to publish chart ${chartId} as PNG.`, error);
 
-      if (attempts < 3 && chartInstances.get(chartId) === instance) {
+      if (attempts < 3 && isCurrent()) {
         window.setTimeout(publish, attempts * 1000);
       }
     } finally {
@@ -126,14 +130,12 @@ function scheduleChartPngPublication(chartId, instance, host) {
 function renderChart(runtime, { chartId, chart, host, exportButton, buildOption }, result, analysis) {
   host.replaceChildren();
   const instance = runtime.init(host);
-  chartInstances.set(chartId, instance);
-  chartHosts.set(chartId, host);
-  scheduleChartPngPublication(chartId, instance, host);
-  instance.setOption(buildOption(chart, result.rows ?? [], analysis), true);
-
   const resizeObserver = new ResizeObserver(() => instance.resize());
+  const rendered = { instance, host, resizeObserver, partialDataLabel: chartPartialDataLabel(result) };
+  renderedCharts.set(chartId, rendered);
+  scheduleChartPngPublication(chartId, rendered);
+  instance.setOption(buildOption(chart, result.rows ?? [], analysis), true);
   resizeObserver.observe(host);
-  resizeObservers.set(chartId, resizeObserver);
 
   if (exportButton) {
     exportButton.disabled = false;
@@ -142,7 +144,7 @@ function renderChart(runtime, { chartId, chart, host, exportButton, buildOption 
 
 export function teardownQueryChartRenderer() {
   mountVersion += 1;
-  Array.from(chartInstances.keys()).forEach((chartId) => disposeChart(chartId));
+  for (const chartId of renderedCharts.keys()) disposeChart(chartId);
 }
 
 export function mountQueryChartRenderer(state) {
@@ -152,13 +154,11 @@ export function mountQueryChartRenderer(state) {
 
   const activeChartIds = new Set(charts.map((chart) => String(chart.id)));
 
-  Array.from(chartInstances.keys()).forEach((chartId) => {
-    const host = chartHosts.get(chartId);
-
-    if (!activeChartIds.has(chartId) || !(host instanceof HTMLElement) || !host.isConnected) {
+  for (const [chartId, { host }] of renderedCharts) {
+    if (!activeChartIds.has(chartId) || !host.isConnected) {
       disposeChart(chartId);
     }
-  });
+  }
 
   if (!result || !charts.length) {
     return;
@@ -187,15 +187,14 @@ export function mountQueryChartRenderer(state) {
     }
 
     const chartId = String(chart.id);
-    const existingInstance = chartInstances.get(chartId);
-    const existingHost = chartHosts.get(chartId);
+    const existing = renderedCharts.get(chartId);
 
-    if (existingInstance && existingHost === host) {
-      existingInstance.resize();
+    if (existing?.host === host) {
+      existing.instance.resize();
       return;
     }
 
-    if (existingInstance) {
+    if (existing) {
       disposeChart(chartId);
     }
 
@@ -240,17 +239,16 @@ export function mountQueryChartRenderer(state) {
 }
 
 export function exportQueryChartAsPng(chartId) {
-  const instance = chartInstances.get(String(chartId));
-  const chartNode = chartHosts.get(String(chartId));
+  const rendered = renderedCharts.get(String(chartId));
 
-  if (!instance || !chartNode?.isConnected) {
+  if (!rendered?.host.isConnected) {
     return false;
   }
 
   const link = document.createElement("a");
-  const fileName = chartNode.dataset.chartExportName ?? `chart-${chartId}`;
+  const fileName = rendered.host.dataset.chartExportName ?? `chart-${chartId}`;
 
-  link.href = buildChartPngDataUrl(instance);
+  link.href = buildChartPngDataUrl(rendered);
   link.download = `${fileName}.png`;
   document.body.appendChild(link);
   link.click();

@@ -33,7 +33,9 @@ token from the loopback-only server:
 GET /:databaseId/chart/:chartId.png
 ```
 
-The PNG is created or refreshed whenever the chart renders in the Charts UI.
+The Charts UI publishes the PNG when the chart renders. If SQLite Hub truncated
+the query result, the PNG includes a **Partial data** footer with the number of
+rows used. Reading the image never runs the query.
 
 ```text
 GET  /api/v1/info

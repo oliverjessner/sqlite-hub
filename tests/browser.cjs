@@ -1738,6 +1738,66 @@ async function seedLinkedCharts({ page, sample, root, services }) {
   return { query, first, replacement, makePng };
 }
 
+test("only truncated charts warn on the card, in PNG downloads and in linked documents", async t => {
+  const { page, url, sample, connectionManager, services } = await createBrowserSession(t);
+  const db = connectionManager.getActiveDatabase();
+  db.exec(`
+    WITH RECURSIVE seq(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM seq WHERE id < 5000)
+    INSERT INTO notes (id, title) SELECT id, 'Title ' || id FROM seq;
+  `);
+  const { appStateStore } = services;
+  const { query } = appStateStore.createStoredQuery({
+    databaseKey: sample.id, title: "Note totals", rawSql: "SELECT id, id AS total FROM notes ORDER BY id",
+  });
+  const chart = appStateStore.createQueryHistoryChart({
+    databaseKey: sample.id, queryHistoryId: query.id, name: "Totals", chartType: "bar",
+    config: { x_column: "id", y_column: "total" },
+  });
+  const path = `/${sample.id}/chart/${chart.id}.png`;
+  const doc = appStateStore.createDatabaseDocument(sample.id, { filename: "totals.md", content: `![Totals](${path})` });
+  const card = page.locator(".query-chart-card");
+  const warning = card.locator("[data-chart-partial-data]");
+  const waitForPng = () => waitForSuccessfulPost(page, `/api/charts/${chart.id}/png`);
+
+  // Inspect the decoded image itself. The chart and the document have separate DOMs.
+  async function hasWarningFooter(source) {
+    const image = typeof source === "string" ? new Image() : source;
+    if (typeof source === "string") image.src = source;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = image.naturalWidth;
+    canvas.height = 64;
+    const context = canvas.getContext("2d");
+    context.drawImage(image, 0, canvas.height - image.naturalHeight);
+    const [r, g, b] = context.getImageData(1, 62, 1, 1).data;
+    const middle = context.getImageData(0, 32, canvas.width, 1).data;
+    return r === 252 && g === 227 && b === 0 && middle.some((value, i) => i % 4 === 0 && value < 60);
+  }
+
+  await Promise.all([waitForPng(), page.goto(`${url}/#/charts/${query.id}`)]);
+  assert.equal(await warning.count(), 0, "exactly 5,000 rows is a complete result");
+  assert.equal(await page.evaluate(hasWarningFooter, path), false);
+
+  db.exec("INSERT INTO notes (title) VALUES ('One more')");
+  const [execution] = await Promise.all([
+    waitForSuccessfulPost(page, `/api/charts/query-history/${query.id}/execute`), waitForPng(), page.reload(),
+  ]);
+  const { data } = await execution.json();
+  assert.equal(data.truncated, true);
+  assert.equal(await card.locator("[data-chart-query-title]").textContent(), "Note totals");
+  assert.equal(await card.locator("time[data-chart-executed-at]").getAttribute("datetime"), data.executedAt);
+  assert.equal(await warning.innerText(), "Partial data · First 5,000 rows");
+  const [download] = await Promise.all([
+    page.waitForEvent("download"), card.getByRole("button", { name: "Export PNG" }).click(),
+  ]);
+  const png = fs.readFileSync(await download.path()).toString("base64");
+  assert.equal(await page.evaluate(hasWarningFooter, `data:image/png;base64,${png}`), true);
+
+  await page.goto(`${url}/#/documents/${doc.id}`);
+  const linked = page.locator("[data-document-preview] img[data-linked-chart-image]");
+  assert.equal(await linked.evaluate(hasWarningFooter), true);
+});
+
 test("linked charts in Documents survive a port change and can be relinked after deletion", async t => {
   const session = await openEditor(t);
   const { page, sample, services, changePort } = session;

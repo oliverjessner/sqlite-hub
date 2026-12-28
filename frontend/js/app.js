@@ -1259,6 +1259,14 @@ function patchChartsDetailUi(state, { preserveCharts = false } = {}) {
         if (!patched) {
             return false;
         }
+
+        // A renamed query updates every source label without republishing the canvases.
+        const title = scratch.querySelector('[data-chart-query-title]');
+        if (title) {
+            for (const label of detailNode.querySelectorAll('[data-chart-query-title]')) {
+                label.textContent = title.textContent;
+            }
+        }
     } else {
         replaceChildrenFromRenderedMarkup(detailNode, renderChartsDetail(state));
     }
