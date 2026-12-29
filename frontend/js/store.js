@@ -7642,6 +7642,22 @@ function createQueryTabId() {
     return globalThis.crypto?.randomUUID?.() ?? `query-${Date.now()}-${state.editor.queryTabs.length + 1}`;
 }
 
+function nextQueryTabTitle(preferredTitle) {
+    const { queryTabs, lastClosedQueryTab } = state.editor;
+    // Keep the last closed draft's name available for Reopen closed tab.
+    const titles = queryTabs.map(tab => tab.title);
+    if (lastClosedQueryTab) titles.push(lastClosedQueryTab.title);
+    if (preferredTitle && !titles.includes(preferredTitle)) return preferredTitle;
+    let next = queryTabs.length + 1;
+    for (const title of titles) {
+        const match = /^Query (\d+)$/.exec(title);
+        if (!match) continue;
+        const candidate = Number(match[1]) + 1;
+        if (Number.isSafeInteger(candidate)) next = Math.max(next, candidate);
+    }
+    return `Query ${next}`;
+}
+
 export function setCurrentQuery(query, options = {}) {
     const nextQuery = String(query ?? '');
     const previousLineCount = Math.max(1, String(state.editor.sqlText || '').split('\n').length);
@@ -7663,12 +7679,24 @@ export function setCurrentQuery(query, options = {}) {
 }
 
 export function clearCurrentQuery() {
-    const activeTabIndex = state.editor.queryTabs.findIndex(tab => tab.id === state.editor.activeQueryTabId);
+    const { queryTabs, activeQueryTabId } = state.editor;
+    const index = queryTabs.findIndex(tab => tab.id === activeQueryTabId);
+    const title = queryTabs[index]?.title;
     state.editor.sqlText = '';
-    updateActiveQueryTab({ sqlText: '', origin: '', title: `Query ${Math.max(1, activeTabIndex + 1)}` });
+    updateActiveQueryTab({
+        sqlText: '',
+        origin: '',
+        title: /^Query \d+$/.test(title) ? title : nextQueryTabTitle(`Query ${index + 1}`),
+    });
     clearEditorExecutionState();
     persistEditorTabs();
     emitChange();
+}
+
+export function createEditorQueryTab() {
+    if (state.editor.executing || state.connections.resolvingTransaction) return false;
+    openSqlInEditorTab('', { title: nextQueryTabTitle(), reuseEmpty: false });
+    return true;
 }
 
 export function selectEditorQueryTab(tabId) {
@@ -7718,15 +7746,18 @@ export function reopenClosedEditorQueryTab() {
     return true;
 }
 
-export function openSqlInEditorTab(sqlText, { title, origin = '' }) {
+export function openSqlInEditorTab(sqlText, { title, origin = '', reuseEmpty = true }) {
     const tabs = state.editor.queryTabs;
-    const empty = !state.editor.sqlText.trim()
-        ? state.editor.activeQueryTabId
-        : tabs.find(tab => !tab.sqlText.trim())?.id;
-    const tab = { id: empty ?? createQueryTabId(), title, origin, sqlText };
+    let emptyTabId;
+    if (reuseEmpty) {
+        emptyTabId = !state.editor.sqlText.trim()
+            ? state.editor.activeQueryTabId
+            : tabs.find(tab => !tab.sqlText.trim())?.id;
+    }
+    const tab = { id: emptyTabId ?? createQueryTabId(), title, origin, sqlText };
     state.editor.activeQueryTabId = tab.id;
     state.editor.sqlText = sqlText;
-    if (empty) {
+    if (emptyTabId) {
         updateActiveQueryTab(tab);
     } else {
         state.editor.queryTabs = [...tabs, tab];

@@ -38,9 +38,9 @@ function renderEditorSurface({ query }) {
 
 function renderQueryTabs(tabs = [], activeTabId = '', busy = false) {
   return `
-    <div class="flex min-h-10 items-stretch overflow-x-auto border-b border-outline-variant/10 bg-surface-container-lowest" role="tablist" aria-label="SQL editor tabs">
-      ${tabs
-        .map(tab => {
+    <div class="query-editor-tabs flex min-h-10 items-stretch gap-1 border-b border-outline-variant/10 bg-surface-container-lowest">
+      <div class="flex min-w-0 overflow-x-auto" role="tablist" aria-label="SQL editor tabs">
+        ${tabs.map(tab => {
           const active = tab.id === activeTabId;
           const closeDisabled = active && busy;
           const title = escapeHtml(tab.title || "Query");
@@ -78,8 +78,18 @@ function renderQueryTabs(tabs = [], activeTabId = '', busy = false) {
               </button>
             </div>
           `;
-        })
-        .join("")}
+        }).join("")}
+      </div>
+      <button
+        class="query-history-icon-button shrink-0 self-center"
+        data-action="new-editor-query-tab"
+        aria-label="New query tab"
+        title="${busy ? "Wait for the SQL operation to finish" : "New query tab"}"
+        type="button"
+        ${busy ? "disabled" : ""}
+      >
+        <span class="material-symbols-outlined text-[18px]" aria-hidden="true">add</span>
+      </button>
     </div>
   `;
 }
@@ -117,6 +127,18 @@ export function renderQueryEditor({
       title: "Editor actions",
       items: [
         {
+          action: "new-editor-query-tab",
+          icon: "add",
+          label: "New tab",
+          disabled: busy,
+        },
+        ...(canReopenTab ? [{
+          action: "reopen-closed-editor-query-tab",
+          icon: "undo",
+          label: "Reopen closed tab",
+          disabled: busy,
+        }] : []),
+        {
           action: "format-current-query",
           icon: "format_align_left",
           label: "Format",
@@ -132,12 +154,6 @@ export function renderQueryEditor({
           icon: "content_copy",
           label: "Copy to Clipboard",
         },
-        ...(canReopenTab ? [{
-          action: "reopen-closed-editor-query-tab",
-          icon: "undo",
-          label: "Reopen closed tab",
-          disabled: busy,
-        }] : []),
       ],
     })}
     <button

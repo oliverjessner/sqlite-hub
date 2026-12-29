@@ -35,6 +35,7 @@ function fixture(t) {
     if (url === "/api/connections/tags" && session.tags) return session.tags();
     if (url.startsWith("/api/connections/")) return ok([]);
     if (url === "/api/sql/execute" && session.execute) return session.execute();
+    if (url === "/api/sql/transaction" && session.transaction) return session.transaction();
     if (url.startsWith("/api/sql/history?")) return ok({ items: [{ id: 1, rawSql: "SELECT 42" }] });
     throw new Error(`Unexpected request: ${url}`);
   });
@@ -84,6 +85,69 @@ test("SQL tabs flush pending edits under the old path and keep the active tab ac
   await connect(restored, second);
   assert.equal(restored.getState().editor.sqlText, "SELECT 3");
   assert.equal(requests.includes("/api/sql/execute"), false);
+});
+
+test("New tab reveals the editor and saves the pending draft and active blank tab together", async t => {
+  const { load, requests } = fixture(t);
+  const store = await load();
+  store.setCurrentQuery("SELECT 1", { defer: true });
+  const [draft] = store.getState().editor.queryTabs;
+  store.setEditorPanelVisibility(false);
+  assert.equal(store.createEditorQueryTab(), true);
+  const { editor } = store.getState();
+  assert.equal(editor.editorPanelVisible, true);
+  assert.equal(editor.sqlText, "");
+  assert.notEqual(editor.activeQueryTabId, draft.id);
+  assert.deepEqual(editor.queryTabs, [
+    draft,
+    { id: editor.activeQueryTabId, title: "Query 2", origin: "", sqlText: "" },
+  ]);
+  const restored = (await load()).getState().editor;
+  assert.deepEqual(restored.queryTabs, editor.queryTabs);
+  assert.equal(restored.activeQueryTabId, editor.activeQueryTabId);
+  assert.equal(restored.editorPanelVisible, true);
+  assert.equal((await load(second)).getState().editor.queryTabs.length, 1);
+  assert.equal(requests.includes("/api/sql/execute"), false);
+});
+
+test("New tab always appends a distinct blank tab and avoids duplicate titles after closing a tab", async t => {
+  const { load } = fixture(t);
+  const store = await load();
+  assert.equal(store.createEditorQueryTab(), true);
+  assert.equal(store.createEditorQueryTab(), true);
+  const { queryTabs } = store.getState().editor;
+  assert.deepEqual(queryTabs.map(tab => tab.title), ["Query 1", "Query 2", "Query 3"]);
+  assert.equal(new Set(queryTabs.map(tab => tab.id)).size, 3);
+  assert.equal(store.closeEditorQueryTab(queryTabs[1].id), true);
+  assert.equal(store.createEditorQueryTab(), true);
+  const { editor } = store.getState();
+  assert.deepEqual(editor.queryTabs.slice(0, 2), [queryTabs[0], queryTabs[2]]);
+  assert.deepEqual(editor.queryTabs.map(tab => tab.title), ["Query 1", "Query 3", "Query 4"]);
+  assert.equal(editor.activeQueryTabId, editor.queryTabs[2].id);
+  store.setCurrentQuery("SELECT 4");
+  store.clearCurrentQuery();
+  assert.deepEqual(store.getState().editor.queryTabs, editor.queryTabs);
+  store.setCurrentQuery("SELECT 5", { title: "History query" });
+  store.clearCurrentQuery();
+  assert.deepEqual(store.getState().editor.queryTabs, editor.queryTabs);
+  store.closeEditorQueryTab(queryTabs[2].id);
+  store.createEditorQueryTab();
+  assert.deepEqual(store.getState().editor.queryTabs.map(tab => tab.title), ["Query 1", "Query 4", "Query 5"]);
+});
+
+test("New tab keeps the last closed draft's title available for reopening", async t => {
+  const { load } = fixture(t);
+  const store = await load();
+  store.setCurrentQuery("SELECT 1");
+  store.createEditorQueryTab();
+  store.setCurrentQuery("SELECT 2");
+  store.closeEditorQueryTab(store.getState().editor.activeQueryTabId);
+  store.createEditorQueryTab();
+  store.setCurrentQuery("SELECT 3");
+  assert.equal(store.reopenClosedEditorQueryTab(), true);
+  const { queryTabs, sqlText } = store.getState().editor;
+  assert.deepEqual(queryTabs.map(tab => tab.title), ["Query 1", "Query 3", "Query 2"]);
+  assert.equal(sqlText, "SELECT 2");
 });
 
 test("closing the active SQL tab selects its right then left neighbor and leaves a usable last tab", async t => {
@@ -148,6 +212,7 @@ test("a running query keeps its tab and accepts its result after a background ta
   const pending = Promise.withResolvers();
   session.execute = () => pending.promise;
   const execution = store.executeCurrentQuery();
+  assert.equal(store.createEditorQueryTab(), false);
   assert.equal(store.closeEditorQueryTab(active.id), false);
   assert.equal(store.closeEditorQueryTab(background.id), true);
   assert.equal(store.reopenClosedEditorQueryTab(), false);
@@ -158,6 +223,25 @@ test("a running query keeps its tab and accepts its result after a background ta
   assert.deepEqual(store.getState().editor.result, data);
   assert.equal(store.closeEditorQueryTab(active.id), true);
   assert.equal(store.getState().editor.result, null);
+});
+
+test("New tab is blocked during commit and clears the previous result when opened afterwards", async t => {
+  const { load, session } = fixture(t);
+  const store = await load();
+  store.setCurrentQuery("BEGIN; SELECT 1");
+  const data = { statements: [{}, {}], columns: ["n"], rows: [{ n: 1 }], statementCount: 2 };
+  session.execute = () => Response.json({ success: true, data, metadata: { transactionId: "tx" } });
+  assert.equal(await store.executeCurrentQuery(), true);
+  const draft = store.getState().editor;
+  session.transaction = () => Response.json({ success: true, data: {}, metadata: { transactionId: null } });
+  const resolving = store.resolveEditorTransaction("commit");
+  assert.equal(store.createEditorQueryTab(), false);
+  assert.equal(await resolving, true);
+  assert.deepEqual(store.getState().editor.queryTabs, draft.queryTabs);
+  assert.deepEqual(store.getState().editor.result, data);
+  assert.equal(store.createEditorQueryTab(), true);
+  assert.equal(store.getState().editor.result, null);
+  assert.equal(store.getState().editor.lastExecutedSql, "");
 });
 
 test("late or failed sidebar requests cannot revert the new database's SQL drafts", async t => {

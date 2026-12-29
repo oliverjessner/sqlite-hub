@@ -990,6 +990,37 @@ test("opening a table preserves SQL drafts, tab titles and the selected tab acro
   assert.deepEqual(executions, []);
 });
 
+test("new SQL tabs focus a blank editor from results and from the collapsed Editor menu", async t => {
+  const sql = "SELECT 42 AS answer";
+  const { page, editor, posts } = await openQueryResults(t, sql);
+  const tabs = page.getByRole("tablist", { name: "SQL editor tabs" }).getByRole("tab");
+  const plus = page.getByRole("button", { name: "New query tab", exact: true });
+  const focusedEditor = page.locator('textarea[data-bind="current-query"]:focus');
+
+  await plus.click();
+  await page.waitForURL("**/#/editor");
+  await focusedEditor.waitFor();
+  assert.equal(await editor.inputValue(), "");
+  assert.equal(await tabs.count(), 2);
+  assert.equal(await tabs.last().getAttribute("aria-selected"), "true");
+  await tabs.last().getByText("Query 2", { exact: true }).waitFor();
+
+  await page.locator('[data-action="toggle-editor-panel"]').click();
+  await editor.waitFor({ state: "detached" });
+  await page.locator('summary[aria-label="Editor actions"]').click();
+  await page.getByRole("menuitem", { name: /New tab/ }).press("Enter");
+  await focusedEditor.waitFor();
+  assert.equal(await editor.inputValue(), "");
+  assert.equal(await tabs.count(), 3);
+  await tabs.last().getByText("Query 3", { exact: true }).waitFor();
+  await page.keyboard.type("SELECT 3");
+  await tabs.first().click();
+  assert.equal(await editor.inputValue(), sql);
+  await tabs.last().click();
+  assert.equal(await editor.inputValue(), "SELECT 3");
+  assert.deepEqual(posts, []);
+});
+
 test("closing SQL tabs preserves active results, restores a draft and saves the open tabs", async t => {
   const { page, editor, sample, execute, results } = await openEditor(t);
   const tabs = page.locator('[data-action="select-editor-query-tab"]');

@@ -128,6 +128,7 @@ import {
     selectDataRow,
     selectEditorRow,
     selectConnection,
+    createEditorQueryTab,
     selectEditorQueryTab,
     closeEditorQueryTab,
     reopenClosedEditorQueryTab,
@@ -3727,6 +3728,9 @@ async function handleAction(actionNode) {
             setEditorPanelVisibility(
                 actionNode.dataset.nextValue ? actionNode.dataset.nextValue === 'true' : undefined,
             );
+            return;
+        case 'new-editor-query-tab':
+            if (createEditorQueryTab()) focusSelectedQueryEditor();
             return;
         case 'select-editor-query-tab':
             if (selectEditorQueryTab(actionNode.dataset.tabId)) focusSelectedQueryEditor();

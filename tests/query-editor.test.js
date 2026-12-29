@@ -27,6 +27,22 @@ test("query editor groups editor actions in a reusable dropdown", async () => {
   assert.match(markup, /Copy to Clipboard/);
 });
 
+test("New tab is available in the Editor menu and beside the visible tab list", async () => {
+  const { renderQueryEditor } = await loadQueryEditorModule();
+  for (const editorVisible of [true, false]) {
+    const markup = renderQueryEditor({ query: "", editorVisible });
+    const buttons = markup.match(/data-action="new-editor-query-tab"[^>]*>/g);
+    assert.equal(buttons.length, editorVisible ? 2 : 1);
+    assert.match(buttons[0], /role="menuitem"/);
+    assert.match(markup, /<span>New tab<\/span>/);
+    if (editorVisible) {
+      assert.match(buttons[1], /aria-label="New query tab"/);
+      assert.match(buttons[1], /title="New query tab"/);
+    }
+    for (const button of buttons) assert.doesNotMatch(button, /disabled/);
+  }
+});
+
 test("query editor renders Advisor query tabs with their origin", async () => {
   const { renderQueryEditor } = await loadQueryEditorModule();
   const markup = renderQueryEditor({
@@ -53,7 +69,7 @@ test("query editor renders Advisor query tabs with their origin", async () => {
   assert.doesNotMatch(markup, /reopen-closed-editor-query-tab/);
 });
 
-test("busy SQL tabs disable only the active close button and prevent reopening", async () => {
+test("busy SQL tabs block creating, reopening and closing the active tab", async () => {
   const { renderQueryEditor } = await loadQueryEditorModule();
   for (const busy of [{ executing: true }, { resolvingTransaction: true }]) {
     const markup = renderQueryEditor({
@@ -67,6 +83,7 @@ test("busy SQL tabs disable only the active close button and prevent reopening",
     assert.match(first, /aria-label="Close tab A &quot;name&quot;"/);
     assert.doesNotMatch(first, /disabled/);
     assert.match(second, /data-tab-id="two"[^>]*disabled/);
+    assert.equal(markup.match(/data-action="new-editor-query-tab"[^>]*disabled/g).length, 2);
     assert.match(markup, /data-action="reopen-closed-editor-query-tab"[^>]*disabled/);
   }
 });
