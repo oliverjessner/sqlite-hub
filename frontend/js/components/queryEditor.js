@@ -36,28 +36,47 @@ function renderEditorSurface({ query }) {
   ].join("");
 }
 
-function renderQueryTabs(tabs = [], activeTabId = '') {
+function renderQueryTabs(tabs = [], activeTabId = '', busy = false) {
   return `
     <div class="flex min-h-10 items-stretch overflow-x-auto border-b border-outline-variant/10 bg-surface-container-lowest" role="tablist" aria-label="SQL editor tabs">
       ${tabs
         .map(tab => {
           const active = tab.id === activeTabId;
+          const closeDisabled = active && busy;
+          const title = escapeHtml(tab.title || "Query");
+          const id = escapeHtml(tab.id);
 
           return `
-            <button
-              class="flex min-w-36 max-w-64 items-center gap-2 border-r border-outline-variant/10 px-3 py-2 text-left ${active ? "bg-surface-container text-primary-container" : "text-on-surface-variant/60 hover:bg-surface-container-low"}"
-              data-action="select-editor-query-tab"
-              data-tab-id="${escapeHtml(tab.id)}"
-              role="tab"
-              aria-selected="${active ? "true" : "false"}"
-              type="button"
+            <div
+              class="query-editor-tab flex min-w-36 max-w-64 shrink-0 gap-1 border-r border-outline-variant/10 ${active ? "bg-surface-container text-primary-container" : "text-on-surface-variant/60 hover:bg-surface-container-low"}"
+              role="presentation"
             >
-              <span class="material-symbols-outlined text-sm">${tab.origin ? "auto_fix_high" : "description"}</span>
-              <span class="min-w-0 flex-1">
-                <span class="block truncate text-xs font-bold">${escapeHtml(tab.title || "Query")}</span>
-                ${tab.origin ? `<span class="block truncate font-mono text-[9px] uppercase tracking-[0.12em]">${escapeHtml(tab.origin)}</span>` : ""}
-              </span>
-            </button>
+              <button
+                class="flex min-w-0 flex-1 items-center gap-2 pl-3 py-2 text-left"
+                data-action="select-editor-query-tab"
+                data-tab-id="${id}"
+                role="tab"
+                aria-selected="${active}"
+                type="button"
+              >
+                <span class="material-symbols-outlined text-sm" aria-hidden="true">${tab.origin ? "auto_fix_high" : "description"}</span>
+                <span class="min-w-0 flex-1">
+                  <span class="block truncate text-xs font-bold">${title}</span>
+                  ${tab.origin ? `<span class="block truncate font-mono text-[9px] uppercase tracking-[0.12em]">${escapeHtml(tab.origin)}</span>` : ""}
+                </span>
+              </button>
+              <button
+                class="query-history-icon-button shrink-0 self-center"
+                data-action="close-editor-query-tab"
+                data-tab-id="${id}"
+                aria-label="Close tab ${title}"
+                title="${closeDisabled ? "Wait for the SQL operation to finish" : "Close tab"}"
+                type="button"
+                ${closeDisabled ? "disabled" : ""}
+              >
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">close</span>
+              </button>
+            </div>
           `;
         })
         .join("")}
@@ -69,6 +88,7 @@ export function renderQueryEditor({
   query,
   queryTabs = [],
   activeQueryTabId = '',
+  canReopenTab = false,
   executing = false,
   resolvingTransaction = false,
   exporting = false,
@@ -76,6 +96,7 @@ export function renderQueryEditor({
   historyVisible = true,
 }) {
   const secondaryButtonClass = "standard-button";
+  const busy = executing || resolvingTransaction;
   const left = `
     <button
       class="${secondaryButtonClass} panel-toggle-button ${editorVisible ? "" : "is-active"}"
@@ -111,6 +132,12 @@ export function renderQueryEditor({
           icon: "content_copy",
           label: "Copy to Clipboard",
         },
+        ...(canReopenTab ? [{
+          action: "reopen-closed-editor-query-tab",
+          icon: "undo",
+          label: "Reopen closed tab",
+          disabled: busy,
+        }] : []),
       ],
     })}
     <button
@@ -157,7 +184,7 @@ export function renderQueryEditor({
         editorVisible
           ? `
             <div class="flex min-h-0 flex-1 flex-col">
-              ${renderQueryTabs(queryTabs, activeQueryTabId)}
+              ${renderQueryTabs(queryTabs, activeQueryTabId, busy)}
               ${renderEditorSurface({ query })}
             </div>
           `

@@ -327,6 +327,7 @@ function renderEditorWorkspace(state, isResultsRoute) {
                 query: state.editor.sqlText,
                 queryTabs: state.editor.queryTabs,
                 activeQueryTabId: state.editor.activeQueryTabId,
+                canReopenTab: Boolean(state.editor.lastClosedQueryTab),
                 executing: state.editor.executing,
                 resolvingTransaction: state.connections.resolvingTransaction,
                 exporting: state.editor.exportLoading,

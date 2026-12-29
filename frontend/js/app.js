@@ -129,6 +129,8 @@ import {
     selectEditorRow,
     selectConnection,
     selectEditorQueryTab,
+    closeEditorQueryTab,
+    reopenClosedEditorQueryTab,
     openSqlInEditorTab,
     flushEditorTabs,
     selectQueryHistoryItem,
@@ -1724,6 +1726,19 @@ function focusQueryEditorInput() {
     return true;
 }
 
+function selectedQueryTabButton() {
+    return shellRefs.view.querySelector('[data-action="select-editor-query-tab"][aria-selected="true"]');
+}
+
+function focusSelectedQueryEditor() {
+    if (lastRenderedRouteName === 'editorResults') {
+        pendingQueryEditorFocus = true;
+        router.navigate('/editor');
+    } else {
+        focusQueryEditorInput();
+    }
+}
+
 function showEditorHistory(visible) {
     const input = shellRefs.view.querySelector('[data-bind="current-query"]');
     if (visible || input) editorSelectionBeforeHistory = captureFocusedInputState(input);
@@ -2168,7 +2183,7 @@ function renderApp(state, change) {
         virtualResults = mountVirtualResults(shellRefs.view, state.editor, resultPosition);
         if (virtualResults) resultPosition = null;
         else if (resultPosition) resultPosition.focus = null;
-        shellRefs.view.querySelector('[data-action="select-editor-query-tab"][aria-selected="true"]')
+        selectedQueryTabButton()?.closest('.query-editor-tab')
             ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
 
@@ -3714,14 +3729,18 @@ async function handleAction(actionNode) {
             );
             return;
         case 'select-editor-query-tab':
-            if (actionNode.dataset.tabId && selectEditorQueryTab(actionNode.dataset.tabId)) {
-                if (getState().route.name === 'editorResults') {
-                    pendingQueryEditorFocus = true;
-                    router.navigate('/editor');
-                } else {
-                    focusQueryEditorInput();
-                }
-            }
+            if (selectEditorQueryTab(actionNode.dataset.tabId)) focusSelectedQueryEditor();
+            return;
+        case 'close-editor-query-tab': {
+            const { tabId } = actionNode.dataset;
+            const wasActive = selectedQueryTabButton()?.dataset.tabId === tabId;
+            if (!closeEditorQueryTab(tabId)) return;
+            if (wasActive) focusSelectedQueryEditor();
+            else selectedQueryTabButton()?.focus({ preventScroll: true });
+            return;
+        }
+        case 'reopen-closed-editor-query-tab':
+            if (reopenClosedEditorQueryTab()) focusSelectedQueryEditor();
             return;
         case 'load-more-query-history':
             await loadMoreQueryHistory();

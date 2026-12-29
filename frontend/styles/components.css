@@ -1684,6 +1684,15 @@
     min-height: var(--button-height);
 }
 
+.query-editor-tab button:focus-visible {
+    box-shadow: var(--focus-ring-inset);
+    outline: none;
+}
+
+.query-editor-tab button:disabled {
+    opacity: 0.4;
+}
+
 .query-editor-toolbar {
     align-items: center;
     display: grid;

@@ -1,5 +1,6 @@
 # v4.0.0
 
+- Each **SQL Editor** tab now has a **×** button. Use **Editor → Reopen closed tab** to recover the last closed draft until you reload or switch databases.
 - **Media Tagging** starts with **Media Source**. A checklist shows the remaining steps as you create each table and keeps your source selected. Expand **Technical details** for diagnostics. If the default join table would link to the wrong source or a non-unique key, you can still preview its SQL.
 - The safety dialog shows the age and creation date of the last verified backup for the active database. Before restoring, choose **Preview changes** to see which tables and rows would be added, changed or removed. Return to the confirmation dialog to decide whether to proceed.
 - **Charts** shows the source query and last run time on each card. When SQLite Hub limits the result, a yellow **Partial data** notice also appears in PNG downloads and linked charts in **Documents**.
@@ -42,7 +43,7 @@
 - Added **Transaction open** with Commit and Rollback controls, a decision before switching databases and export warnings for uncommitted changes.
 - Distinguished SQL `NULL` from empty text and the literal string `NULL` in Browse, Sheets and query results. Nullable fields now have an explicit action to set `NULL`.
 - Fixed keyboard navigation in Sheets so leaving an untouched `NULL` cell preserves its value.
-- Updated the MCP SDK, Marked and Playwright and added npm 12 support to the packaged installation test.
+- Updated the MCP SDK, Marked and Playwright and added npm 12 support
 
 # v3.0.0
 

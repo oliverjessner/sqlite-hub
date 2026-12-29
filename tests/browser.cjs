@@ -990,6 +990,43 @@ test("opening a table preserves SQL drafts, tab titles and the selected tab acro
   assert.deepEqual(executions, []);
 });
 
+test("closing SQL tabs preserves active results, restores a draft and saves the open tabs", async t => {
+  const { page, editor, sample, execute, results } = await openEditor(t);
+  const tabs = page.locator('[data-action="select-editor-query-tab"]');
+  const closeDraft = page.getByRole("button", { name: "Close tab Query 1", exact: true });
+  const closeNotes = page.getByRole("button", { name: "Close tab notes", exact: true });
+  const draft = "SELECT 'First draft' AS original;";
+  await editor.fill(draft);
+  const executions = await openNotesInSqlEditor(page, sample);
+  await Promise.all([waitForSuccessfulPost(page, "/api/sql/execute"), execute("SELECT 42 AS answer")]);
+  await page.locator('[data-action="execute-query"]:enabled').waitFor();
+  await results.click();
+  await page.waitForURL("**/#/editor/results");
+  const answer = page.getByRole("cell", { name: "42", exact: true });
+  await answer.waitFor();
+  await closeDraft.click();
+  assert.ok(page.url().endsWith("#/editor/results"));
+  assert.equal(await tabs.count(), 1);
+  assert.equal(await editor.inputValue(), "SELECT 42 AS answer");
+  assert.equal(await answer.isVisible(), true);
+
+  await page.locator('summary[aria-label="Editor actions"]').click();
+  await page.locator('[data-action="reopen-closed-editor-query-tab"]').click();
+  await page.waitForURL("**/#/editor");
+  assert.equal(await editor.inputValue(), draft);
+  assert.equal(await tabs.count(), 2);
+  await closeDraft.press("Enter");
+  await page.locator('textarea[data-bind="current-query"]:focus').waitFor();
+  assert.equal(await editor.inputValue(), "SELECT 42 AS answer");
+  await page.reload();
+  await closeNotes.waitFor();
+  assert.equal(await tabs.count(), 1);
+  await closeNotes.click();
+  assert.equal(await editor.inputValue(), "");
+  assert.equal(await tabs.count(), 1);
+  assert.equal(executions.length, 1);
+});
+
 test("opening a table from Browse reuses the empty SQL tab", async t => {
   const { page, editor, sample } = await openEditor(t);
   const tabs = page.locator('[data-action="select-editor-query-tab"]');

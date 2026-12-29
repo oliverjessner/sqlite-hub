@@ -558,6 +558,7 @@ const state = {
     },
     editor: {
         ...tabStorage.load(null),
+        lastClosedQueryTab: null,
         editorPanelVisible: readStoredBoolean(UI_PREFERENCE_STORAGE_KEYS.sqlEditorEditorVisible, true),
         history: [],
         historyCompact: false,
@@ -1869,6 +1870,7 @@ async function refreshConnectionsState() {
         }
         state.connections.active = activeResponse.data ?? null;
         if (connectionChanged) {
+            state.editor.lastClosedQueryTab = null;
             Object.assign(state.editor, tabStorage.load(state.connections.active));
             if (state.ready) void refreshDatabaseStatus();
         }
@@ -7681,6 +7683,38 @@ export function selectEditorQueryTab(tabId) {
     clearEditorExecutionState();
     persistEditorTabs();
     emitChange();
+    return true;
+}
+
+export function closeEditorQueryTab(tabId) {
+    const editor = state.editor;
+    const index = editor.queryTabs.findIndex(tab => tab.id === tabId);
+    if (index < 0) return false;
+
+    const active = editor.activeQueryTabId === tabId;
+    if (active && (editor.executing || state.connections.resolvingTransaction)) return false;
+
+    const closed = editor.queryTabs[index];
+    if (closed.sqlText.trim()) editor.lastClosedQueryTab = closed;
+    editor.queryTabs = editor.queryTabs.filter(tab => tab.id !== tabId);
+    if (active) {
+        if (!editor.queryTabs.length) {
+            editor.queryTabs = [{ id: createQueryTabId(), title: 'Query 1', origin: '', sqlText: '' }];
+        }
+        const next = editor.queryTabs[index] ?? editor.queryTabs[index - 1];
+        return selectEditorQueryTab(next.id);
+    }
+
+    persistEditorTabs();
+    emitChange();
+    return true;
+}
+
+export function reopenClosedEditorQueryTab() {
+    const tab = state.editor.lastClosedQueryTab;
+    if (!tab || state.editor.executing || state.connections.resolvingTransaction) return false;
+    state.editor.lastClosedQueryTab = null;
+    openSqlInEditorTab(tab.sqlText, tab);
     return true;
 }
 
