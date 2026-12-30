@@ -1,3 +1,5 @@
+# v4.1.0
+
 # v4.0.0
 
 - In the **SQL Editor**, use **+** or **Editor → New tab** to start a blank query. Close a tab with **×**. Use **Editor → Reopen closed tab** to recover the last closed draft until you reload or switch databases.

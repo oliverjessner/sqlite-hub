@@ -1,6 +1,7 @@
 node_modules
 tests/tmp
 screenshots/
+prompts/
 .DS_Store
 .env
 .env.*
