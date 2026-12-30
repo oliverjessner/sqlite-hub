@@ -187,11 +187,6 @@ All app modals use the shared shell in `frontend/js/components/modal.js` through
 - Keep the source name and both row counts together in the designer feedback area so partial updates refresh them. Show zero target rows when Fill is off or no source columns remain mapped.
 - Keep the existing file import controls and labels for CSV, TSV and JSON.
 
-## Text2Struct output
-
-- Show **Output out of date** above the last result as soon as the effective input or conversion options change. Keep the output visible, including its original SQLite target when available.
-- Keep Copy and Export tied to that displayed result. Disable **Open in SQL Editor** during conversion and until the current settings have produced fresh SQLite SQL. Preserve focus during live edits.
-
 ## Database storage
 
 - Load the journal mode and main file size independently of Overview. Show **Loading…** on first load, **Unknown** for unavailable measurements and **0 B** for an empty file.

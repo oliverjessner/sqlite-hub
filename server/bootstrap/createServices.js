@@ -3,7 +3,6 @@ const { ApiTokenService } = require("../services/apiTokenService");
 const { ChartImageService } = require("../services/chartImageService");
 const { DatabaseCommandService } = require("../services/databaseCommandService");
 const { NativeFileDialogService } = require("../services/nativeFileDialogService");
-const { TextToStructService } = require("../services/textToStructService");
 const { BackupService } = require("../services/sqlite/backupService");
 const { BrowseJobs } = require("../services/sqlite/browseJobs");
 const { DataBrowserService } = require("../services/sqlite/dataBrowserService");
@@ -44,7 +43,6 @@ function createServices({ appStateStore, connectionManager }) {
     tableAdvisorJobs,
     structureService: new StructureService({ connectionManager, appStateStore }),
     tableDesignerService: new TableDesignerService({ connectionManager }),
-    textToStructService: new TextToStructService(),
   };
 }
 

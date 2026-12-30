@@ -62,7 +62,6 @@ SQLite Hub keeps that workflow sharp:
 - export tables and query results as CSV, TSV, Markdown, JSON, Parquet, or duplicate them as a table
 - copy result columns with formatting, headers, first-10 previews, TXT export, and Markdown todo export
 - keep database-scoped Markdown documents with previews, autosave, imports, exports, and saved-query inserts
-- convert plain text into JSON, JSON Lines, CSV, TSV, Markdown, YAML, or SQLite SQL with custom schemas
 - switch between recent databases with sidebar quick picks
 - create verified local backups of the active database and get safety prompts before risky operations
 - run and format SQL in a syntax-highlighted editor with history, messages, and performance metrics
@@ -244,12 +243,6 @@ Magic Snippets are managed blocks. When a document is opened, SQLite Hub refresh
   <a href="./frontend/assets/mockups/documents_3_document_insert_table_modal.webp"><img src="./frontend/assets/mockups/documents_3_document_insert_table_modal.webp" alt="SQLite Hub insert saved query table into a document" width="49%"></a>
   <a href="./frontend/assets/mockups/documents_5_document_insert_note_modal.webp"><img src="./frontend/assets/mockups/documents_5_document_insert_note_modal.webp" alt="SQLite Hub insert saved query note into a document" width="49%"></a>
 </p>
-
-### Text2Struct
-
-Text2Struct converts plain text into JSON, JSON Lines, CSV, TSV, Markdown tables, YAML, or SQLite SQL using custom schemas. Configure parsing, type conversion, validation, error collection, and deduplication in the Workspace view without opening a database. Generated SQLite SQL can be reviewed in the SQL Editor and is never executed automatically.
-
-After you change the input, schema, conversion settings or destination, **Output out of date** marks the last result. You can still copy or download that result in its original format. For SQLite, the filename keeps the original table name. Select **Convert** again to enable **Open in SQL Editor** with the updated SQL.
 
 ### Charts
 

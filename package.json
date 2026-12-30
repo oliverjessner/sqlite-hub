@@ -62,8 +62,7 @@
         "helmet": "^9.0.0",
         "marked": "^18.4.4",
         "material-symbols": "^0.51.0",
-        "parquetjs-lite": "^0.8.7",
-        "text2struct": "0.1.2"
+        "parquetjs-lite": "^0.8.7"
     },
     "devDependencies": {
         "@tailwindcss/cli": "^4.3.5",

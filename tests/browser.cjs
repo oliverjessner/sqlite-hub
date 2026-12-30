@@ -2164,67 +2164,6 @@ test("Media Tagging keeps the selected source and updates the checklist after ea
   assert.equal(await page.locator(".media-tagging-checklist").count(), 0);
 });
 
-test("Text2Struct blocks stale SQLite output before blur and transfers only reconverted SQL", async t => {
-  const { page, editor } = await openEditor(t);
-  await page.locator('nav a[data-group="workspace"]').click();
-  await page.locator('nav .sidebar-sublink[href="#/text-to-struct"]').click();
-  await page.locator('[data-bind="text-to-struct-output"]').selectOption("sqlite");
-  const table = page.locator('[data-bind="text-to-struct-output-option"][data-field="table"]');
-  const field = page.locator('[data-bind="text-to-struct-field"][data-field="name"]');
-  const input = page.locator('[data-bind="text-to-struct-input"]');
-  const output = page.locator(".text-to-struct-output code");
-  const stale = page.locator("[data-text-to-struct-stale]");
-  const transfer = page.locator('[data-action="open-text-to-struct-in-editor"]');
-  const posts = [];
-  page.on("request", request => {
-    if (request.method() === "POST") posts.push(new URL(request.url()).pathname);
-  });
-
-  async function convert() {
-    const [response] = await Promise.all([
-      waitForSuccessfulPost(page, "/api/text-to-struct/convert"),
-      page.locator('[data-action="convert-text-to-struct"]').click(),
-    ]);
-    const sql = (await response.json()).data.output;
-    await output.filter({ hasText: sql }).waitFor();
-    await stale.waitFor({ state: "hidden" });
-    assert.ok(await transfer.isEnabled());
-    return sql;
-  }
-
-  await table.fill("first_list");
-  await table.blur();
-  await field.fill("name");
-  await field.blur();
-  await input.fill("Apple");
-  let sql = await convert();
-  assert.match(sql, /CREATE TABLE "first_list"/);
-  for (const [control, value] of [[table, "second_list"], [input, "Pear"], [field, "fruit"]]) {
-    await control.fill(value);
-    await stale.filter({ hasText: /output out of date/i }).waitFor();
-    assert.ok(await transfer.isDisabled());
-    assert.ok(await output.isVisible());
-    assert.equal(await output.textContent(), sql);
-    assert.ok(await control.evaluate(node => node.matches(":focus")));
-    if (control === table) {
-      const [download] = await Promise.all([
-        page.waitForEvent("download"),
-        page.locator('[data-action="export-text-to-struct-output"]').click(),
-      ]);
-      assert.equal(download.suggestedFilename(), "first_list.sql");
-      assert.equal(fs.readFileSync(await download.path(), "utf8"), sql);
-      await table.focus();
-    }
-    sql = await convert();
-    assert.ok(sql.includes(value));
-  }
-  assert.match(sql, /INSERT INTO "second_list"/);
-  await transfer.click();
-  await page.waitForURL("**/#/editor");
-  assert.equal(await editor.inputValue(), sql);
-  assert.deepEqual(posts, Array(4).fill("/api/text-to-struct/convert"));
-});
-
 test("the open transaction survives reload and the editor keeps its draft across Commit and Rollback", async t => {
   const session = await openEditor(t);
   const { page, editor, sample, queryWorker } = session;

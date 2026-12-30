@@ -12,7 +12,6 @@ const { createSettingsRouter } = require("./settings");
 const { createSqlRouter } = require("./sql");
 const { createStructureRouter } = require("./structure");
 const { createTableDesignerRouter } = require("./tableDesigner");
-const { createTextToStructRouter } = require("./textToStruct");
 
 function registerApiRoutes(app, services) {
   const { appStateStore, connectionManager, apiTokenService, databaseCommandService } = services;
@@ -45,7 +44,6 @@ function registerApiRoutes(app, services) {
   app.use("/api/export", createExportRouter(services));
   app.use("/api/documents", createDocumentsRouter(services));
   app.use("/api/logs", createLogsRouter(services));
-  app.use("/api/text-to-struct", createTextToStructRouter(services));
   app.use("/api/v1", createExternalApiRouter({
     databaseService: databaseCommandService,
     queryService: services.queryWorker,

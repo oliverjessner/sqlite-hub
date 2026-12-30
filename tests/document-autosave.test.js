@@ -41,13 +41,13 @@ const nextTurn = () => new Promise(resolve => setImmediate(resolve));
 
 test("direct navigation waits for explicit discard after a failed save", async t => {
   const { store, requests } = await fixture(t);
-  const leaving = store.setRoute({ name: "textToStruct", path: "/text-to-struct", params: {} });
+  const leaving = store.setRoute({ name: "discovery", path: "/discovery", params: {} });
   requests[0].fail();
   await nextTurn();
   assert.equal(store.getState().route.name, "documents");
   store.resolveDocumentSaveError("discard");
   await leaving;
-  assert.equal(store.getState().route.name, "textToStruct");
+  assert.equal(store.getState().route.name, "discovery");
   assert.equal(store.getState().documents.draftContent, "Original");
   assert.equal(requests.length, 1);
 });
