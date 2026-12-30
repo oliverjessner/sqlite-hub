@@ -5,6 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 const manifest = require("../package.json");
+const { wrappedFixture, secret } = require("./fixtures/wrapped.cjs");
 
 test("the npm tarball installs with a working CLI, frontend and SQL worker", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "sqlite-hub-install-"));
@@ -59,6 +60,35 @@ test("the npm tarball installs with a working CLI, frontend and SQL worker", asy
     });
     assert.equal(version.trim(), `SQLite Hub CLI version ${manifest.version}`);
     assert.equal(typeof require(installed).startServer, "function");
+
+    // Install the tarball locally in an independent consumer. npx must find
+    // this exact version without a global installation on PATH or a registry.
+    const consumer = path.join(root, "consumer");
+    fs.mkdirSync(consumer);
+    fs.writeFileSync(path.join(consumer, "package.json"), '{"private":true}');
+    npm(consumer, "install", "--offline", "--omit=dev", "--no-fund", "--no-audit", path.join(root, packed.filename));
+    const fixture = wrappedFixture(root);
+    function npx(...args) {
+      const options = {
+        cwd: consumer, encoding: "utf8", timeout: 15_000,
+        env: {
+          ...fixture.env, npm_config_cache: env.npm_config_cache,
+          npm_config_userconfig: env.npm_config_userconfig, npm_config_offline: "true",
+        },
+      };
+      if (process.env.npm_execpath) {
+        const npxCli = path.join(path.dirname(process.env.npm_execpath), "npx-cli.js");
+        return execFileSync(process.execPath, [npxCli, "sqlite-hub", ...args], options);
+      }
+      return execFileSync("npx", ["sqlite-hub", ...args], options);
+    }
+    const json = npx("wrapped", "--json");
+    const summary = npx("scan");
+    assert.deepEqual(JSON.parse(json), fixture.expected);
+    assert.match(summary, /SQLite files: 2 · Without extension: 1/);
+    assert.doesNotMatch(json + summary, new RegExp(secret));
+    // --version may create a CLI log in an OS default app folder.
+    assert.equal(npx("--version").trim(), version.trim());
 
     const { createRuntime } = require(path.join(installed, "server/bootstrap/createRuntime"));
     const { listen } = require(path.join(installed, "server/bootstrap/listen"));

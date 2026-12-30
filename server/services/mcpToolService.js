@@ -1,6 +1,7 @@
 const { ValidationError, errorResponse } = require("../utils/errors");
 const { MAX_INSERT_ROWS } = require("./sqlite/insertOnlyService");
 const { MAX_UPDATE_ROWS } = require("./sqlite/updateOnlyService");
+const { WrappedJobs, isWrappedTool, wrappedTools } = require("../mcp/wrapped");
 
 function objectSchema(properties = {}, required = []) {
   return {
@@ -19,6 +20,7 @@ function databaseIdProperty() {
 }
 
 const MCP_TOOL_DEFINITIONS = [
+  ...wrappedTools,
   {
     name: "list_connections",
     description: "List imported SQLite Hub database connections without exposing API tokens.",
@@ -295,15 +297,20 @@ function summarizeBackup(backup = {}) {
 }
 
 class McpToolService {
-  constructor({ databaseService, statusService } = {}) {
+  constructor({ databaseService, statusService, wrappedOptions } = {}) {
     this.databaseService = databaseService;
     this.statusService = statusService;
+    this.wrappedJobs = new WrappedJobs(wrappedOptions);
     this.toolDefinitions = MCP_TOOL_DEFINITIONS;
     this.toolNames = this.toolDefinitions.map((tool) => tool.name);
   }
 
   listTools() {
     return this.toolDefinitions;
+  }
+
+  dispose() {
+    this.wrappedJobs.dispose();
   }
 
   requireTool(name) {
@@ -318,6 +325,8 @@ class McpToolService {
 
   async callTool(name, args = {}) {
     this.requireTool(name);
+    // Aggregate-only scans do not touch the registry, even for call status.
+    if (isWrappedTool(name)) return this.wrappedJobs.call(name, args);
     this.statusService?.markToolCall?.(name);
 
     try {

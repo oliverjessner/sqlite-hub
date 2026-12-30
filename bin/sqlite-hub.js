@@ -3,7 +3,9 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const { ValidationError, ConflictError, errorResponse } = require('../server/utils/errors');
+const { AppError, ValidationError, ConflictError, errorResponse } = require('../server/utils/errors');
+const { resolveUserPath } = require('../server/utils/fileValidation');
+const { DatabaseDiscoveryService, MAX_CUSTOM_DIRECTORIES } = require('../server/services/sqlite/databaseDiscoveryService');
 const { DatabaseCommandService, getQueryTitle } = require('../server/services/databaseCommandService');
 const { buildAppInfo } = require('../server/services/appInfoService');
 const { FILE_EXTENSIONS } = require('../server/services/typeGenerationService');
@@ -29,6 +31,8 @@ Usage:
 
 Commands:
   serve       Start SQLite Hub
+  wrapped     Count SQLite files in local app folders or chosen directories
+  scan        Alias for wrapped
   mcp         Start the SQLite Hub MCP server over STDIO
   info        Show SQLite Hub information
   db          Work with databases
@@ -43,7 +47,26 @@ Global Options:
   -h, --help
   -v, --version`;
 
+const WRAPPED_HELP = `Usage:
+  sqlite-hub wrapped [--directory PATH ...] [--json]
+  sqlite-hub scan [--directory PATH ...] [--json]
+
+Count local SQLite files by header, including connected files and files
+without an extension. No imports, SQL queries or HTTP server. Only totals
+are printed. Check inaccessibleCount for incomplete coverage.
+
+Options:
+  --directory PATH   Scan only these directories (repeat up to ${MAX_CUSTOM_DIRECTORIES} times)
+  --json             Print one versioned JSON object
+  -h, --help         Show this help
+
+Without --directory, scan the default app folders for this OS.
+Exit codes: 0 completed, 1 invalid input or failure, 130 interrupted.`;
+const WRAPPED_SPEC = { positionalCount: 0, options: ['directories', 'json'] };
+
 const RESOURCE_HELP = {
+    wrapped: WRAPPED_HELP,
+    scan: WRAPPED_HELP,
     mcp: `Usage:
   sqlite-hub mcp
 
@@ -218,6 +241,8 @@ Options:
 };
 
 const COMMAND_SPECS = {
+    wrapped: WRAPPED_SPEC,
+    scan: WRAPPED_SPEC,
     mcp: { positionalCount: 0, options: [] },
     serve: {
         positionalCount: 0,
@@ -330,6 +355,7 @@ const COMMAND_SPECS = {
 };
 
 const OPTION_DEFINITIONS = {
+    '--directory': { key: 'directories', takesValue: true, repeat: MAX_CUSTOM_DIRECTORIES },
     '--port': { key: 'port', takesValue: true, parse: parsePort },
     '--open': { key: 'open', takesValue: false },
     '--db': { key: 'db', takesValue: true },
@@ -442,6 +468,7 @@ function parseCommandArguments(tokens, spec, commandKey) {
             const definition = OPTION_DEFINITIONS[name];
 
             if (!definition || !spec.options.includes(definition.key)) {
+                if (spec === WRAPPED_SPEC) throw syntaxError('Unknown scan option.', commandKey);
                 throw syntaxError(`Unknown option for ${commandKey}: ${name}`, commandKey);
             }
 
@@ -468,6 +495,15 @@ function parseCommandArguments(tokens, spec, commandKey) {
 
             if (String(value).trim() === '') {
                 throw syntaxError(`${name} requires a non-empty value.`, commandKey);
+            }
+
+            if (definition.repeat) {
+                const values = options[definition.key] ??= [];
+                if (values.length >= definition.repeat) {
+                    throw syntaxError(`${name} may be specified at most ${definition.repeat} times.`, commandKey);
+                }
+                values.push(String(value));
+                continue;
             }
 
             try {
@@ -532,7 +568,7 @@ function parseCliArguments(argv = []) {
         throw syntaxError(`Unknown command: ${resource}`);
     }
 
-    if (['serve', 'info', 'mcp'].includes(resource)) {
+    if (Object.hasOwn(COMMAND_SPECS, resource)) {
         if (tokens.slice(1).some(token => ['--help', '-h'].includes(token))) {
             return { help: true, helpPath: [resource] };
         }
@@ -615,6 +651,57 @@ function formatSize(bytes) {
 
 function writeJson(value) {
     console.log(JSON.stringify(value, null, 2));
+}
+
+function scanDirectories(directories) {
+    if (!directories) return {};
+    try {
+        const customDirectories = directories.map(directory => {
+            const resolved = path.resolve(resolveUserPath(directory, { label: 'Scan directory' }));
+            if (!fs.lstatSync(resolved).isDirectory()) throw new Error('Invalid directory');
+            fs.accessSync(resolved, fs.constants.R_OK | fs.constants.X_OK);
+            return resolved;
+        });
+        return { locationKeys: [], customDirectories };
+    } catch {
+        throw syntaxError('--directory requires an existing accessible directory.', 'wrapped');
+    }
+}
+
+async function printWrapped({ directories, json }) {
+    const roots = scanDirectories(directories);
+    const discovery = new DatabaseDiscoveryService();
+    const { id } = discovery.startScan({ ...roots, aggregateOnly: true });
+    let interrupted = false;
+    const cancel = () => {
+        interrupted = true;
+        discovery.deleteScan(id);
+    };
+    process.on('SIGINT', cancel);
+    try {
+        const { status, wrapped } = await discovery.waitForScan(id);
+        if (interrupted) {
+            throw new AppError('Scan interrupted.', 400, { code: 'SCAN_INTERRUPTED' });
+        }
+        if (status !== 'completed') {
+            throw new AppError('SQLite Wrapped could not finish the scan.', 500, { code: 'SCAN_FAILED' });
+        }
+        if (json) {
+            console.log(JSON.stringify(wrapped));
+            return;
+        }
+        const platform = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' }[wrapped.platform] ?? wrapped.platform;
+        const profile = wrapped.profile === 'default' ? 'default app folders' : 'custom folders';
+        console.log(`SQLite Wrapped · ${platform} · ${profile}`);
+        console.log(`SQLite files: ${wrapped.databaseCount} · Without extension: ${wrapped.extensionlessCount}`);
+        console.log(`Total: ${wrapped.totalSizeBytes} bytes · Largest: ${wrapped.largestDatabaseBytes} bytes`);
+        if (wrapped.estimatedAppCount !== null) console.log(`Estimated apps: ${wrapped.estimatedAppCount}`);
+        console.log(`Files scanned: ${wrapped.scannedFileCount} · Inaccessible: ${wrapped.inaccessibleCount}` +
+            (wrapped.inaccessibleCount ? ' (limited coverage)' : ''));
+    } finally {
+        process.off('SIGINT', cancel);
+        discovery.dispose();
+    }
 }
 
 function createAppStateStore() {
@@ -1147,6 +1234,7 @@ async function main(argv = process.argv.slice(2), dependencies = {}) {
     let commandError = null;
 
     function getAccessLogStore() {
+        if (COMMAND_SPECS[argv[0]] === WRAPPED_SPEC) return null;
         if (dependencies.disableAccessLog || command?.resource === 'mcp' || command?.helpPath?.[0] === 'mcp') return null;
         if (accessLogStore) return accessLogStore;
         if (databaseService?.appStateStore) {
@@ -1172,6 +1260,11 @@ async function main(argv = process.argv.slice(2), dependencies = {}) {
         if (command.version) {
             const { version } = require('../package.json');
             console.log(`SQLite Hub CLI version ${version}`);
+            return;
+        }
+
+        if (COMMAND_SPECS[command.resource] === WRAPPED_SPEC) {
+            await printWrapped(command.options);
             return;
         }
 
@@ -1352,7 +1445,7 @@ async function main(argv = process.argv.slice(2), dependencies = {}) {
 
 function formatCliError(error, argv) {
     const response = errorResponse(error);
-    const key = argv.slice(0, 2).join(' ');
+    const key = Object.hasOwn(COMMAND_SPECS, argv[0]) ? argv[0] : argv.slice(0, 2).join(' ');
     const { message, code, sqliteCode, diagnostics = {} } = response.error;
     const json = (key === 'row get' && code !== 'CLI_USAGE') ||
         (COMMAND_SPECS[key]?.options?.includes('json') && readCliOptions(argv).includes('--json'));
@@ -1371,7 +1464,7 @@ function formatCliError(error, argv) {
 if (require.main === module) {
     main().catch(error => {
         console.error(formatCliError(error, process.argv.slice(2)));
-        process.exitCode = 1;
+        process.exitCode = error.code === 'SCAN_INTERRUPTED' ? 130 : 1;
     });
 }
 
