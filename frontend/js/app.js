@@ -3609,11 +3609,7 @@ async function handleAction(actionNode) {
             }
             return;
         case 'set-editor-tab': {
-            const tab = actionNode.dataset.tab;
-            if (!tab) {
-                return;
-            }
-            setEditorTab(tab);
+            const tab = setEditorTab(actionNode.dataset.tab);
             router.navigate(tab === 'results' ? '/editor/results' : '/editor');
             return;
         }

@@ -5,8 +5,8 @@ import { renderQueryHistoryDetail } from '../components/queryHistoryDetail.js';
 import { renderQueryHistoryPanel } from '../components/queryHistoryPanel.js';
 import { renderRowEditorPanel } from '../components/rowEditorPanel.js';
 import { renderQueryResultsPane } from '../components/queryResults.js';
-import { getQueryMessages, getQueryPerformance } from '../store.js';
-import { escapeHtml, formatBytes, formatCellValue, formatExecutionTimeMs, formatNumber, isBlobPreview } from '../utils/format.js';
+import { getQueryMessages, getQueryPerformance, normalizeEditorResultTab } from '../store.js';
+import { escapeHtml, formatCellValue, isBlobPreview } from '../utils/format.js';
 import { isQueryModified } from '../utils/queryExport.js';
 
 function renderMissingDatabase() {
@@ -23,9 +23,7 @@ function renderMissingDatabase() {
   `;
 }
 
-function renderMessagesPane(state) {
-    const items = getQueryMessages(state);
-
+function renderMessagesPane(items) {
     return `
     <div class="custom-scrollbar h-full overflow-auto bg-surface-container-lowest px-6 py-6">
       <div class="space-y-4">
@@ -52,50 +50,6 @@ function renderMessagesPane(state) {
                 },
             )
             .join('')}
-      </div>
-    </div>
-  `;
-}
-
-function renderPerformancePane(state) {
-    const metrics = getQueryPerformance(state);
-
-    return `
-    <div class="performance-metrics-grid grid flex-1 gap-4 bg-surface-container-lowest p-6">
-      <div class="metric-card">
-        <span class="text-[10px] font-mono uppercase text-on-surface/40">Exec_Time</span>
-        <span class="font-body text-3xl font-bold text-on-surface">${escapeHtml(
-            formatExecutionTimeMs(metrics.timingMs ?? 0),
-        )}</span>
-        <span class="text-[10px] text-primary-container">Measured backend execution time</span>
-      </div>
-      <div class="metric-card">
-        <span class="text-[10px] font-mono uppercase text-on-surface/40">Statements</span>
-        <span class="font-body text-3xl font-bold text-on-surface">${escapeHtml(
-            formatNumber(metrics.statementCount),
-        )}</span>
-        <span class="text-[10px] text-on-surface/40">Split and executed by SQLite</span>
-      </div>
-      <div class="metric-card">
-        <span class="text-[10px] font-mono uppercase text-on-surface/40">Rows_Returned</span>
-        <span class="font-body text-3xl font-bold text-on-surface">${escapeHtml(
-            formatNumber(metrics.rowCount),
-        )}</span>
-        <span class="text-[10px] text-on-surface/40">Visible result set size</span>
-      </div>
-      <div class="metric-card">
-        <span class="text-[10px] font-mono uppercase text-on-surface/40">Memory_Size</span>
-        <span class="font-body text-3xl font-bold text-on-surface">${escapeHtml(
-            formatBytes(metrics.memoryBytes),
-        )}</span>
-        <span class="text-[10px] text-on-surface/40">Serialized result payload</span>
-      </div>
-      <div class="metric-card metric-card--accent">
-        <span class="text-[10px] font-mono uppercase text-on-surface/40">Rows_Affected</span>
-        <span class="font-body text-3xl font-bold text-on-surface">${escapeHtml(
-            formatNumber(metrics.affectedRowCount),
-        )}</span>
-        <span class="text-[10px] text-primary-container">INSERT / UPDATE / DELETE impact</span>
       </div>
     </div>
   `;
@@ -261,19 +215,18 @@ function renderEditorRowPanel(state) {
     });
 }
 
-function renderResultsSurface(state, isResultsRoute) {
-    const activeTab = state.editor.activeTab;
+function renderResultsSurface(state) {
+    const activeTab = normalizeEditorResultTab(state.editor.activeTab);
+    const messages = getQueryMessages(state);
     const counts = {
         resultRows: state.editor.result?.rows?.length ?? 0,
-        messages: getQueryMessages(state).length,
-        statementCount: state.editor.result?.statementCount ?? 0,
+        messages: messages.length,
     };
 
-    let content = renderMessagesPane(state);
-
-    if (activeTab === 'performance') {
-        content = renderPerformancePane(state);
-    } else if (activeTab === 'results') {
+    let content;
+    if (activeTab === 'messages') {
+        content = renderMessagesPane(messages);
+    } else {
         const editingState = getResultEditingState(state);
 
         content = state.connections.active
@@ -291,8 +244,8 @@ function renderResultsSurface(state, isResultsRoute) {
     }
 
     return `
-    <div class="flex h-full min-h-0 flex-col border-t border-outline-variant/10 bg-surface-container-lowest">
-      ${renderBottomTabs(state.editor.activeTab, counts, isQueryModified(state.editor))}
+    <div class="editor-results-surface flex h-full min-h-0 flex-col border-t border-outline-variant/10 bg-surface-container-lowest">
+      ${renderBottomTabs(activeTab, counts, isQueryModified(state.editor), getQueryPerformance(state))}
       <div class="min-h-0 flex-1">${content}</div>
     </div>
   `;
@@ -315,7 +268,7 @@ function renderTransactionStatus(busy) {
   `;
 }
 
-function renderEditorWorkspace(state, isResultsRoute) {
+function renderEditorWorkspace(state) {
     if (state.editor.historyCompact && state.editor.historyPanelVisible) return '';
     const editorSectionClass = state.editor.editorPanelVisible ? 'min-h-[27.5%] max-h-[60%]' : 'flex-none';
     const resultsSectionClass = 'flex-1';
@@ -336,7 +289,7 @@ function renderEditorWorkspace(state, isResultsRoute) {
             })}
           </section>
           <section class="${resultsSectionClass} flex min-h-0 min-w-0 flex-col overflow-hidden">
-            ${renderResultsSurface(state, isResultsRoute)}
+            ${renderResultsSurface(state)}
           </section>
         </div>
     `;
@@ -356,7 +309,7 @@ export function renderEditorView(state, { isResultsRoute = false } = {}) {
         </p>
       ` : ''}
       <div class="flex min-h-0 flex-1 flex-col overflow-hidden xl:flex-row">
-        ${renderEditorWorkspace(state, isResultsRoute)}
+        ${renderEditorWorkspace(state)}
         ${
             state.editor.historyPanelVisible
                 ? renderQueryHistoryPanel({

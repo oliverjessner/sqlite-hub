@@ -169,6 +169,7 @@ All app modals use the shared shell in `frontend/js/components/modal.js` through
 - Save SQL tabs in the browser per connection and database file path. Restore the SQL, titles, origins and active tab. Never restore results or run SQL automatically.
 - **Open Table** uses an empty tab or creates a new one. Recover a legacy draft once on the first active database as **Recovered draft** with the origin **Check database**.
 - If saving fails, remind users to copy their SQL before reloading or closing the page. Keep the warning visible when the editor is collapsed.
+- Keep **Results** and **Messages** as the only result tabs. Use a collapsed **Performance details** disclosure beside them. Keep the displayed row count on Results and the execution time in the status bar.
 
 ## SQL query export
 

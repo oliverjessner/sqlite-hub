@@ -23,6 +23,11 @@
   position: relative;
 }
 
+/* Focusing editor controls must not scroll the workspace toward the off-screen drawer. */
+.app-body:has(.editor-results-surface) {
+  overflow: clip;
+}
+
 .app-sidebar {
   display: none;
   flex: 0 0 var(--sidebar-width);

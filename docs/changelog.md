@@ -4,6 +4,7 @@
 - Discovery results scroll independently, keeping the search and import controls in view. The sidebar now ends with the database picker. Find **Overview** under **Insights** and **Backups** under **Workspace**.
 - **SQLite Wrapped** summarizes the selected folders, including connected and extensionless files. Share the completed snapshot as a locally rendered PNG or caption without disclosing names or paths.
 - Use `sqlite-hub wrapped` or `sqlite-hub scan` for terminal summaries and JSON output. MCP agents can request, poll and cancel default-folder scans with `get_sqlite_wrapped` and `cancel_sqlite_wrapped`.
+- In **SQL Editor**, open **Performance details** beside **Results** and **Messages** to inspect the whole run. **Result Size** shows the size of the serialized result.
 
 # v4.0.0
 
