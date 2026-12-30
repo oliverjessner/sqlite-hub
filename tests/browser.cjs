@@ -1653,6 +1653,7 @@ for (const size of [phoneSize, { width: 768, height: 800 }]) {
     const title = page.locator('[data-row-editor-column-name="title"] [data-row-editor-value-source]');
     await title.click({ trial: true });
     assert.equal(await title.inputValue(), "keep this");
+    await checkControl(page.locator('[data-browse-row-editor] [data-action="copy-row-key"]'));
     await page.keyboard.press("Escape");
     await title.waitFor({ state: "hidden" });
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -1701,6 +1702,7 @@ test("Browse moves one tab stop between rows and restores it when the Row Editor
   await title.waitFor({ state: "hidden" });
   await checkFocus(2);
   assert.equal(await page.locator(`${row}.is-selected`).count(), 0);
+  assert.equal(await page.locator(`${row}[aria-current="true"]`).count(), 0);
 
   for (let i = 2; i < 30; i++) await page.keyboard.press("ArrowDown");
   await checkFocus(30);
@@ -1717,6 +1719,79 @@ test("Browse moves one tab stop between rows and restores it when the Row Editor
   await page.locator('[data-action="clear-data-row-selection"]').click();
   await title.waitFor({ state: "hidden" });
   await checkFocus(29);
+});
+
+test("Browse identifies the active record, copies its key and shows field details on focus", async t => {
+  const { page, url, sample, connectionManager } = await createBrowserSession(t);
+  connectionManager.getActiveDatabase().exec(`
+    ALTER TABLE notes ADD COLUMN body TEXT;
+    INSERT INTO notes VALUES (0, 'First', '\nLine one\nLine two'), (7, 'Second', '');
+    CREATE TABLE sites (region TEXT, code INTEGER, canonical_name TEXT, PRIMARY KEY (region, code)) WITHOUT ROWID;
+    INSERT INTO sites VALUES ('West', 0, 'Wind farm');
+  `);
+  // Keep the copied keys in this page, off the system clipboard.
+  await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", { value: {
+    async writeText(text) { window.copiedKey = text; },
+  } }));
+  const rows = page.locator('[data-action="select-data-row"]');
+  const panel = page.locator("[data-browse-row-editor]");
+  const copy = panel.locator('[data-action="copy-row-key"]');
+  async function select(name) {
+    await rows.filter({ hasText: name }).locator("td").first().click({ position: { x: 12, y: 12 } });
+    assert.equal((await panel.locator("h2").textContent()).trim(), name);
+    const active = page.locator('.data-browser-row.is-selected[aria-current="true"]');
+    assert.equal(await active.count(), 1);
+    assert.ok((await active.innerText()).includes(name));
+  }
+
+  await page.goto(url + "/" + tableHash(sample));
+  await select("First");
+  await copy.press("Enter");
+  assert.equal(await page.evaluate(() => window.copiedKey), "0");
+  await select("Second");
+  await copy.click();
+  assert.equal(await page.evaluate(() => window.copiedKey), "7");
+  await select("First");
+  const title = panel.locator('[data-row-editor-column-name="title"]');
+  const input = title.locator("[data-row-editor-value-source]");
+  const body = panel.locator('[data-row-editor-column-name="body"] textarea');
+  const length = title.locator("[data-row-editor-char-count]");
+  assert.equal(await input.evaluate(node => node.rows), 1);
+  assert.ok(await body.evaluate(node => node.rows > 1));
+  assert.equal(await body.inputValue(), "\nLine one\nLine two");
+  assert.equal(await panel.locator('[data-value-state="value"]').filter({ visible: true }).count(), 0);
+  assert.equal(await panel.getByText("VALUE", { exact: true }).count(), 0);
+  const type = title.locator("[data-row-editor-type]");
+  assert.equal(await type.isVisible(), false);
+  assert.equal(await length.isVisible(), false);
+  await input.focus();
+  await length.waitFor();
+  assert.equal(await type.innerText(), "TEXT");
+  assert.ok((await body.boundingBox()).height > (await input.boundingBox()).height);
+  assert.match(await length.innerText(), /^5\b/);
+  await input.fill("");
+  await title.locator('[data-value-state="empty"]').waitFor();
+  await input.fill("Test");
+  assert.equal(await title.locator('[data-value-state="value"]').isVisible(), false);
+  assert.match(await length.innerText(), /^4\b/);
+  await body.focus();
+  assert.equal(await length.isVisible(), false);
+  await input.fill("First");
+  await page.keyboard.press("Escape");
+
+  await page.goto(url + "/" + tableHash(sample, "sites"));
+  await select("Wind farm");
+  await copy.click();
+  assert.deepEqual(JSON.parse(await page.evaluate(() => window.copiedKey)), { region: "West", code: 0 });
+
+  const name = panel.locator('[data-row-editor-column-name="canonical_name"] [data-row-editor-value-source]');
+  await name.fill("Pending edit");
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async () => { throw new DOMException("Denied", "NotAllowedError"); };
+  });
+  await copy.click();
+  await page.locator("#toast-root").getByText(/could not be copied/i).waitFor();
+  assert.equal(await name.inputValue(), "Pending edit");
 });
 
 test("Browse debounces typing for 200 ms, applies Enter immediately once and restores all rows on Clear", async t => {

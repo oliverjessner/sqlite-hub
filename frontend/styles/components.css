@@ -1068,6 +1068,129 @@
     width: auto;
 }
 
+/* The SQL results and new Sheets row panels share the editor markup. */
+[data-browse-row-editor] header {
+    padding-block: var(--spacing-4);
+}
+
+[data-browse-row-editor] header .font-mono {
+    font-size: 12px;
+    letter-spacing: 0;
+    text-transform: none;
+}
+
+[data-browse-row-editor] h2 {
+    font-size: 22px;
+    font-weight: 650;
+    line-height: 1.4;
+}
+
+.row-editor-identity {
+    align-items: center;
+    color: var(--color-on-surface-variant);
+    display: flex;
+    font-size: 13px;
+    gap: var(--spacing-4);
+    margin-top: var(--spacing-1);
+}
+
+[data-browse-row-editor] :is(.standard-button, .signature-button, .delete-button) {
+    font: 600 13px/1 var(--font-family-body);
+    letter-spacing: 0;
+    text-transform: none;
+}
+
+.row-editor-identity button {
+    flex-shrink: 0;
+}
+
+.row-editor-identity code {
+    display: -webkit-box;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+}
+
+[data-browse-row-editor] .row-editor-actions {
+    justify-content: flex-start;
+}
+
+[data-browse-row-editor] .delete-button {
+    margin-left: auto;
+}
+
+[data-browse-row-editor] [data-row-editor-field] {
+    overflow-wrap: anywhere;
+}
+
+[data-browse-row-editor] .row-editor-field-label {
+    color: var(--color-on-surface-variant);
+    flex: 1;
+    font-size: 13px;
+    letter-spacing: 0;
+    text-transform: none;
+}
+
+[data-browse-row-editor] .row-editor-null-toggle {
+    background: transparent;
+    border-color: transparent;
+    cursor: pointer;
+    font-size: 13px;
+    gap: var(--spacing-2);
+    min-height: var(--spacing-6);
+    padding: 0;
+}
+
+[data-browse-row-editor] .status-badge {
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: 0;
+    text-transform: none;
+    white-space: normal;
+}
+
+[data-browse-row-editor] :is([data-row-editor-type], [data-row-editor-char-count]) {
+    background: none;
+    border: 0;
+    color: var(--text-muted);
+    order: 1;
+    padding: 0;
+}
+
+[data-browse-row-editor] [data-row-editor-field]:not(:focus-within) :is([data-row-editor-type], [data-row-editor-char-count]) {
+    visibility: hidden;
+}
+
+[data-browse-row-editor] [data-row-editor-value-source] {
+    display: block;
+    font-size: 14px;
+    line-height: 20px;
+    padding: var(--spacing-2) var(--control-padding-inline);
+}
+
+[data-browse-row-editor] textarea[rows] {
+    field-sizing: content;
+    max-height: 16rem;
+    min-height: var(--control-height);
+    resize: vertical;
+}
+
+@media (width < 560px) {
+    [data-browse-row-editor] > :is(header, .custom-scrollbar) {
+        padding: var(--spacing-4);
+    }
+
+    [data-browse-row-editor] .row-editor-actions {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    [data-browse-row-editor] :is(.dropdown-button__toggle, .delete-button) {
+        width: 100%;
+    }
+}
+
 .status-badge--success {
     background: rgb(var(--rgb-tertiary) / 0.1);
     color: var(--color-tertiary-dim);

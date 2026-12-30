@@ -2,6 +2,7 @@ import { getDataColumnLock, renderEditableDataCell } from '../components/editabl
 import { renderDataGrid } from '../components/dataGrid.js';
 import { renderTableScope } from '../components/tableScope.js';
 import { renderRowEditorPanel } from '../components/rowEditorPanel.js';
+import { describeRowIdentity } from '../utils/rowEditorIdentity.js';
 import { renderDataValueBadge, renderVirtualTableBadge } from '../components/badges.js';
 import { buildWorkspaceOpenItems, renderWorkspaceOpenDropdown } from '../components/workspaceOpenDropdown.js';
 import { renderDropdownButton } from '../components/dropdownButton.js';
@@ -704,7 +705,7 @@ export function dataGridDefinition(state) {
             if (sheetsMode) return '';
             if (state.dataBrowser.tableLoading) return 'aria-disabled="true"';
             return `data-action="select-data-row" data-row-index="${rowIndex}" tabindex="${rowIndex === tabStop ? 0 : -1}"
-                    aria-describedby="browse-row-keys" aria-controls="app-panel"`;
+                    aria-describedby="browse-row-keys" aria-controls="app-panel"${rowIndex === selectedIndex ? ' aria-current="true"' : ''}`;
         },
     };
 }
@@ -916,7 +917,8 @@ export function renderDataRowEditorPanel(state) {
     return renderRowEditorPanel({
         title: table.name,
         sectionLabel: 'Row Editor',
-        subtitle: sheet ? 'new row' : isIndexedRow ? `row ${rowIndex + 1}` : 'targeted row',
+        subtitle: sheet ? 'new row' : '',
+        browseRecord: sheet ? null : describeRowIdentity(table, row),
         closeAction: 'clear-data-row-selection',
         formName: 'save-data-row',
         hiddenFields: isIndexedRow

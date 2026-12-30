@@ -257,6 +257,7 @@ import {
     buildEditorRowEditorJsonObject,
     stringifyRowEditorJson,
 } from './utils/rowEditorJson.js';
+import { describeRowIdentity } from './utils/rowEditorIdentity.js';
 import { getTimestampPreviewForField } from './utils/timestampPreview.js';
 import {
     buildRowEditorSubmittedValues,
@@ -507,6 +508,8 @@ function syncDataRowSelectionUi(selectedRowIndex = null) {
         if (rowNode.classList.contains('is-selected')) returnRow = rowNode;
         const selected = rowNode.dataset.rowIndex === String(selectedRowIndex);
         rowNode.classList.toggle('is-selected', selected);
+        if (selected) rowNode.setAttribute('aria-current', 'true');
+        else rowNode.removeAttribute('aria-current');
         if (selectedRowIndex !== null && (selected || rowNode.tabIndex === 0)) rowNode.tabIndex = selected ? 0 : -1;
     }
 
@@ -1996,9 +1999,10 @@ function syncRowEditorValueState(controlNode) {
     const valueState = getRowEditorValueState(nullSelected ? null : valueInput.value);
 
     valueInput.dataset.rowEditorDirty = 'true';
-    stateBadge.hidden = !nullSelected && valueInput.validity.valueMissing;
+    const label = getRowEditorValueStateLabel(valueState, Boolean(fieldNode.closest('[data-browse-row-editor]')));
+    stateBadge.hidden = !label || (!nullSelected && valueInput.validity.valueMissing);
     stateBadge.dataset.valueState = valueState;
-    stateBadge.textContent = getRowEditorValueStateLabel(valueState);
+    stateBadge.textContent = label;
 
     if (valueInput.hasAttribute('data-row-editor-timestamp-source')) {
         syncRowEditorTimestampPreview(valueInput);
@@ -2122,7 +2126,7 @@ function downloadGeneratedTypes() {
     showToast('Type definition download started.', 'success');
 }
 
-function getSelectedDataBrowserRowForJson(state) {
+function getSelectedDataBrowserRow(state) {
     if (state.dataBrowser.selectedRow) {
         return state.dataBrowser.selectedRow;
     }
@@ -2182,7 +2186,7 @@ function applyChangedRowEditorFormValues(rowObject) {
 
 function buildRowEditorJsonPayload(state) {
     if (state.route.name === 'data') {
-        const row = getSelectedDataBrowserRowForJson(state);
+        const row = getSelectedDataBrowserRow(state);
         const table = state.dataBrowser.table;
         const tableName = table?.name ?? state.dataBrowser.selectedTable ?? 'row';
 
@@ -2230,6 +2234,21 @@ function buildRowEditorJsonPayload(state) {
     }
 
     return null;
+}
+
+async function copyRowKey() {
+    const state = getState();
+    const row = getSelectedDataBrowserRow(state);
+    if (!row || !state.dataBrowser.table) return;
+
+    const { copyText } = describeRowIdentity(state.dataBrowser.table, row);
+    if (copyText === null) return;
+    try {
+        await navigator.clipboard.writeText(copyText);
+        showToast('Row key copied.', 'success');
+    } catch {
+        showToast('Row key could not be copied.', 'alert');
+    }
 }
 
 async function copyRowEditorJson() {
@@ -2493,6 +2512,9 @@ async function handleAction(actionNode) {
         }
         case 'open-row-editor-url':
             openRowEditorUrl(actionNode);
+            return;
+        case 'copy-row-key':
+            await copyRowKey();
             return;
         case 'copy-row-editor-json':
             await copyRowEditorJson();
