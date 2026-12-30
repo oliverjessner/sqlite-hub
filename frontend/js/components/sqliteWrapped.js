@@ -79,7 +79,6 @@ function drawCard(canvas, view) {
   ctx.fillStyle = yellow;
   ctx.fill(new Path2D("M63 40 H112 L87 65 H104 L58 108 L70 77 H51 Z"));
   label("SQLite Wrapped", 128, 88, 514, 53, white, 850);
-  label(`${view.os}  /  ${view.profile.toUpperCase()}`, 1144, 82, 470, 27, gray, 600, "right", mono);
 
   label(view.count, 47, 300, 584, 220, yellow, 900);
   label(`${view.files} found`, 56, 363, 570, 42, white, 750);
@@ -105,8 +104,7 @@ function drawCard(canvas, view) {
   ctx.fillStyle = "#40403e";
   ctx.fillRect(56, 537, 1088, 2);
   label("SQLite Hub  /  oliverjessner.at/sqlite-hub", 56, 594, 614, 24, gray, 600, "left", mono);
-  label(view.coverage ? `Limited scan · ${view.coverage}` : view.scanned,
-    1144, 594, 452, 25, view.coverage ? yellow : gray, 600, "right");
+  if (!view.coverage) label(view.scanned, 1144, 594, 452, 25, gray, 600, "right");
   return true;
 }
 
