@@ -28,13 +28,79 @@ function createConnection(overrides = {}) {
   };
 }
 
-test("connection card highlights read-only mode with the accent color", async () => {
+test("connection cards show size and read-only access once without redundant metadata", async () => {
   const { renderConnectionCard } = await loadConnectionCardModule();
   const readOnlyMarkup = renderConnectionCard(createConnection({ readOnly: true }), "conn_one");
   const readWriteMarkup = renderConnectionCard(createConnection({ readOnly: false }), "conn_one");
 
-  assert.match(readOnlyMarkup, /text-primary-container">\s*Read only/);
-  assert.match(readWriteMarkup, /text-on-surface">\s*Read \/ Write/);
+  assert.deepEqual(readOnlyMarkup.replace(/<[^>]+>/g, "").match(/read[ _-]only/gi), ["Read only"]);
+  assert.match(readOnlyMarkup, /connection-card__read-only"><span[^>]*>lock<\/span> Read only/);
+  assert.doesNotMatch(readWriteMarkup, /Read only|>lock<|Read \/ Write|connection-user-tags/);
+  for (const html of [readOnlyMarkup, readWriteMarkup]) {
+    assert.match(html, /<span>1\.0 KB<\/span>/);
+    assert.doesNotMatch(html, /RECENT|Allocation|Last Modified|Mode|2026-06-28/);
+  }
+});
+
+test("the active state changes the primary action and preserves the database icon and label", async () => {
+  const { renderConnectionCard } = await loadConnectionCardModule();
+  const database = createConnection({ id: "x", label: "BulkPixel", isNewlyImported: true });
+  const active = renderConnectionCard(database, database.id);
+  const inactive = renderConnectionCard(database, "other");
+
+  assert.match(active, /class="connection-card is-active"/);
+  assert.match(active, /connection-card__active">Active</);
+  assert.match(active, /Open Overview\s+<span[^>]*>arrow_right_alt</);
+  assert.doesNotMatch(inactive, /is-active|Open Overview|connection-card__active/);
+  assert.match(inactive, /Set Active\s+<span[^>]*>arrow_right_alt</);
+  for (const html of [active, inactive]) {
+    assert.match(html, /<h3[^>]*>BulkPixel<\/h3>/);
+    assert.match(html, /connection-card__new">NEW</);
+    assert.match(html, />database<\/span>/);
+    assert.doesNotMatch(html, /connection-avatar|primary-container/);
+    assert.equal(html.match(/data-action="select-connection" data-connection-id="x"/g).length, 1);
+    assert.match(html, /<details[^]*>more_horiz<[^]*data-action="edit-connection"[^]*Copy path[^]*<hr>[^]*Remove from list[^]*<\/details>/);
+  }
+});
+
+test("last opened uses local calendar days across midnight and year boundaries", async () => {
+  const { formatLastOpened } = await loadConnectionCardModule();
+  const now = new Date(2027, 0, 1, 15, 30);
+  assert.equal(formatLastOpened(new Date(2027, 0, 1, 14).toISOString(), now), "Opened today at 14:00");
+  assert.equal(formatLastOpened(new Date(2026, 11, 31, 11, 57), now), "Opened yesterday at 11:57");
+  assert.equal(formatLastOpened(new Date(2026, 11, 16, 16, 24), now), "Opened 16 Dec at 16:24");
+  for (const missing of [null, undefined, "", "invalid"]) {
+    assert.equal(formatLastOpened(missing, now), "Never opened");
+  }
+});
+
+test("connection paths prioritize the final directory and highlight the filename on both platforms", async () => {
+  const { renderConnectionCard } = await loadConnectionCardModule();
+  for (const [file, prefix, name] of [
+    ["/Users/oli/projects/BulkPixel/presets.sqlite3", "…/BulkPixel/", "presets.sqlite3"],
+    ["C:\\Users\\oli\\work\\My Data\\DB.sqlite", "…\\My Data\\", "DB.sqlite"],
+    ["/tmp/file.db", "/tmp/", "file.db"],
+    ["file.db", "", "file.db"],
+  ]) {
+    const html = renderConnectionCard(createConnection({ path: file }));
+    assert.ok(html.includes(`<bdi dir="ltr">${prefix}<span>${name}</span></bdi>`));
+    assert.ok(html.includes(`role="tooltip">${file}</span>`));
+    assert.match(html, /aria-describedby="connection-path-conn_one"/);
+  }
+});
+
+test("names, tags, paths and IDs are escaped in text, controls and descriptions", async () => {
+  const { renderConnectionCard } = await loadConnectionCardModule();
+  const html = renderConnectionCard(createConnection({
+    id: 'a" autofocus="true',
+    label: "A & <img>",
+    path: '/dir/<script>/"file".sqlite',
+    tags: [{ name: "<b>hello</b>" }],
+  }));
+  assert.doesNotMatch(html, /<img>|<script>|<b>|" autofocus="/);
+  assert.match(html, /aria-label="Actions for A &amp; &lt;img&gt;"/);
+  assert.match(html, /&lt;script&gt;\/<span>&quot;file&quot;\.sqlite/);
+  assert.match(html, /&lt;b&gt;hello&lt;\/b&gt;/);
 });
 
 test("connection card shows two tag names and a remaining tag count", async () => {

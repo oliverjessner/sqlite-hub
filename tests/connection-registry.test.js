@@ -64,6 +64,14 @@ test("connection registry search matches name, filename, path, and tags", async 
   assert.equal(filterConnections(connections, { searchQuery: "   " }).length, 3);
 });
 
+test("search includes directories hidden by path shortening on cards", async () => {
+  const { filterConnections } = await loadRegistryModule();
+  const connections = createConnections();
+  connections[1].path = "C:\\Users\\Archive\\Reports\\Invoices\\client.sqlite";
+  assert.deepEqual(filterConnections(connections, { searchQuery: "/users/oli/database/project" }), [connections[0]]);
+  assert.deepEqual(filterConnections(connections, { searchQuery: "archive\\reports" }), [connections[1]]);
+});
+
 test("connection registry tag filters use OR and combine with search by AND", async () => {
   const { filterConnections } = await loadRegistryModule();
   const connections = createConnections();

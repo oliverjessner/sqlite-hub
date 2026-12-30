@@ -1610,23 +1610,12 @@
 }
 
 .connections-grid {
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr));
+    gap: var(--spacing-4);
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 26rem), 1fr));
 }
 
-.connections-grid .connection-card {
-    container: connection-card / inline-size;
-    min-width: 0;
-}
-
-.connections-grid h3,
 .connections-view .connection-filter-empty {
     overflow-wrap: anywhere;
-}
-
-.connections-grid .connection-avatar + div {
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    margin-left: var(--spacing-2);
 }
 
 @container connections (max-width: 44rem) {
@@ -1653,19 +1642,5 @@
 
     .connections-view .connection-filter-empty {
         padding-inline: var(--spacing-4);
-    }
-}
-
-@container connection-card (max-width: 23rem) {
-    .connection-card > div:first-child {
-        padding: var(--spacing-4);
-    }
-
-    .connection-card > div:last-child > .grid {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-
-    .connection-card [data-action="select-connection"] {
-        grid-column: 1 / -1;
     }
 }

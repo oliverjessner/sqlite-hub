@@ -130,7 +130,7 @@ function renderConnectionCards(connections, visibleConnections) {
     }
 
     return `
-    <div class="connections-grid grid gap-6">
+    <div class="connections-grid grid">
       ${visibleConnections.map(connection => renderConnectionCard({
           ...connection,
           isActive: connection.id === connections.active?.id,

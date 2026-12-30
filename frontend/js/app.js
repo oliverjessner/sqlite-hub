@@ -4,6 +4,7 @@ import { renderAppShell } from './components/appShell.js';
 import { setupMobileNavigation } from './components/mobileNavigation.js';
 import { downloadTextFile } from './utils/download.js';
 import { connectionInitials } from './components/connectionAvatar.js';
+import { cardPrimaryForClick, positionCardMenu } from './components/connectionCard.js';
 import { renderModal } from './components/modal.js';
 import { createModalFocus, wrapModalTab } from './components/modalFocus.js';
 import { closeMenusOutside, dismissMenuOnEscape } from './components/menuDismissal.js';
@@ -2741,6 +2742,16 @@ async function handleAction(actionNode) {
         case 'edit-connection':
             openEditConnectionModal(actionNode.dataset.connectionId);
             return;
+        case 'copy-connection-path': {
+            const path = actionNode.closest('.connection-card').querySelector('.connection-card__full-path').textContent;
+            try {
+                await navigator.clipboard.writeText(path);
+                showToast('Path copied.', 'success');
+            } catch {
+                showToast('Could not copy the path. Select the full path to copy it manually.', 'alert');
+            }
+            return;
+        }
         case 'open-database-discovery':
             router.navigate('/discovery');
             return;
@@ -2831,6 +2842,10 @@ async function handleAction(actionNode) {
             return;
         }
         case 'select-connection': {
+            if (actionNode.closest('.connection-card.is-active')) {
+                router.navigate('/overview');
+                return;
+            }
             const next = await selectConnection(actionNode.dataset.connectionId);
             if (next) {
                 resetStructureGraphForDatabaseChange();
@@ -3524,25 +3539,39 @@ function isEditableShortcutTarget(target) {
     return role === 'textbox' || role === 'searchbox' || role === 'combobox';
 }
 
-document.addEventListener('click', event => {
+shellRefs.view.addEventListener('toggle', event => {
+    if (event.target.matches('.connection-card details[open]')) positionCardMenu(event.target);
+}, true);
+
+shellRefs.view.addEventListener('focusout', event => {
+    const menu = event.target.closest('.connection-card details[open]');
+    if (menu && event.relatedTarget && !menu.contains(event.relatedTarget)) menu.open = false;
+});
+
+let connectionCardPending = false;
+document.addEventListener('click', async event => {
     const target = event.target instanceof Element ? event.target : null;
 
     if (!target) {
         return;
     }
 
-    modalFocus.rememberTrigger(target);
+    const actionNode = target.closest('[data-action]') ?? cardPrimaryForClick(target);
+    modalFocus.rememberTrigger(actionNode ?? target);
     const menuItem = target.closest('.dropdown-button__item, .query-result-column-menu__item, .sidebar-db-picker-card');
+    const cardMenu = target.closest('.connection-card__menu');
+    if (cardMenu) cardMenu.closest('details').querySelector('summary').focus({ preventScroll: true });
     closeMenusOutside(menuItem ? null : target);
     if (target.closest('[data-bind="data-sheet-value"]')) return;
-
-    const actionNode = target.closest('[data-action]');
-
-    if (!actionNode) {
-        return;
+    if (!actionNode) return;
+    if (!actionNode.closest('.connection-card')) return handleAction(actionNode);
+    if (connectionCardPending) return;
+    connectionCardPending = true;
+    try {
+        await handleAction(actionNode);
+    } finally {
+        connectionCardPending = false;
     }
-
-    handleAction(actionNode);
 });
 
 document.addEventListener('contextmenu', event => {
