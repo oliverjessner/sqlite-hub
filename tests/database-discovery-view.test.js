@@ -31,45 +31,6 @@ function fixtureResult(overrides = {}) {
   };
 }
 
-function fixtureModal(results) {
-  return {
-    kind: "database-discovery",
-    error: null,
-    submitting: false,
-    locationsLoading: false,
-    locations: [
-      { key: "applicationSupport", label: "Application Support", path: "/Users/test/Library/Application Support", optional: false },
-    ],
-    selectedLocationKeys: ["applicationSupport"],
-    customDirectories: [],
-    showAlreadyConnected: true,
-    sessionId: "scan-1",
-    scanStatus: "completed",
-    progress: {
-      scannedDirectories: 5,
-      scannedFiles: 20,
-      discoveredCount: results.length,
-      alreadyConnectedCount: 1,
-      inaccessibleCount: 0,
-      currentPath: "",
-    },
-    results,
-    selectedIds: ["db-1"],
-    selectedResultId: "db-1",
-    previewLoading: false,
-    search: "",
-    sourceDirectory: "all",
-    writableOnly: false,
-    walOnly: false,
-    recentOnly: false,
-    minSizeMb: "",
-    maxSizeMb: "",
-    sortBy: "modifiedAt",
-    sortDirection: "desc",
-    confirmingImport: false,
-  };
-}
-
 test("Connections exposes Find Installed Databases with and without saved connections", async () => {
   const { renderConnectionsView } = await import(
     pathToFileURL(path.resolve(__dirname, "../frontend/js/views/connections.js")).href
@@ -90,55 +51,77 @@ test("Connections exposes Find Installed Databases with and without saved connec
   assert.match(populated.main, /Find Installed Databases/);
 });
 
-test("database discovery modal renders scan, filters, selection, preview, and disabled connected rows", async () => {
-  const [{ renderModal }, store] = await Promise.all([
-    import(pathToFileURL(path.resolve(__dirname, "../frontend/js/components/modal.js")).href),
-    import(`${pathToFileURL(path.resolve(__dirname, "../frontend/js/store.js")).href}?database-discovery-modal`),
-  ]);
-  const results = [
-    fixtureResult(),
-    fixtureResult({ id: "db-2", name: "Cookies", path: "/tmp/Cookies", isAlreadyConnected: true, existingConnectionId: "conn-2" }),
-  ];
-  store.openModal("database-discovery", fixtureModal(results));
-  const markup = renderModal(store.getState());
-
-  assert.match(markup, /Find Installed Databases/);
-  assert.match(markup, /Scanning happens locally on this computer/);
-  assert.match(markup, /data-bind="database-discovery-field"/);
-  assert.match(markup, /class="control-input[^\"]*bg-surface-container-lowest[^\"]*" data-bind="database-discovery-field" data-field="search"/);
-  assert.match(markup, /class="control-select[^\"]*bg-surface-container-lowest[^\"]*" data-bind="database-discovery-field" data-field="sourceDirectory"/);
-  assert.match(markup, /Reveal in Finder/);
-  assert.match(markup, /Copy path/);
+test("Discover renders settings, filters, disabled connected rows and private details", async () => {
+  const view = await import("../frontend/js/components/discoveryResults.js");
+  const { createResults, appendResults } = await import("../frontend/js/lib/discovery.js");
+  const { main, panel } = view.renderDiscoveryView();
+  assert.equal(panel, "");
+  assert.match(main, /Find Installed Databases/);
+  assert.match(main, /Start scan/);
+  assert.match(main, /data-filter="search"/);
+  assert.match(main, /data-filter="sourceDirectory"/);
+  const list = createResults();
+  list.filters.showAlreadyConnected = true;
+  appendResults(list, [fixtureResult({ isAlreadyConnected: true, name: "<user input>" })]);
+  const markup = view.renderRows(list);
   assert.match(markup, /Already connected/);
-  assert.match(markup, /data-result-id="db-2" type="checkbox"[^>]*disabled/);
-  assert.match(markup, /Tables \(2\)/);
-  assert.match(markup, /Import 1 database/);
+  assert.match(markup, /data-select[^>]*disabled/);
+  assert.match(markup, /&lt;user input&gt;/);
+  const details = view.renderDetails(fixtureResult(), "darwin");
+  assert.match(details, /Reveal in Finder/);
+  assert.match(details, /Copy path/);
+  assert.match(details, /Tables \(2\)/);
 });
 
-test("database discovery selection selects multiple importable rows but never connected rows", async () => {
-  const store = await import(
-    `${pathToFileURL(path.resolve(__dirname, "../frontend/js/store.js")).href}?database-discovery-selection`
-  );
-  const results = [
+test("discovery preserves selected matches across pages and filters, excluding connected files", async () => {
+  const { createResults, appendResults, selectResults, filterResults } = await import("../frontend/js/lib/discovery.js");
+  const list = createResults();
+  const items = [
     fixtureResult(),
-    fixtureResult({ id: "db-2", name: "Cookies", path: "/tmp/Cookies" }),
+    fixtureResult({ id: "db-2", name: "Cookies", path: "/tmp/Cookies", sizeBytes: 512, hasWal: false }),
     fixtureResult({ id: "db-3", name: "Known", path: "/tmp/Known", isAlreadyConnected: true }),
   ];
-  store.openModal("database-discovery", fixtureModal(results));
-  let notifications = 0;
-  const unsubscribe = store.subscribe(() => {
-    notifications += 1;
+  appendResults(list, items);
+  appendResults(list, items);
+  assert.equal(list.visible.length, 2);
+  selectResults(list, items, true);
+  assert.deepEqual([...list.selected].sort(), ["db-1", "db-2"]);
+  Object.assign(list.filters, { minSizeMb: "1", walOnly: true });
+  filterResults(list);
+  assert.deepEqual(list.visible, [items[0]]);
+  Object.assign(list.filters, { minSizeMb: "", walOnly: false, showAlreadyConnected: true, sortBy: "sizeBytes", sortDirection: "asc" });
+  filterResults(list);
+  assert.equal(list.visible[0], items[1]);
+  selectResults(list, list.visible, false);
+  selectResults(list, list.visible, true);
+  assert.deepEqual([...list.selected].sort(), ["db-1", "db-2"]);
+});
+
+test("a stale poll cannot replace a new scan, even if the request ignores abort", async t => {
+  const { createScanSession } = await import("../frontend/js/lib/discovery.js");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const result = (id, status, results = []) => ({ data: { id, status, results, nextOffset: results.length, resultCount: results.length } });
+  let calls = 0, polls = 0, resolve;
+  const session = createScanSession({
+    async startDatabaseDiscovery() { return result(++calls, "running"); },
+    getDatabaseDiscoveryScan() {
+      polls++;
+      return new Promise(done => { resolve = done; });
+    },
+    async cancelDatabaseDiscoveryScan(id) { return result(id, "cancelled"); },
   });
-  store.clearDiscoveredDatabaseSelection({ notify: false });
-  store.toggleDiscoveredDatabaseSelection("db-1", true, { notify: false });
-  store.toggleDiscoveredDatabaseSelection("db-2", true, { notify: false });
-  store.toggleDiscoveredDatabaseSelection("db-3", true, { notify: false });
-
-  assert.deepEqual(store.getState().modal.selectedIds.sort(), ["db-1", "db-2"]);
-
-  store.clearDiscoveredDatabaseSelection({ notify: false });
-  store.selectAllDiscoveredDatabases({ notify: false });
-  assert.deepEqual(store.getState().modal.selectedIds.sort(), ["db-1", "db-2"]);
-  assert.equal(notifications, 0);
-  unsubscribe();
+  const leave = session.mount(() => {});
+  await Promise.all([session.start(["one"], []), session.start(["two"], [])]);
+  assert.equal(calls, 1);
+  t.mock.timers.tick(500);
+  assert.equal(polls, 1);
+  await session.cancel();
+  await session.start(["two"], []);
+  resolve(result(1, "completed", [fixtureResult()]));
+  await Promise.resolve();
+  assert.equal(session.snapshot.id, 2);
+  assert.equal(session.snapshot.list.items.size, 0);
+  leave();
+  t.mock.timers.tick(5000);
+  assert.equal(polls, 1);
 });

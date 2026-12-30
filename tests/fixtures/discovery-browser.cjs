@@ -1,0 +1,217 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+const Database = require("better-sqlite3");
+const { checkWrappedSharing } = require("./wrapped-sharing.cjs");
+
+const workspace = '#sidebar [data-action="toggle-sidebar-group"][data-group="workspace"]';
+const discover = '#sidebar .sidebar-sublink[href="#/discovery"]';
+const start = '[data-discover="start"]';
+
+function discoveryTests(createBrowserSession) {
+  test("Discover works from an empty registry, keeps Wrapped stable through filters, schema preview and a partial import", async t => {
+    const { page, url, root, connectionManager, services } = await createBrowserSession(t, { sampleFile: null });
+    page.setDefaultTimeout(7500);
+    const dir = path.join(root, "apps");
+    fs.mkdirSync(dir);
+    for (const name of ["PRIVATE_LAKE", "Notes.sqlite", "Draft.db"]) {
+      new Database(path.join(dir, name)).exec("CREATE TABLE private_sentinel (title TEXT)").close();
+    }
+    const calls = [];
+    page.on("request", r => {
+      if (r.url().includes("/discovery/")) calls.push(new URL(r.url()).pathname);
+    });
+    await page.goto(url + "/#/");
+    await page.locator('[data-action="open-database-discovery"]').click();
+    await page.locator('[data-location-key="fixture"]').waitFor();
+    assert.equal(await page.locator(workspace).getAttribute("aria-expanded"), "true");
+    assert.equal(await page.locator(discover).getAttribute("aria-current"), "page");
+    assert.equal(await page.locator('[data-location-key="fixture"]').isChecked(), true);
+    assert.deepEqual(calls, ["/api/connections/discovery/locations"]);
+    assert.equal(await page.locator("[data-wrapped-action]:visible").count(), 0);
+    await page.locator(start).focus();
+    await page.keyboard.press("Enter");
+    await page.getByText("Scan complete", { exact: true }).waitFor();
+    assert.equal(await page.locator("[data-row]").count(), 3);
+    await checkWrappedSharing(page);
+    const search = page.locator('[data-filter="search"]');
+    await search.fill("PRIVATE_LAKE");
+    assert.equal(await page.locator("[data-row]").count(), 1);
+    await page.locator("[data-select]").check();
+    await page.locator('[data-discover="details"]').click();
+    assert.equal(calls.some(p => p.includes("/preview/")), false);
+    await page.locator('[data-discover="preview"]').click();
+    await page.getByText("private_sentinel").waitFor();
+    let revealed;
+    services.nativeFileDialogService.revealPath = file => { revealed = file; };
+    await page.locator('[data-discover="reveal"]').click();
+    await page.getByText("Shown in file manager.").waitFor();
+    assert.equal(revealed, path.join(dir, "PRIVATE_LAKE"));
+    await page.locator('button[data-pane="wrapped"]').click();
+    await search.focus();
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator("[data-row]").count(), 3);
+    await page.locator('[data-discover="filters"]').click();
+    await page.locator('[data-filter="walOnly"]').check();
+    assert.equal(await page.locator("[data-row]").count(), 0);
+    await page.locator('[data-filter="walOnly"]').uncheck();
+    await page.locator('[data-filter="sortBy"]').selectOption("name");
+    await page.locator('[data-filter="sortDirection"]').selectOption("asc");
+    assert.match(await page.locator("[data-row]").first().innerText(), /Draft/i);
+    assert.equal(await page.locator("[data-select]:checked").count(), 1);
+    await page.locator('[data-discover="select"]').click();
+    await page.locator('[data-discover="import"]').click();
+    assert.equal(connectionManager.listRecentConnections().length, 0);
+    await page.keyboard.press("Escape");
+    await page.locator('[data-discover="import"]:focus').waitFor();
+    await page.locator('[data-discover="import"]').click();
+    fs.unlinkSync(path.join(dir, "Draft.db"));
+    await page.locator('[data-discover="confirm"]').click();
+    await page.locator("[data-notice]").filter({ hasText: "2 to Connections read-only. 1 failed" }).waitFor();
+    assert.equal(await page.locator("[data-row]").count(), 1);
+    await page.locator('[data-filter="showAlreadyConnected"]').check();
+    assert.equal(await page.locator("[data-select]:disabled").count(), 2);
+    assert.equal(await page.locator("[data-wrapped-count]").textContent(), "3");
+    assert.equal(connectionManager.listRecentConnections().length, 2);
+    assert.ok(connectionManager.listRecentConnections().every(item => item.readOnly));
+    assert.equal(connectionManager.getActiveConnection(), null);
+    assert.doesNotMatch(await page.evaluate(() => JSON.stringify([location.href, localStorage, sessionStorage])), /PRIVATE_LAKE|private_sentinel/);
+    await page.locator('nav a[href="#/connections"]').click();
+    await page.locator('[data-action="open-database-discovery"]').click();
+    await page.getByText("Scan complete", { exact: true }).waitFor();
+    assert.equal(calls.filter(p => p.endsWith("/scan")).length, 1);
+  });
+
+  test("Discover direct link, keyboard and mobile navigation keep the last Workspace child and a running scan", async t => {
+    const { page, url, services } = await createBrowserSession(t, { sampleFile: null });
+    page.setDefaultTimeout(6000);
+    const service = services.databaseDiscoveryService;
+    let finish;
+    service.scanRoot = () => new Promise(resolve => { finish = resolve; });
+    t.after(() => finish?.());
+    await page.goto(url + "/#/discovery");
+    await page.locator(start + ":enabled").waitFor();
+    assert.equal(service.sessions.size, 0);
+    assert.equal(await page.locator(workspace).getAttribute("aria-expanded"), "true");
+    assert.equal(await page.locator(discover).getAttribute("aria-current"), "page");
+    await page.locator(start).click();
+    await page.locator(start).filter({ hasText: "Cancel" }).waitFor();
+    await page.locator('nav a[href="#/connections"]').click();
+    const group = page.locator('#sidebar a[data-group="workspace"]');
+    assert.equal(await group.getAttribute("href"), "#/discovery");
+    await group.click();
+    await page.locator(start).filter({ hasText: "Cancel" }).waitFor();
+    await page.locator('nav a[href="#/connections"]').click();
+    await page.locator(workspace).focus();
+    await page.keyboard.press("ArrowRight");
+    await page.locator('#sidebar a[href="#/documents"]:focus').waitFor();
+    await page.keyboard.press("Escape");
+    await page.locator(workspace + ":focus").waitFor();
+    await page.setViewportSize({ width: 390, height: 760 });
+    await page.locator('[data-action="toggle-mobile-navigation"]').click();
+    await page.locator(workspace).click();
+    await page.locator(discover).click();
+    await page.locator("#sidebar").waitFor({ state: "hidden" });
+    assert.equal(service.sessions.size, 1);
+    await page.locator(start).click();
+    await page.getByText("Cancelled · partial results").waitFor();
+    finish();
+    await page.locator('button[data-pane="wrapped"]').click();
+    assert.equal(await page.locator("[data-wrapped-action]:visible").count(), 0);
+    await page.locator('button[data-pane="results"]').click();
+    await page.locator(start).filter({ hasText: "Scan again" }).waitFor();
+    service.scanRoot = async () => { throw new Error("PRIVATE_LAKE"); };
+    await page.locator(start).click();
+    await page.getByText(/Scan failed/).waitFor();
+    assert.doesNotMatch(await page.locator(".discovery").innerText(), /PRIVATE_LAKE/);
+    service.scanRoot = async session => { session.progress.inaccessibleCount++; };
+    service.sessionTtlMs = 1800;
+    await page.locator(start).click();
+    await page.getByText(/Limited coverage.*No SQLite files/).waitFor();
+    await page.getByText(/Scan expired/).waitFor();
+    assert.equal(await page.locator("[data-wrapped-action]:visible").count(), 0);
+  });
+
+  test("Discover pages 6000 deterministic matches, keeps edits and scroll, and fits narrow layouts", async t => {
+    const { page, url } = await createBrowserSession(t, { sampleFile: null });
+    page.setDefaultTimeout(10000);
+    const count = 6000;
+    const offsets = [];
+    const screenshot = async name => {
+      if (process.env.SQLITE_HUB_TEST_PREVIEWS) {
+        await page.screenshot({ path: path.join(process.env.SQLITE_HUB_TEST_PREVIEWS, name + ".png") });
+      }
+    };
+    await page.route("**/api/connections/discovery/**", route => {
+      const { pathname, searchParams } = new URL(route.request().url());
+      const locations = ["Application Support", "Containers", "Group Containers", "Caches"];
+      if (pathname.endsWith("/locations")) return route.fulfill({ json: { success: true, data:
+        locations.map((label, i) => ({ label, key: "area" + i, path: "/Sample/" + label, optional: i === 3 })),
+      } });
+      const starting = route.request().method() === "POST";
+      const offset = Number(searchParams.get("offset"));
+      const limit = Number(searchParams.get("limit"));
+      if (!starting) {
+        assert.equal(limit, 200);
+        offsets.push(offset);
+      }
+      const results = Array.from({ length: Math.min(count - offset, limit) }, (_, n) => {
+        const i = offset + n;
+        const name = ["Field notes", "Bookmarks", "Reading list", "Archive", "City guide"][i % 5] + " " + (i + 1);
+        const app = ["Atlas", "Notebook", "Reader", "Compass"][i % 4];
+        return { name, applicationName: app, sourceDirectory: locations[i % 3],
+          path: "/Sample/" + locations[i % 3] + "/" + app + "/" + (i === 6 ? "verylong".repeat(80) : name) + (i % 2 ? ".sqlite" : ""),
+          id: "local" + i, modifiedAt: "2026-03-16T08:18:00Z", sizeBytes: 262144, isWritable: true, extension: i % 2 ? ".sqlite" : null };
+      });
+      const status = starting ? "running" : "completed";
+      const wrapped = { schemaVersion: 1, status, platform: "darwin", profile: "default",
+        databaseCount: count, extensionlessCount: count / 2, totalSizeBytes: count * 262144, largestDatabaseBytes: 262144,
+        estimatedAppCount: 4, scannedFileCount: 24108, inaccessibleCount: 0 };
+      return route.fulfill({ json: { success: true, data: { id: "sample", status, wrapped, results,
+        nextOffset: offset + results.length, resultCount: count, progress: { scannedDirectories: 768 },
+        startedAt: "2026-03-16T08:18:00Z", completedAt: "2026-03-16T08:18:08Z" } } });
+    });
+    await page.goto(url + "/#/discovery");
+    await page.locator(start + ":enabled").waitFor();
+    await screenshot("discovery-start");
+    await page.locator(start).click();
+    await page.locator("[data-visible]").filter({ hasText: "6,000 visible" }).waitFor();
+    assert.deepEqual(offsets, Array.from({ length: 30 }, (_, i) => i * 200));
+    assert.equal(await page.locator("[data-row]").count(), 40);
+    await page.locator('button[data-pane="wrapped"][aria-pressed="true"]').waitFor();
+    await screenshot("discovery-desktop");
+    await page.locator('[data-row="local6"] [data-select]').check();
+    await page.locator('[data-row="local6"] button').click();
+    await page.locator("[data-details] code").waitFor();
+    const scroll = () => page.locator(".discovery-results").evaluate(el => el.scrollTop);
+    const position = await scroll();
+    assert.ok(position > 0);
+    await page.locator('button[data-pane="wrapped"]').click();
+    assert.equal(await scroll(), position);
+    await page.locator('[data-discover="next"]').click();
+    assert.equal(await page.locator("[data-row]").first().getAttribute("data-row"), "local40");
+    await page.locator('[data-discover="prev"]').click();
+    assert.equal(await page.locator("[data-select]:checked").count(), 1);
+    await page.locator('[data-filter="search"]').fill("Field notes 1");
+    assert.equal(await page.locator("[data-wrapped-count]").textContent(), "6,000");
+    await page.locator('[data-filter="search"]').fill("");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    for (const width of [720, 390, 320]) {
+      await page.setViewportSize({ width, height: width === 720 ? 450 : 844 });
+      for (const name of ["results", "details", "wrapped"]) {
+        await page.locator(`button[data-pane="${name}"]`).click();
+        const active = page.locator(name === "results" ? ".discovery-results" : `[data-${name}]`);
+        await active.waitFor();
+        assert.ok(await active.evaluate(node => node.scrollWidth <= node.clientWidth + 1), name + " " + width);
+        if (name === "results") {
+          await active.evaluate(node => { node.scrollTop = 0; });
+          await active.getByText("1.5 GB total · 3,000 without extension").waitFor();
+        }
+        if (width === 390) await screenshot("discovery-mobile-" + name);
+      }
+    }
+  });
+}
+
+module.exports = { discoveryTests };

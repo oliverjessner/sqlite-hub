@@ -161,7 +161,7 @@ test("sidebar expands insights and workspace children in their requested order",
 
   assert.match(insightsMarkup, /Insights[\s\S]*CHARTS[\s\S]*OVERVIEW/);
   assert.match(workspaceMarkup, /Workspace[\s\S]*DOCUMENTS[\s\S]*BACKUPS/);
-  assert.match(workspaceMarkup, /DOCUMENTS[\s\S]*BACKUPS[\s\S]*TEXT2STRUCT/);
+  assert.match(workspaceMarkup, /DOCUMENTS[\s\S]*BACKUPS[\s\S]*TEXT2STRUCT[\s\S]*DISCOVER/);
   assert.doesNotMatch(workspaceMarkup, /<span>Backups<\/span>/);
 });
 
@@ -210,4 +210,15 @@ test("Tables uses the shared submenu with Browse and Sheets and highlights only 
       assert.equal(link.includes('aria-current="page"'), active);
     }
   }
+});
+
+test("Discover is the current Workspace child on a direct link without an active database", async () => {
+  const { renderSidebar } = await loadSidebarModule();
+  const { parseHash } = await import("../frontend/js/router.js");
+  const route = parseHash("#/discovery");
+  assert.deepEqual(route, { name: "discovery", path: "/discovery", params: {} });
+  const markup = renderSidebar({ route, connections: { active: null, recent: [] } });
+  assert.match(markup, /sidebar-link is-active[^>]*href="#\/discovery"[^>]*data-group="workspace"/);
+  assert.match(markup, /aria-controls="sidebar-sublinks-workspace" aria-expanded="true"/);
+  assert.match(markup, /sidebar-sublink is-active[^>]*href="#\/discovery"[^>]*aria-current="page"[^>]*>\s*DISCOVER/);
 });

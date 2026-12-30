@@ -27,6 +27,11 @@ async function createBrowserSession(t, { withSecondConnection = false, sampleFil
   });
 
   runtime = createRuntime({ appStateDbPath: path.join(root, "state.db") });
+  // Never allow any browser test, including direct route tests, to scan user folders.
+  runtime.services.databaseDiscoveryService.scanLocations = {
+    fixture: { label: "App folders", absolutePath: path.join(root, "apps") },
+    extra: { label: "Extra folders", absolutePath: path.join(root, "extra"), optional: true },
+  };
   const { connectionManager, queryWorker } = runtime.services;
   const sample = sampleFile && connectionManager.createConnection({
     filePath: path.join(root, sampleFile),
@@ -2386,7 +2391,7 @@ test("a direct Sheets startup loads the linked table once without fetching query
   assert.deepEqual(requests.toSorted(), expected.map(path => `GET ${path}`).sort());
 });
 
-test("the landing page shows the active file and opens all database dialogs on a narrow screen", async t => {
+test("the landing page shows the active file and offers database actions on a narrow screen", async t => {
   const { page, editor, sample, root } = await openEditor(t, {
     sampleFile: "projects/customer-reports/annual-finances/archives/sample.db",
   });
@@ -2410,7 +2415,6 @@ test("the landing page shows the active file and opens all database dialogs on a
   for (const [label, action, content] of [
     ["Open Database", '[data-modal="open-connection"]', '[data-form="open-connection"]'],
     ["Create Database", '[data-modal="create-connection"]', '[data-form="create-connection"]'],
-    ["Find Installed Databases", '[data-action="open-database-discovery"]', '[data-location-key="fixture"]'],
   ]) {
     const button = page.locator(`.landing-view button${action}`).filter({ hasText: label });
     await button.scrollIntoViewIfNeeded();
@@ -2423,7 +2427,13 @@ test("the landing page shows the active file and opens all database dialogs on a
     await page.keyboard.press("Escape");
     await heading.waitFor({ state: "detached" });
   }
+  await page.getByRole("button", { name: "Find Installed Databases" }).click();
+  await page.locator('[data-location-key="fixture"]').waitFor();
+  assert.equal(new URL(page.url()).hash, "#/discovery");
+  assert.equal(await modal.locator("dialog").count(), 0);
   assert.deepEqual(discovery, ["GET /api/connections/discovery/locations"]);
+  await page.goBack();
+  await page.locator('[data-action="open-database-discovery"]:focus').waitFor();
 });
 
 test("the landing page reopens the last used file in its saved mode after another file was discovered", async t => {
@@ -3125,3 +3135,5 @@ test("a failed batch shows its statement and request ID, rolls back and lets the
   await page.getByRole("cell", { name: "0", exact: true }).waitFor();
   assert.equal(await alert.count(), 0);
 });
+
+require("./fixtures/discovery-browser.cjs").discoveryTests(createBrowserSession);
