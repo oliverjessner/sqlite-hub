@@ -127,22 +127,56 @@ test('a table selection updates the current entry and Logs return target without
   assert.equal(location.hash, '#/editor');
 });
 
-test("old Documents links redirect to Home on startup and hash changes", async t => {
+test("empty, root and old Documents links open Connections in the same history entry", async t => {
   const { createRouter } = await loadRouterModule();
   const previousWindow = global.window;
   t.after(() => { global.window = previousWindow; });
-  const location = { hash: "#/documents/first" };
+  const location = { hash: "" };
   let change;
   const visits = [];
+  const replacements = [];
   global.window = {
     location,
-    history: { replaceState(_state, _title, hash) { location.hash = hash; } },
+    history: { replaceState(_state, _title, hash) { replacements.push(hash); location.hash = hash; } },
     addEventListener(_event, listener) { change = listener; },
   };
-  createRouter(route => visits.push(route.path)).start();
-  assert.equal(location.hash, "#/");
-  location.hash = "#/documents";
-  await change();
-  assert.equal(location.hash, "#/");
-  assert.deepEqual(visits, ["/", "/"]);
+  const router = createRouter(route => visits.push(route));
+  const connections = { name: "connections", path: "/connections", params: {} };
+  router.start();
+  assert.deepEqual(visits.splice(0), [connections]);
+  assert.deepEqual(replacements.splice(0), ["#/connections"]);
+  for (const hash of ["", "#", "#/", "#/documents/first", "#/documents"]) {
+    location.hash = hash;
+    await change();
+    assert.equal(location.hash, "#/connections");
+    assert.deepEqual(visits.splice(0), [connections]);
+    assert.deepEqual(replacements.splice(0), ["#/connections"]);
+  }
+});
+
+test("direct links keep their destination and Logs defaults back to Connections", async t => {
+  const { createRouter } = await loadRouterModule();
+  const previousWindow = global.window;
+  t.after(() => { global.window = previousWindow; });
+  const location = { hash: "#/logs" };
+  let change;
+  global.window = {
+    location,
+    history: { replaceState() { assert.fail("Unexpected redirect"); } },
+    addEventListener(_event, listener) { change = listener; },
+  };
+  const router = createRouter(route => route.name);
+  assert.equal(router.start(), "logs");
+  router.toggleLogs();
+  assert.equal(location.hash, "#/connections");
+  for (const [hash, name] of [
+    ["#/connections", "connections"], ["#/connections#saved", "connections"],
+    ["#/charts/17", "charts"], ["#/structure/Caf%C3%A9", "structure"],
+    ["#/sheets/books?connection=conn_1", "data"], ["#/editor/results", "editorResults"],
+    ["#/backups", "backups"], ["#/discovery", "discovery"], ["#/unknown", "notFound"],
+  ]) {
+    location.hash = hash;
+    assert.equal(change(), name);
+    assert.equal(location.hash, hash);
+  }
 });

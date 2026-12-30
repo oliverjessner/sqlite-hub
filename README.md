@@ -320,11 +320,17 @@ If a backup restore reports that Browse, Overview, Table Advisor or a backup com
 
 ### Connections
 
+SQLite Hub opens **Connections** at `#/connections`. The app URL without a hash and `#/` take you there directly. Click the **SQLite Hub** logo to return from any view. Bookmarks such as `#/editor` and `#/browse` still open their target views.
+
+On first use, choose **Open Database** for an existing file, **Create Database** for a new file or **Find Installed Databases** to scan local folders. Once you have saved connections, these actions move to the page header.
+
+[![Connections before the first database is added](./frontend/assets/mockups/connections_3_empty_state.webp)](./frontend/assets/mockups/connections_3_empty_state.webp)
+
 [![SQLite Hub connections](./frontend/assets/mockups/connections_1.webp)](./frontend/assets/mockups/connections_1.webp)
 
-Recent connections show file size, modification time, last-opened time and access mode. Select **Edit** to change the path, label, tags or read-only setting. Search by label or path and filter by tag. Removing a connection leaves the database file in place.
+The active database appears first, followed by the most recently used databases. Files added through Discover stay below previously opened files until you open them. Each card shows file size, modification time, last-opened time and access mode. Select **Edit** to change the path, label, tags or read-only setting. Search by label, path or tag and filter by tag. Removing a connection leaves the database file in place.
 
-SQLite Hub shows up to two initials from the label or filename. For example, `customer_data.sqlite3` becomes **CD** and `Analytics.db` becomes **AN**. The connection ID determines the color, so renaming a connection changes its initials and keeps its color. The same initials appear on the start page, in the sidebar and in Quick Picks.
+SQLite Hub shows up to two initials from the label or filename. For example, `customer_data.sqlite3` becomes **CD** and `Analytics.db` becomes **AN**. The connection ID determines the color, so renaming a connection changes its initials and keeps its color. The same initials appear in the sidebar and in Quick Picks.
 
 [![Edit a saved connection with automatic initials, a label and tags](./frontend/assets/mockups/connections_5_edit_connection_modal.webp)](./frontend/assets/mockups/connections_5_edit_connection_modal.webp)
 
@@ -335,7 +341,7 @@ SQLite Hub shows up to two initials from the label or filename. For example, `cu
 
 ### Discover and SQLite Wrapped
 
-Choose **Find Installed Databases** on the start page, then **Start scan**. You can also use **Workspace → Discover** or **Connections**. No active database is required. The default scan covers common app folders on macOS, Windows and Linux. Change the locations to narrow or extend the search.
+Choose **Find Installed Databases** in **Connections** or open **Workspace → Discover**, then select **Start scan**. No active database is required. The default scan covers common app folders on macOS, Windows and Linux. Change the locations to narrow or extend the search.
 
 SQLite Hub checks file headers locally. Each matching main-file path counts once, including extensionless files and already connected databases. Symlinks and SQLite sidecars are excluded. Review private matches, preview a schema on request and confirm a selection to add read-only connections. Filtering and importing leave the totals unchanged.
 

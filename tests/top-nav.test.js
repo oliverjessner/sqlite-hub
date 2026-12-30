@@ -15,10 +15,11 @@ function loadTopNavModule() {
   return topNavModulePromise;
 }
 
-test("top nav exposes logs from the upper-right action row", async () => {
+test("the brand links to Connections and the top nav exposes logs from the upper-right action row", async () => {
   const { renderTopNav } = await loadTopNavModule();
   const markup = renderTopNav();
 
+  assert.match(markup, /class="top-nav-brand" href="#\/connections">SQLite Hub<\/a>/);
   assert.match(markup, /data-action="toggle-logs"/);
   assert.match(markup, /aria-label="Logs"/);
   assert.match(markup, />receipt_long<\/span>/);

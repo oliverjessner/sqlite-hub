@@ -329,12 +329,15 @@ class ConnectionManager extends EventEmitter {
   listRecentConnections() {
     const activeId = this.current?.id ?? this.appStateStore.getActiveConnectionId();
     const recent = this.appStateStore.getRecentConnections();
-    const lastOpenedId = this.appStateStore.getOpenedConnectionIds().find(id => recent.some(item => item.id === id));
+    // Discovery also sets lastOpenedAt. Prefer successful opens and keep the
+    // registry's timestamp order for imported files and older installations.
+    const opened = this.appStateStore.getOpenedConnectionIds();
+    const rank = new Map(opened.map((id, index) => [id, index]));
+    recent.sort((a, b) => (rank.get(a.id) ?? opened.length) - (rank.get(b.id) ?? opened.length));
 
     return recent.map((connection) => ({
       ...connection,
       isActive: connection.id === activeId,
-      isLastOpened: connection.id === lastOpenedId,
     }));
   }
 

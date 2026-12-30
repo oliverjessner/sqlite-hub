@@ -1,5 +1,23 @@
 export const MAX_CONNECTION_TAG_NAME_LENGTH = 40;
 
+export function getOrderedConnections(recent = [], active, file) {
+    if (!active) {
+        return recent;
+    }
+
+    // The server tracks actual usage separately from import timestamps.
+    const saved = recent.find(connection => connection.id === active.id);
+    return [
+        {
+            ...saved,
+            ...active,
+            sizeBytes: file?.sizeBytes ?? active.sizeBytes ?? saved?.sizeBytes,
+            lastModifiedAt: file?.lastModifiedAt ?? active.lastModifiedAt ?? saved?.lastModifiedAt,
+        },
+        ...recent.filter(connection => connection.id !== active.id),
+    ];
+}
+
 export function normalizeConnectionSearchQuery(query) {
     return String(query ?? '').trim().toLowerCase();
 }

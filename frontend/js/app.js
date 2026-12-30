@@ -241,7 +241,6 @@ import { renderConnectionsView } from './views/connections.js';
 import { browsePagination, buildDataSidebarSignature, renderDataRowEditorPanel, renderDataView } from './views/data.js';
 import { describeTableCount } from './components/tableScope.js';
 import { renderEditorView } from './views/editor.js';
-import { renderLandingView } from './views/landing.js';
 import { renderLogsView, renderLogTable } from './views/logs.js';
 import { renderMediaTaggingView } from './views/mediaTagging.js';
 import { renderOverviewView } from './views/overview.js';
@@ -1288,7 +1287,7 @@ function readFileAsText(file) {
 function renderNotFoundView() {
     return {
         main: `
-      <section class="landing-view machined-grid px-6">
+      <section class="machined-grid relative flex min-h-full items-center justify-center overflow-hidden p-6">
         <div class="text-center z-10">
           <p class="font-mono text-[10px] uppercase tracking-[0.3em] text-primary-container/40">
             ROUTE_LOST // HASH_NOT_RECOGNIZED
@@ -1299,10 +1298,10 @@ function renderNotFoundView() {
           <button
             class="standard-button mt-8 px-6 font-body text-sm"
             data-action="navigate"
-            data-to="/"
+            data-to="/connections"
             type="button"
           >
-            Return_Home
+            Connections
           </button>
         </div>
       </section>
@@ -1313,8 +1312,6 @@ function renderNotFoundView() {
 
 function resolveView(state) {
     switch (state.route.name) {
-        case 'landing':
-            return renderLandingView(state);
         case 'connections':
             return renderConnectionsView(state);
         case 'backups':
@@ -1829,6 +1826,9 @@ function renderApp(state, change) {
             document.activeElement?.closest('[data-advisor-controls]') ? document.activeElement : null;
         const overviewFocus = previousRouteName === 'overview' && state.route.name === 'overview' &&
             shellRefs.view.contains(document.activeElement) ? document.activeElement : null;
+        // The registry refresh can replace the Discover button again after navigating back.
+        const focusDiscover = state.route.name === 'connections' &&
+            (previousRouteName === 'discovery' || document.activeElement?.matches('[data-action="open-database-discovery"]'));
         if (virtualResults) {
             const position = virtualResults.destroy();
             resultPosition = state.editor.result ? position : null;
@@ -1838,7 +1838,7 @@ function renderApp(state, change) {
         unmountDiscovery = null;
         replaceChildrenFromRenderedMarkup(shellRefs.view, main);
         if (state.route.name === 'discovery') unmountDiscovery = mountDiscovery(shellRefs.view);
-        if (previousRouteName === 'discovery' && ['landing', 'connections'].includes(state.route.name)) {
+        if (focusDiscover) {
             shellRefs.view.querySelector('[data-action="open-database-discovery"]')?.focus({ preventScroll: true });
         }
         if (advisorFocus) {
@@ -2639,7 +2639,7 @@ async function handleAction(actionNode) {
             toggleSidebarGroup(actionNode);
             return;
         case 'navigate':
-            router.navigate(actionNode.dataset.to ?? '/');
+            router.navigate(actionNode.dataset.to ?? '/connections');
             return;
         case 'select-data-table':
             if (await selectDataTable(actionNode.dataset.dataTableName) && document.activeElement === document.body) {

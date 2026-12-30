@@ -1804,15 +1804,17 @@ test("Table Designer isolates drafts per database and discards only after confir
   assert.equal(await page.locator('[data-field="fillImportedRows"]').isDisabled(), true);
 });
 
-test("old Documents links open Home and removed API routes return 404", async t => {
+test("old Documents links open Connections and removed API routes return 404", async t => {
   const { page, url, sample, services } = await createBrowserSession(t);
   const requests = [];
   page.on("request", request => {
     if (new URL(request.url()).pathname.includes("/documents")) requests.push(request.url());
   });
-  await page.goto(url + "/#/documents/old-id");
-  await page.locator(".landing-view").waitFor();
-  assert.equal(page.url(), url + "/#/");
+  for (const hash of ["#/documents/old-id", "#/documents"]) {
+    await page.goto(url + "/" + hash);
+    await page.waitForURL(url + "/#/connections");
+    await page.locator(".connection-card.is-active").waitFor();
+  }
   assert.deepEqual(requests, []);
   assert.equal(await page.locator('a[href^="#/documents"]').count(), 0);
 
@@ -2175,8 +2177,24 @@ test("leaving Charts during the first script request never paints or publishes a
   assert.deepEqual(publications, []);
 });
 
-test("a fresh landing page without a database makes only four API calls on startup and reload", async t => {
+async function checkMobileConnectionActions(page, container) {
+  const { width, height } = page.viewportSize();
+  for (const [label, selector] of [
+    ["Open Database", '[data-modal="open-connection"]'],
+    ["Create Database", '[data-modal="create-connection"]'],
+    ["Find Installed Databases", '[data-action="open-database-discovery"]'],
+  ]) {
+    assert.equal(await page.locator(selector).count(), 1, label);
+    const button = page.locator(container).getByRole("button", { name: label, exact: true });
+    const box = await button.boundingBox();
+    assert.ok(box && box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= height,
+      `${label} is outside the viewport: ${JSON.stringify(box)}`);
+  }
+}
+
+test("startup and reload show empty Connections with only four API calls and one set of actions", async t => {
   const { page, url } = await createBrowserSession(t, { sampleFile: null });
+  await page.setViewportSize({ width: 390, height: 844 });
   const requests = trackStartupRequests(page);
   for (const navigate of [() => page.goto(`${url}/`), () => page.reload()]) {
     requests.length = 0;
@@ -2186,9 +2204,10 @@ test("a fresh landing page without a database makes only four API calls on start
       await response.finished();
     });
     await Promise.all([...responses, navigate()]);
-    await page.waitForURL(`${url}/#/`);
-    await page.locator(".landing-view").getByText(/Open a local SQLite file/).waitFor();
-    assert.equal(await page.locator("[data-landing-database]").count(), 0);
+    await page.locator(".connections-empty").waitFor();
+    assert.equal(page.url(), url + "/#/connections");
+    assert.equal(await page.locator(".connection-card").count(), 0);
+    await checkMobileConnectionActions(page, ".connections-empty");
     assert.deepEqual(requests.toSorted(), startupPaths.map(path => `GET ${path}`));
   }
 });
@@ -2205,9 +2224,16 @@ test("a direct Sheets startup loads the linked table once without fetching query
   assert.deepEqual(requests.toSorted(), expected.map(path => `GET ${path}`).sort());
 });
 
-test("the landing page shows the active file and offers database actions on a narrow screen", async t => {
-  const { page, editor, sample, root } = await openEditor(t, {
+async function waitForNotesOverview(page) {
+  // The URL changes before the server has finished reading the selected file.
+  await page.locator("[data-top-tables] tbody tr").filter({ hasText: "notes" }).waitFor();
+  assert.equal(new URL(page.url()).hash, "#/overview");
+}
+
+test("the logo opens Connections with the active file first and accessible actions on a narrow screen", async t => {
+  const { page, editor, sample, other, root } = await openEditor(t, {
     sampleFile: "projects/customer-reports/annual-finances/archives/sample.db",
+    withSecondConnection: true,
   });
   const discovery = [];
   await page.route("**/api/connections/discovery/**", route => {
@@ -2219,22 +2245,21 @@ test("the landing page shows the active file and offers database actions on a na
   });
   await editor.waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.locator('.top-nav-brand[href="#/"]').click();
-  const active = page.locator('[data-landing-database="active"]');
-  await active.getByText(sample.path, { exact: true }).waitFor();
+  await page.locator('.top-nav-brand[href="#/connections"]').click();
+  const active = page.locator(".connection-card.is-active");
+  await active.getByTitle(sample.path, { exact: true }).waitFor();
+  assert.equal(new URL(page.url()).hash, "#/connections");
+  assert.deepEqual(await connectionCardIds(page), [sample.id, other.id]);
   assert.match(await active.innerText(), /read[\s\/_&-]+write/i);
+  await checkMobileConnectionActions(page, ".connections-header");
 
   const modal = page.locator("#modal-root");
   const heading = modal.locator("h2");
-  for (const [label, action, content] of [
-    ["Open Database", '[data-modal="open-connection"]', '[data-form="open-connection"]'],
-    ["Create Database", '[data-modal="create-connection"]', '[data-form="create-connection"]'],
+  for (const [label, content] of [
+    ["Open Database", '[data-form="open-connection"]'],
+    ["Create Database", '[data-form="create-connection"]'],
   ]) {
-    const button = page.locator(`.landing-view button${action}`).filter({ hasText: label });
-    await button.scrollIntoViewIfNeeded();
-    const box = await button.boundingBox();
-    assert.ok(box && box.x >= 0 && box.x + box.width <= page.viewportSize().width, label);
-    await button.click();
+    await page.getByRole("button", { name: label, exact: true }).click();
     await modal.locator(content).waitFor({ state: "attached" });
     await heading.waitFor();
     assert.equal((await heading.textContent()).trim(), label);
@@ -2248,26 +2273,42 @@ test("the landing page shows the active file and offers database actions on a na
   assert.deepEqual(discovery, ["GET /api/connections/discovery/locations"]);
   await page.goBack();
   await page.locator('[data-action="open-database-discovery"]:focus').waitFor();
+  await active.getByRole("button", { name: "Open Overview" }).click();
+  await waitForNotesOverview(page);
 });
 
-test("the landing page reopens the last used file in its saved mode after another file was discovered", async t => {
-  const { page, editor, sample, other, connectionManager } = await openEditor(t, { withSecondConnection: true });
-  await editor.waitFor();
+function connectionCardIds(page) {
+  return page.locator('.connection-card [data-action="select-connection"]').evaluateAll(
+    buttons => buttons.map(button => button.dataset.connectionId)
+  );
+}
+
+test("the root hash lists last used files before discovered files and reopens in the saved mode", async t => {
+  const { page, url, root, sample, other, connectionManager } = await createBrowserSession(t, { withSecondConnection: true });
+  // Discovery writes a newer timestamp without actually opening the database.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() - 2000 });
+  const previous = connectionManager.createConnection({ filePath: path.join(root, "previous.db") });
+  t.mock.timers.tick(1000);
   connectionManager.openConnection({ filePath: sample.path, readOnly: true });
   connectionManager.selectActiveConnection(other.id);
   connectionManager.removeRecentConnection(other.id);
+  t.mock.timers.tick(1000);
   connectionManager.rememberConnection({ filePath: other.path, makeActive: false, readOnly: true });
+  t.mock.timers.reset();
   assert.equal(connectionManager.getActiveConnection(), null);
 
-  await page.locator('.top-nav-brand[href="#/"]').click();
-  const recent = page.locator('[data-landing-database="last-opened"]');
-  await recent.getByText(sample.path, { exact: true }).waitFor();
-  assert.match(await recent.innerText(), /read-only/i);
+  await page.goto(url + "/#/");
+  const recent = page.locator(".connection-card").first();
+  await recent.waitFor();
+  assert.equal(page.url(), url + "/#/connections");
+  assert.equal(await page.locator(".connection-card.is-active").count(), 0);
+  assert.deepEqual(await connectionCardIds(page), [sample.id, previous.id, other.id]);
+  assert.match(await recent.innerText(), /read[ _-]only/i);
   await Promise.all([
     waitForSuccessfulPost(page, "/api/connections/select-active"),
-    recent.getByRole("button", { name: "Reopen" }).click(),
+    recent.getByRole("button", { name: "Set Active" }).click(),
   ]);
-  await page.waitForURL("**/#/overview");
+  await waitForNotesOverview(page);
   assert.equal(connectionManager.getActiveConnection().id, sample.id);
   assert.equal(connectionManager.getActiveDatabase().readonly, true);
 });
@@ -2326,10 +2367,16 @@ test("connection avatars follow label edits, tags and filters without changing c
   await page.locator(".connection-card:not(.is-active)").waitFor({ state: "detached" });
   await checkAvatar(card, "PD", 40);
 
-  await page.goto(url + "/#/");
   await page.reload();
-  await checkAvatar(page.locator('[data-landing-database="active"]'), "PD", 56);
-  assert.equal(await page.locator(`.landing-view [data-connection-id="${other.id}"] .connection-avatar`).textContent(), "OT");
+  await checkAvatar(card, "PD", 40);
+  assert.deepEqual(await connectionCardIds(page), [sample.id, other.id]);
+  const search = page.locator("[data-connections-search-input]");
+  await search.fill("other.db");
+  assert.deepEqual(await connectionCardIds(page), [other.id]);
+  assert.equal(await page.locator(".connection-card .connection-avatar").textContent(), "OT");
+  await search.fill("research");
+  assert.deepEqual(await connectionCardIds(page), [sample.id]);
+  await checkAvatar(card, "PD", 40);
 });
 
 test("Open Database contains keyboard focus and restores the Connections trigger on Cancel and Escape", async t => {
@@ -2409,7 +2456,7 @@ test("Open Database keeps the label and read-only choice when retrying a missing
   assert.equal(await form.locator("#open-database-path-error").count(), 0);
   const [opened] = await Promise.all([waitForSuccessfulPost(page, "/api/connections/open"), submit.click()]);
   assert.deepEqual(opened.request().postDataJSON(), { path: other.path, label: name, readOnly: true });
-  await page.waitForURL("**/#/overview");
+  await waitForNotesOverview(page);
   await form.waitFor({ state: "detached" });
   const active = connectionManager.getActiveConnection();
   assert.equal(active.id, other.id);

@@ -1,6 +1,6 @@
 # Find Installed Databases and SQLite Wrapped
 
-On the start page choose **Find Installed Databases**, then **Start scan**. The same workspace opens from **Connections**, **Workspace → Discover** or `#/discovery`. You can start with an empty registry. Opening the page only loads the available locations.
+On **Connections**, choose **Find Installed Databases**, then **Start scan**. The same workspace opens from **Workspace → Discover** or `#/discovery`. You can start with an empty registry. Opening the page only loads the available locations.
 
 **SQLite Wrapped** summarizes the folders you chose at the time of the scan. Use it to answer questions like “How many SQLite files in my app folders have no extension?” The scan covers only those folders and the entries your account can read.
 
