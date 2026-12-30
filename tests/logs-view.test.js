@@ -72,13 +72,20 @@ test("logs view renders top-right route content with useful filters", async () =
   assert.match(rendered.main, /data-logs-meta="visible"/);
   assert.match(rendered.main, /data-form="logs-search"/);
   assert.match(rendered.main, /data-bind="logs-search"/);
-  assert.match(rendered.main, /charts-height-toggle/);
-  assert.match(rendered.main, /standard-button charts-height-toggle__button/);
-  assert.match(rendered.main, /data-action="set-log-filter"/);
-  assert.match(rendered.main, /data-field="actor"/);
-  assert.match(rendered.main, /data-value="mcp"/);
-  assert.match(rendered.main, /Executed By/);
-  assert.match(rendered.main, /min-w-0 xl:col-span-2/);
+  assert.match(rendered.main, /<h1>Logs<\/h1>/);
+  assert.match(rendered.main, /data-logs-meta="matched" title="1">1<\/span> event\b/);
+  assert.match(rendered.main, /data-logs-meta="scope" title="Database One"/);
+  assert.match(rendered.main, /data-bind="log-filter" data-field="range"/);
+  assert.match(rendered.main, /data-bind="log-filter" data-field="status"/);
+  assert.match(rendered.main, /aria-expanded="false" aria-controls="extra-log-filters"/);
+  assert.match(rendered.main, /id="extra-log-filters" hidden/);
+  assert.match(rendered.main, /data-field="kind"/);
+  assert.match(rendered.main, /data-field="actor"[\s\S]*value="cli" selected>CLI/);
+  assert.match(rendered.main, /value="mcp"\s*>MCP/);
+  assert.match(rendered.main, /data-active-log-filters>Executed by: CLI/);
+  assert.match(rendered.main, /data-action="reset-log-filters"/);
+  assert.match(rendered.main, /data-bind="group-log-errors"\s*>/);
+  assert.match(rendered.main, /<th scope="col">Executed by<\/th>/);
   assert.match(rendered.main, /data-field="queryType"/);
   assert.doesNotMatch(rendered.main, /data-field="destructive"/);
   assert.doesNotMatch(rendered.main, /data-field="databaseScope"/);
@@ -91,4 +98,50 @@ test("logs view renders top-right route content with useful filters", async () =
   assert.match(rendered.main, /Company List/);
   assert.match(rendered.main, /SELECT \* FROM companies/);
   assert.equal(rendered.panel, "");
+});
+
+test("log groups keep snapshot order, escape the summary and reveal every request", async () => {
+  const { renderLogTable } = await loadLogsViewModule();
+  const error = {
+    kind: "access", source: "mcp", status: "error", action: "mcp.request.error",
+    errorMessage: "Unsupported <method>", targetName: "server/<discover>",
+  };
+  const items = [
+    { ...error, id: "access:3", occurredAt: "2026-07-14T14:34:12Z", metadata: { requestId: 3 } },
+    { id: "access:2", status: "success", action: "notes.view" },
+    { ...error, id: "access:1", occurredAt: "2026-07-14T14:21:09Z", metadata: { requestId: 1 }, durationMs: 42 },
+  ];
+  assert.doesNotMatch(renderLogTable({ items }), /toggle-log-group/);
+  const grouped = renderLogTable({ items, groupErrors: true });
+  assert.match(grouped, /data-group-id="access:3"\s+aria-expanded="false"/);
+  assert.match(grouped, /2 events[\s\S]*Unsupported &lt;method&gt;[\s\S]*server\/&lt;discover&gt;[\s\S]*notes.view/);
+  assert.doesNotMatch(grouped, /<method>|<discover>|Request \d/);
+  const times = new Intl.DateTimeFormat("en-GB", { dateStyle: "short", timeStyle: "medium" });
+  assert.ok(grouped.includes(times.formatRange(Date.parse(items[2].occurredAt), Date.parse(items[0].occurredAt))));
+  const open = renderLogTable({ items, groupErrors: true, expandedGroups: new Set(["access:3"]) });
+  assert.match(open, /aria-expanded="true"[\s\S]*Request 3[\s\S]*Request 1[\s\S]*notes.view/);
+  assert.equal(open.match(/Request \d/g).length, 2);
+});
+
+test("grouping keeps distinct errors, successes and missing error messages separate", async () => {
+  const { renderLogTable } = await loadLogsViewModule();
+  const error = {
+    id: "query:1", kind: "query", databaseKey: "one", source: "query_history",
+    executedBy: "cli", action: "query.execute", rawSql: "SELECT * FROM books",
+    status: "error", errorMessage: "Database is locked",
+  };
+  for (const change of [
+    { databaseKey: "two" }, { executedBy: "user" }, { source: "api" }, { targetName: "books" },
+    { action: "query.cancel" }, { rawSql: "SELECT * FROM users" }, { errorMessage: "Timeout" },
+    { metadata: { method: "tools/call" } }, { metadata: { path: "/other" } },
+  ]) {
+    const items = [error, { ...error, ...change, id: "query:2" }];
+    assert.doesNotMatch(renderLogTable({ items, groupErrors: true }), /toggle-log-group/);
+  }
+  for (const change of [{ status: "success" }, { errorMessage: null }]) {
+    const items = [1, 2].map(id => ({ ...error, ...change, id: String(id) }));
+    assert.doesNotMatch(renderLogTable({ items, groupErrors: true }), /toggle-log-group/);
+  }
+  const items = [error, { ...error, id: "query:2" }];
+  assert.match(renderLogTable({ items, groupErrors: true }), /Time unavailable/);
 });

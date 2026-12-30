@@ -69,10 +69,11 @@ test("Load More keeps a log snapshot until the filters are applied again", async
   const names = Array.from({ length: 85 }, (_, i) => `Note ${i + 1}`);
   for (const name of names) record(name);
 
-  async function clickAndRead(selector) {
+  async function requestLogs(selector, option) {
+    const control = page.locator(selector);
     const [response] = await Promise.all([
       page.waitForResponse(r => new URL(r.url()).pathname === "/api/logs"),
-      page.locator(selector).click(),
+      option ? control.selectOption(option) : control.click(),
     ]);
     assert.equal(response.status(), 200);
     const params = new URL(response.url()).searchParams;
@@ -83,14 +84,14 @@ test("Load More keeps a log snapshot until the filters are applied again", async
   await page.goto(url + "/#/logs");
   const more = '[data-action="load-more-logs"]';
   await page.locator(more).waitFor();
-  const first = await clickAndRead('[data-action="set-log-filter"][data-field="range"][data-value="1h"]');
+  const first = await requestLogs('select[data-field="range"]', "1h");
   assert.ok(first.metadata.snapshot && first.metadata.from && first.metadata.to);
   assert.equal(first.params.has("snapshot"), false);
   await page.locator('[data-logs-meta="visible"][title="80"]').waitFor();
 
   // The new entry sorts first and is inside the original time window.
   record("New arrival", time + 60_000);
-  const next = await clickAndRead(more);
+  const next = await requestLogs(more);
   for (const key of ["snapshot", "from", "to"]) assert.equal(next.params.get(key), first.metadata[key]);
   assert.equal(next.params.get("offset"), "80");
   await page.locator('[data-logs-meta="visible"][title="85"]').waitFor();
@@ -99,7 +100,7 @@ test("Load More keeps a log snapshot until the filters are applied again", async
   assert.deepEqual((await targets.allTextContents()).map(text => text.trim()).sort(), names.sort());
   assert.equal(await page.locator(more).count(), 0);
 
-  const fresh = await clickAndRead('[data-form="logs-search"] button[type="submit"]');
+  const fresh = await requestLogs('[data-form="logs-search"] button[type="submit"]');
   for (const key of ["snapshot", "from", "to"]) assert.equal(fresh.params.has(key), false);
   assert.equal(fresh.params.get("offset"), "0");
   await page.locator('[data-logs-meta="matched"][title="86"]').waitFor();
@@ -110,16 +111,91 @@ test("Load More keeps a log snapshot until the filters are applied again", async
     databaseKey: sample.id, rawSql: "SELECT 42", status: "success",
     executedAt: new Date(time + 90_000).toISOString(),
   });
-  await clickAndRead('[data-form="logs-search"] button[type="submit"]');
+  await requestLogs('[data-form="logs-search"] button[type="submit"]');
   await page.locator('[data-logs-meta="matched"][title="87"]').waitFor();
   services.appStateStore.deleteQueryHistoryItem(historyId, sample.id);
-  await clickAndRead(more);
+  await requestLogs(more);
   await page.locator('[data-logs-meta="matched"][title="86"]').waitFor();
   assert.equal(await targets.count(), 80);
   assert.equal((await targets.first().textContent()).trim(), "New arrival");
-  await clickAndRead(more);
+  await requestLogs(more);
   await page.locator('[data-logs-meta="visible"][title="86"]').waitFor();
   assert.deepEqual((await targets.allTextContents()).map(text => text.trim()).sort(), [...names, "New arrival"].sort());
+});
+
+test("Logs keep active filters visible and group repeated errors locally across pages", async t => {
+  const { page, url, sample, services } = await createBrowserSession(t);
+  const store = services.appStateStore;
+  const time = Date.now() - 300_000;
+  for (let requestId = 1; requestId <= 82; requestId++) {
+    store.recordAccessLog({
+      databaseKey: sample.id, source: "mcp", action: "mcp.request.error", targetName: "notes",
+      status: "error", errorMessage: "Database is locked", startedAt: new Date(time + requestId * 1000).toISOString(),
+      metadata: { method: "tools/call", toolName: "read_table", requestId },
+    });
+  }
+  store.recordAccessLog({ databaseKey: sample.id, source: "user", action: "notes.view", status: "success" });
+  const requests = [];
+  page.on("request", request => {
+    if (new URL(request.url()).pathname === "/api/logs") requests.push(request);
+  });
+  await page.goto(url + "/#/logs");
+  await page.locator('[data-logs-meta="matched"][title="83"]').waitFor();
+  const toggle = page.locator('[data-action="toggle-log-filters"]');
+  const actor = page.locator('select[data-field="actor"]');
+  const summary = page.locator("[data-active-log-filters]").filter({ hasText: /Executed by: MCP/i });
+  assert.equal(await actor.isVisible(), false);
+  await toggle.click();
+  assert.ok(await page.locator('select[data-field="kind"]').isVisible());
+  assert.ok(await page.locator('select[data-field="queryType"]').isVisible());
+  await actor.selectOption("mcp");
+  await page.locator('[data-logs-meta="matched"][title="82"]').waitFor();
+  await toggle.click();
+  assert.equal(await actor.isVisible(), false);
+  await summary.waitFor();
+  const response = await requests.at(-1).response();
+  const { metadata } = await response.json();
+  assert.ok(metadata.snapshot);
+
+  const grouping = page.locator('input[data-bind="group-log-errors"]');
+  const group = page.locator('[data-action="toggle-log-group"]');
+  const rows = page.locator("[data-logs-table] tbody tr");
+  assert.equal(await grouping.isChecked(), false);
+  assert.equal(await rows.count(), 80);
+  await grouping.check();
+  await group.filter({ hasText: "80 events" }).waitFor();
+  assert.equal(await rows.count(), 1);
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 320, height: 568 });
+  const list = page.locator("[data-logs-table-scroll]");
+  assert.ok(await list.evaluate(node => node.scrollWidth <= node.clientWidth));
+  assert.ok(await group.isVisible());
+  assert.ok(await list.locator(".logs-group-time").evaluate(node => node.scrollWidth <= node.clientWidth));
+  await page.setViewportSize(viewport);
+  await group.press("Enter");
+  assert.equal(await group.getAttribute("aria-expanded"), "true");
+  assert.ok(await group.evaluate(button => button === document.activeElement));
+  assert.equal(await rows.count(), 81);
+  assert.equal(requests.length, 2);
+
+  await page.locator('[data-action="load-more-logs"]').click();
+  await group.filter({ hasText: "82 events" }).waitFor();
+  assert.equal(requests.length, 3);
+  const params = new URL(requests.at(-1).url()).searchParams;
+  assert.equal(params.get("actor"), "mcp");
+  assert.equal(params.get("snapshot"), metadata.snapshot);
+  assert.equal(params.get("offset"), "80");
+  assert.equal(await group.getAttribute("aria-expanded"), "true");
+  assert.equal(await rows.count(), 83);
+  assert.match(await rows.last().innerText(), /Request 1\b/i);
+
+  const search = page.locator('[data-bind="logs-search"]');
+  await search.fill("pending search");
+  await page.locator('[data-action="reset-log-filters"]').click();
+  await page.locator('[data-logs-meta="matched"][title="83"]').waitFor();
+  assert.equal(await search.inputValue(), "");
+  assert.ok(await grouping.isChecked());
+  assert.equal(await summary.isVisible(), false);
 });
 
 test("backup comparison cancels a locked reader, restores focus and can be reopened", async t => {

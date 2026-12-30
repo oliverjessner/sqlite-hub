@@ -113,6 +113,10 @@ import {
     selectStructureEntry,
     setConnectionSearchQuery,
     setLogFilter,
+    resetLogFilters,
+    toggleLogFilters,
+    setLogGrouping,
+    toggleLogGroup,
     setLogSearchInput,
     applyLogSearch,
     setTableDesignerSearchQuery,
@@ -225,7 +229,7 @@ import { renderConnectionsView } from './views/connections.js';
 import { browsePagination, buildDataSidebarSignature, renderDataRowEditorPanel, renderDataView } from './views/data.js';
 import { describeTableCount } from './components/tableScope.js';
 import { renderEditorView } from './views/editor.js';
-import { renderLogsView, renderLogTable } from './views/logs.js';
+import { renderLogsView } from './views/logs.js';
 import { renderOverviewView } from './views/overview.js';
 import { renderSettingsView } from './views/settings.js';
 import { renderStructureView } from './views/structure.js';
@@ -1038,85 +1042,29 @@ function getLogsActiveDatabaseId(state) {
     return String(state.connections?.active?.id ?? state.logs?.metadata?.activeDatabase?.id ?? '');
 }
 
-function syncLogsFilterControls(state) {
-    const filters = state.logs?.filters ?? {};
+function patchLogsTableUi(state, main) {
+    const view = shellRefs.view.querySelector('[data-logs-view]');
+    if (!view || view.dataset.logsActiveDatabaseId !== getLogsActiveDatabaseId(state)) return false;
 
-    for (const button of shellRefs.view.querySelectorAll('[data-action="set-log-filter"][data-field][data-value]')) {
-        if (!(button instanceof HTMLElement)) {
-            continue;
-        }
+    const scroll = view.querySelector('[data-logs-table-scroll]');
+    const controls = view.querySelector('[data-logs-controls]');
+    const active = view.contains(document.activeElement) ? document.activeElement : null;
+    const top = scroll?.scrollTop ?? 0;
+    const left = scroll?.scrollLeft ?? 0;
+    const controlsTop = controls.scrollTop;
 
-        const field = button.dataset.field;
-        const value = button.dataset.value;
-        const active = String(filters[field] ?? '') === String(value ?? '');
-
-        button.classList.toggle('is-active', active);
-        button.setAttribute('aria-pressed', active ? 'true' : 'false');
+    // Reuse the already rendered markup so counts, filters and groups describe the same page.
+    replaceChildrenFromRenderedMarkup(shellRefs.view, main);
+    const next = shellRefs.view.querySelector('[data-logs-table-scroll]');
+    if (next && scroll) {
+        next.scrollTop = top;
+        next.scrollLeft = left;
     }
-}
-
-function syncLogsMetaStrip(state) {
-    const logs = state.logs ?? {};
-    const values = {
-        visible: formatNumber((logs.items ?? []).length),
-        matched: formatNumber(logs.total ?? 0),
-        scope: logs.metadata?.activeDatabase?.label ?? 'Active Database',
-    };
-
-    for (const [key, value] of Object.entries(values)) {
-        const node = shellRefs.view.querySelector(`[data-logs-meta="${key}"]`);
-
-        if (node instanceof HTMLElement) {
-            node.textContent = value;
-            node.title = value;
-        }
+    shellRefs.view.querySelector('[data-logs-controls]').scrollTop = controlsTop;
+    if (active) {
+        const target = findControl(shellRefs.view, active);
+        (target ?? next)?.focus({ preventScroll: true });
     }
-}
-
-function patchLogsTableUi(state) {
-    const logsView = shellRefs.view.querySelector('[data-logs-view]');
-
-    if (!(logsView instanceof HTMLElement)) {
-        return false;
-    }
-
-    const activeDatabaseId = getLogsActiveDatabaseId(state);
-
-    if (String(logsView.dataset.logsActiveDatabaseId ?? '') !== activeDatabaseId) {
-        return false;
-    }
-
-    const currentTable = logsView.querySelector('[data-logs-table]');
-
-    if (!(currentTable instanceof HTMLElement)) {
-        return false;
-    }
-
-    const currentScrollNode = currentTable.querySelector('[data-logs-table-scroll]');
-    const scrollState =
-        currentScrollNode instanceof HTMLElement
-            ? {
-                  left: currentScrollNode.scrollLeft,
-                  top: currentScrollNode.scrollTop,
-              }
-            : null;
-    const patched = replaceElementFromRenderedMarkup(currentTable, renderLogTable(state.logs ?? {}));
-
-    if (!patched) {
-        return false;
-    }
-
-    if (scrollState) {
-        const nextScrollNode = logsView.querySelector('[data-logs-table-scroll]');
-
-        if (nextScrollNode instanceof HTMLElement) {
-            nextScrollNode.scrollLeft = scrollState.left;
-            nextScrollNode.scrollTop = scrollState.top;
-        }
-    }
-
-    syncLogsFilterControls(state);
-    syncLogsMetaStrip(state);
     return true;
 }
 
@@ -1618,7 +1566,7 @@ function renderApp(state, change) {
     }
 
     if (!mainPatched && canPatchLogsMain) {
-        mainPatched = patchLogsTableUi(state);
+        mainPatched = patchLogsTableUi(state, main);
     }
 
     if (mainChanged) {
@@ -2481,8 +2429,14 @@ async function handleAction(actionNode) {
         case 'refresh-logs':
             await refreshLogs();
             return;
-        case 'set-log-filter':
-            await setLogFilter(actionNode.dataset.field, actionNode.dataset.value);
+        case 'toggle-log-filters':
+            toggleLogFilters();
+            return;
+        case 'reset-log-filters':
+            await resetLogFilters();
+            return;
+        case 'toggle-log-group':
+            toggleLogGroup(actionNode.dataset.groupId);
             return;
         case 'load-more-logs':
             await loadMoreLogs();
@@ -3781,6 +3735,16 @@ document.addEventListener('change', event => {
     const bindNode = event.target.closest('[data-bind]');
 
     if (!bindNode) {
+        return;
+    }
+
+    if (bindNode.dataset.bind === 'log-filter') {
+        void setLogFilter(bindNode.dataset.field, bindNode.value);
+        return;
+    }
+
+    if (bindNode.dataset.bind === 'group-log-errors') {
+        setLogGrouping(bindNode.checked);
         return;
     }
 

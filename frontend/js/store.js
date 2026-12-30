@@ -382,9 +382,12 @@ function normalizeLogFilters(filters = {}) {
     };
 }
 
-function createLogsState(filters = normalizeLogFilters()) {
+function createLogsState(filters = normalizeLogFilters(), { moreFiltersOpen = false, groupErrors = false } = {}) {
     return {
         items: [],
+        moreFiltersOpen,
+        groupErrors,
+        expandedGroups: new Set(),
         total: 0,
         limit: LOG_PAGE_SIZE,
         offset: 0,
@@ -1567,7 +1570,7 @@ async function loadLogs(options = {}) {
     }
 
     // A refresh or filter change replaces the page, invalidating pending responses.
-    if (!append) state.logs = createLogsState(state.logs.filters);
+    if (!append) state.logs = createLogsState(state.logs.filters, state.logs);
     const logs = state.logs;
     const connectionId = state.connections.active?.id;
     const { snapshot, from, to } = logs.metadata ?? {};
@@ -1670,6 +1673,28 @@ export function setSettingsSection(section) {
 
     state.settings.section = normalizedSection;
     emitChange();
+}
+
+export function toggleLogFilters() {
+    state.logs.moreFiltersOpen = !state.logs.moreFiltersOpen;
+    emitChange();
+}
+
+export function setLogGrouping(enabled) {
+    state.logs.groupErrors = enabled;
+    state.logs.expandedGroups.clear();
+    emitChange();
+}
+
+export function toggleLogGroup(id) {
+    const expanded = state.logs.expandedGroups;
+    if (!expanded.delete(id)) expanded.add(id);
+    emitChange();
+}
+
+export async function resetLogFilters() {
+    state.logs.filters = normalizeLogFilters();
+    await loadLogs();
 }
 
 export async function setLogFilter(field, value) {
