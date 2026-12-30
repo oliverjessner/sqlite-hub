@@ -96,7 +96,6 @@ const TYPE_GENERATION_TARGETS = new Set(['typescript', 'rust', 'kotlin', 'swift'
 const TYPE_GENERATION_NAMING = new Set(['preserve', 'camel', 'pascal', 'snake']);
 const TYPE_GENERATION_NULLABLE = new Set(['native', 'optional']);
 const TYPE_GENERATION_JSON_TYPES = new Set(['unknown', 'record', 'json-value']);
-const EDITOR_RESULT_TABS = new Set(['results', 'performance', 'messages']);
 const COPY_COLUMN_MODES = new Set(['column', 'column-with-header', 'first-10', 'markdown-todo']);
 const TEXT_EXPORT_FORMAT_LABELS = {
     csv: 'CSV',
@@ -313,20 +312,23 @@ function getResultByCopyColumnScope(scope, snapshot = state) {
     return normalizeCopyColumnScope(scope) === 'charts' ? snapshot.charts.result : snapshot.editor.result;
 }
 
+export function normalizeEditorResultTab(tab) {
+    return tab === 'messages' ? 'messages' : 'results';
+}
+
 function readStoredEditorActiveTab(fallback = 'messages') {
     try {
         const value = globalThis.localStorage?.getItem(UI_PREFERENCE_STORAGE_KEYS.sqlEditorActiveTab);
-        return EDITOR_RESULT_TABS.has(value) ? value : fallback;
+        if (value === null || value === undefined) return fallback;
+        const tab = normalizeEditorResultTab(value);
+        if (value !== tab) storeEditorActiveTab(tab);
+        return tab;
     } catch {
         return fallback;
     }
 }
 
 function storeEditorActiveTab(tab) {
-    if (!EDITOR_RESULT_TABS.has(tab)) {
-        return;
-    }
-
     try {
         globalThis.localStorage?.setItem(UI_PREFERENCE_STORAGE_KEYS.sqlEditorActiveTab, tab);
     } catch {
@@ -7413,13 +7415,10 @@ export function setEditorPanelVisibility(visible) {
 }
 
 export function setEditorTab(tab) {
-    if (!EDITOR_RESULT_TABS.has(tab)) {
-        return;
-    }
-
-    state.editor.activeTab = tab;
-    storeEditorActiveTab(tab);
+    state.editor.activeTab = normalizeEditorResultTab(tab);
+    storeEditorActiveTab(state.editor.activeTab);
     emitChange();
+    return state.editor.activeTab;
 }
 
 export async function executeCurrentQuery(options = {}) {
@@ -10302,22 +10301,16 @@ export function getQueryMessages(snapshot = state) {
 
 export function getQueryPerformance(snapshot = state) {
     const result = snapshot.editor.result;
+    if (!result) return null;
 
-    if (!result) {
-        return {
-            timingMs: null,
-            memoryBytes: 0,
-            statementCount: 0,
-            rowCount: 0,
-            affectedRowCount: 0,
-        };
-    }
-
+    // The grid displays only the last result set. The metrics describe the whole run.
     return {
-        timingMs: result.timingMs ?? 0,
-        memoryBytes: result.memoryBytes ?? 0,
+        timingMs: result.timingMs,
+        resultSize: result.memoryBytes,
         statementCount: result.statementCount ?? result.statements?.length ?? 0,
-        rowCount: result.rows?.length ?? 0,
+        rowCount: result.statements?.length
+            ? result.statements.reduce((total, statement) => total + (statement.rowCount ?? 0), 0)
+            : result.rows?.length ?? 0,
         affectedRowCount: result.affectedRowCount ?? 0,
     };
 }

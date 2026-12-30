@@ -1,16 +1,39 @@
-import { escapeHtml } from "../utils/format.js";
+import { escapeHtml, formatBytes, formatExecutionTimeMs, formatNumber } from "../utils/format.js";
 import { renderStatusBadge } from "./badges.js";
 
-export function renderBottomTabs(activeTab, counts = {}, modified = false) {
+function renderPerformanceDetails(metrics) {
+  const values = metrics && [
+    ["Execution Time", formatExecutionTimeMs(metrics.timingMs)],
+    ["Statements", formatNumber(metrics.statementCount)],
+    ["Rows Returned", formatNumber(metrics.rowCount)],
+    ["Rows Affected", formatNumber(metrics.affectedRowCount)],
+    ["Result Size", formatBytes(metrics.resultSize)],
+  ];
+
+  return `
+    <details class="dropdown-button dropdown-button--align-right" data-dropdown-button data-query-performance>
+      <summary class="standard-button dropdown-button__toggle" aria-label="Performance details" title="Performance details">
+        <span class="material-symbols-outlined" aria-hidden="true">speed</span>
+        <span class="material-symbols-outlined dropdown-button__chevron" aria-hidden="true">expand_more</span>
+      </summary>
+      <div class="dropdown-button__panel query-performance-panel custom-scrollbar" tabindex="0" role="region" aria-label="Query performance">
+        ${values
+          ? `<dl>${values.map(([label, value]) => `<dt>${label}</dt><dd>${escapeHtml(value)}</dd>`).join("")}</dl>`
+          : "<p>Details are available after a successful run.</p>"}
+      </div>
+    </details>
+  `;
+}
+
+export function renderBottomTabs(activeTab, counts = {}, modified = false, metrics = null) {
   const tabs = [
     { key: "results", label: "results", meta: counts.resultRows ?? 0 },
-    { key: "performance", label: "performance", meta: counts.statementCount ?? 0 },
     { key: "messages", label: "messages", meta: counts.messages ?? 0 },
   ];
 
   return `
     <div class="editor-result-tabs flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-outline-variant/5 bg-surface-container-low/50 px-4 min-h-10">
-      <div class="flex flex-wrap items-center gap-6">
+      <div class="editor-result-tabs__controls flex flex-wrap items-center gap-4">
         ${tabs
           .map(
             (tab) => `
@@ -18,6 +41,7 @@ export function renderBottomTabs(activeTab, counts = {}, modified = false) {
                 class="bottom-tab ${activeTab === tab.key ? "is-active" : ""}"
                 data-action="set-editor-tab"
                 data-tab="${tab.key}"
+                aria-pressed="${activeTab === tab.key}"
                 type="button"
               >
                 ${tab.label}
@@ -26,6 +50,7 @@ export function renderBottomTabs(activeTab, counts = {}, modified = false) {
             `
           )
           .join("")}
+        ${renderPerformanceDetails(metrics)}
       </div>
       <span data-query-modified role="status" title="The displayed rows come from an earlier query." ${modified ? "" : "hidden"}>
         ${renderStatusBadge("Query modified", "primary")}

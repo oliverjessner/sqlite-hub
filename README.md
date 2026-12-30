@@ -152,7 +152,7 @@ The Row Editor adds contextual previews without changing the stored raw value:
 
 ### SQL editor
 
-[![SQLite Hub SQL editor](./frontend/assets/mockups/sql_editor_1.webp)](./frontend/assets/mockups/sql_editor_1.webp)
+[![SQLite Hub SQL editor with Performance details open](./frontend/assets/mockups/sql_editor_1.webp)](./frontend/assets/mockups/sql_editor_1.webp)
 
 Write queries in a syntax-highlighted editor, execute them with the Run button or `Shift + Enter`, format SQL with the editor Format button, inspect results in the same workflow, and export result sets as CSV, TSV, Markdown, JSON, Parquet, or duplicate them as a table.
 
@@ -179,15 +179,13 @@ Displayed rows may contain uncommitted changes. **Run and export all** and Brows
 
 Result column menus include copy actions for a full column, a column with header, or the first 10 values. The same modal can preview the output, copy it, export it as TXT, or turn a column into Markdown todo items.
 
-The bottom panel keeps separate tabs for:
+**Results** shows the last result set and its row count. **Messages** shows the executed SQL, statement updates, truncation warnings and errors. The editor remembers your tab across successful runs. Failed queries open **Messages**.
 
-- Results
-- Performance, including execution time, statement count, returned rows, affected rows, and serialized result memory size
-- Messages, including the executed query and statement updates/errors
+Open **Performance details** using the speedometer beside the tabs. The panel shows execution time, statement count, rows returned, rows affected and result size for the latest successful run. Opening the panel uses the response already in the editor. Press `Escape` to close it. [See the narrow-screen layout](./docs/images/sql-editor-performance-mobile.webp).
 
-Potentially destructive statements are tracked in query history, and SQLite Hub keeps the active result tab instead of forcing you back to Results after every execution.
+For a batch, **Rows Returned** adds up the rows returned by all statements, subject to the preview limit for each result set. **Rows Affected** uses the change count reported by the backend. **Result Size** measures the serialized result payload in bytes. Execution time also appears in the status bar.
 
-Multi-statement SQL is reported statement by statement, including returned rows, affected rows, truncation warnings, executed SQL, errors, timing, and serialized result size.
+Potentially destructive statements are tracked in query history.
 
 ### Transactions and rollback
 

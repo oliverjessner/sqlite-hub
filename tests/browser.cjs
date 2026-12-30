@@ -754,6 +754,75 @@ test("the SQL editor preserves drafts and history on reload and shows committed 
   assert.equal(await editor.inputValue(), draft);
 });
 
+test("SQL performance details use existing results and keep Messages and keyboard focus intact", async t => {
+  const { formatBytes, formatExecutionTimeMs } = await import("../frontend/js/utils/format.js");
+  const { page, execute, results } = await openEditor(t, {
+    beforeOpen: page => page.addInitScript(() => localStorage.setItem("sqlite_hub_sql_editor_active_tab", "performance")),
+  });
+  page.setDefaultTimeout(7500);
+  const toggle = page.locator('summary[aria-label="Performance details"]');
+  const panel = page.locator(".query-performance-panel");
+  const messages = page.locator('[data-action="set-editor-tab"][data-tab="messages"]');
+  const requests = [];
+  page.on("request", r => {
+    if (new URL(r.url()).pathname.startsWith("/api/sql/")) requests.push(r.method() + " " + new URL(r.url()).pathname);
+  });
+  await toggle.waitFor();
+  assert.equal(await page.locator('[data-action="set-editor-tab"]').count(), 2);
+  assert.equal(await page.evaluate(() => localStorage.getItem("sqlite_hub_sql_editor_active_tab")), "results");
+  assert.equal(await results.getAttribute("aria-pressed"), "true");
+  assert.ok(await panel.isHidden());
+
+  for (const [sql, returned, affected, statements, visible = returned] of [
+    ["SELECT title FROM notes", 0, 0, 1],
+    ["INSERT INTO notes(title) VALUES ('Morning'), ('Evening')", 0, 2, 1],
+    ["UPDATE notes SET title = 'Night' WHERE title = 'Evening'", 0, 1, 1],
+    ["SELECT * FROM notes", 2, 0, 1],
+    ["DELETE FROM notes WHERE title = 'Night'", 0, 1, 1],
+    ["SELECT 1; INSERT INTO notes(title) VALUES ('Noon'); SELECT title FROM notes;", 3, 1, 3, 2],
+  ]) {
+    const [response] = await Promise.all([waitForSuccessfulPost(page, "/api/sql/execute"), execute(sql)]);
+    const { data } = await response.json();
+    await page.locator('[data-action="execute-query"]:enabled').waitFor();
+    assert.equal(await results.locator("span").textContent(), String(visible));
+    assert.match(await page.locator(".status-bar-secondary").textContent(), new RegExp("last query " + data.timingMs + "ms"));
+    assert.ok(await panel.isHidden());
+    const before = requests.length;
+    await toggle.press("Enter");
+    await panel.waitFor();
+    assert.deepEqual(await panel.locator("dd").allTextContents(), [
+      formatExecutionTimeMs(data.timingMs), String(statements), String(returned), String(affected), formatBytes(data.memoryBytes),
+    ]);
+    await page.keyboard.press("Escape");
+    assert.ok(await panel.isHidden());
+    assert.ok(await toggle.evaluate(el => el === document.activeElement));
+    assert.equal(requests.length, before, "showing and hiding metrics does not query SQLite");
+  }
+
+  await messages.click();
+  await page.getByText("INSERT #2", { exact: true }).waitFor();
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: 768 });
+    await toggle.click();
+    await panel.waitFor();
+    assert.equal(await messages.getAttribute("aria-pressed"), "true");
+    const box = await panel.boundingBox();
+    assert.ok(box.x >= 0 && box.x + box.width <= width && box.y + box.height <= 768, JSON.stringify({ width, box }));
+    assert.equal(await page.locator(".app-body").evaluate(el => el.scrollLeft), 0);
+    assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await toggle.click();
+    assert.ok(await panel.isHidden());
+  }
+
+  await execute("SELECT * FROM missing_performance_table");
+  await page.locator('[role="alert"]').filter({ hasText: "missing_performance_table" }).waitFor();
+  await toggle.press("Space");
+  await panel.getByText("Details are available after a successful run.").waitFor();
+  assert.equal(await panel.locator("dd").count(), 0);
+  await page.keyboard.press("Escape");
+  assert.ok(await page.locator('[role="alert"]').filter({ hasText: "missing_performance_table" }).isVisible());
+});
+
 const compactEditorSize = { width: 1024, height: 768 };
 const showHistory = '[data-action="toggle-query-history-panel"][data-next-value="true"]';
 
