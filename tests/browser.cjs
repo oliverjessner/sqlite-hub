@@ -2700,6 +2700,70 @@ test("Open Database keeps the label and read-only choice when retrying a missing
   assert.equal(connectionManager.getActiveDatabase().readonly, true);
 });
 
+test("Generate Data updates examples without writing and inserts only the confirmed rows", async t => {
+  const { page, url, sample, connectionManager } = await createBrowserSession(t);
+  const db = connectionManager.getActiveDatabase();
+  db.exec("ALTER TABLE notes ADD COLUMN is_public INTEGER CHECK (is_public IN (0, 1))");
+  const stored = db.prepare("SELECT title, is_public FROM notes");
+  const preview = "/api/data/notes/generate/preview";
+  const write = "/api/data/notes/generate/insert";
+  const inserts = [];
+  page.on("request", request => {
+    if (request.method() === "POST" && new URL(request.url()).pathname === write) inserts.push(request.postDataJSON().rowCount);
+  });
+
+  await page.goto(url + "/" + tableHash(sample));
+  const form = page.locator('[data-form="generate-data"]');
+  const count = form.locator('input[name="rowCount"]');
+  const probability = form.locator('[data-field="trueProbability"]');
+  const rows = form.locator(".synthetic-generator-preview tbody tr");
+  const insert = form.locator('button[type="submit"]');
+  await Promise.all([
+    waitForSuccessfulPost(page, preview),
+    page.locator('[data-action="open-generate-data-modal"]').click(),
+  ]);
+  await rows.nth(2).waitFor();
+  assert.equal(await rows.count(), 3);
+  assert.match(await insert.textContent(), /Insert 100 rows into notes/);
+  assert.equal(await form.getByText("No options", { exact: true }).count(), 0);
+  assert.equal(await form.getByText("True probability (%)", { exact: true }).isVisible(), true);
+  assert.deepEqual(stored.all(), []);
+
+  await probability.fill("101");
+  await form.getByRole("alert").waitFor();
+  assert.equal(await insert.isDisabled(), true);
+  assert.equal(await rows.count(), 0);
+
+  for (const [percent, expected] of [["0", "0"], ["100", "1"]]) {
+    await Promise.all([waitForSuccessfulPost(page, preview), probability.fill(percent)]);
+    const flags = rows.locator("td:last-child");
+    await flags.nth(2).filter({ hasText: expected }).waitFor();
+    assert.deepEqual(await flags.allTextContents(), [expected, expected, expected]);
+    assert.ok(await probability.evaluate(node => document.activeElement === node));
+  }
+  await form.locator('select[data-column-name="title"]').selectOption("static");
+  await form.locator('input[data-column-name="title"][data-field="value"]').fill("Ready");
+  await rows.getByText("Ready", { exact: true }).nth(2).waitFor();
+
+  await count.fill("0");
+  await rows.first().waitFor({ state: "hidden" });
+  assert.equal(await count.evaluate(node => node.checkValidity()), false);
+  assert.equal(await insert.isDisabled(), true);
+  await count.press("Enter");
+  await Promise.all([waitForSuccessfulPost(page, preview), count.fill("1")]);
+  await rows.getByText("Ready", { exact: true }).first().waitFor();
+  assert.equal(await rows.count(), 1);
+  assert.match(await insert.textContent(), /Insert 1 row into notes/);
+  assert.ok(await count.evaluate(node => document.activeElement === node));
+  assert.deepEqual(inserts, []);
+  assert.deepEqual(stored.all(), []);
+
+  await Promise.all([waitForSuccessfulPost(page, write), insert.click()]);
+  await form.waitFor({ state: "detached" });
+  assert.deepEqual(inserts, [1]);
+  assert.deepEqual(stored.all(), [{ title: "Ready", is_public: 1 }]);
+});
+
 test("Generate Data previews rows on a read-only database without allowing insertion", async t => {
   const { page, other, connectionManager } = await openEditor(t, { withSecondConnection: true });
   await page.locator('nav a[href="#/connections"]').click();
@@ -2718,9 +2782,13 @@ test("Generate Data previews rows on a read-only database without allowing inser
     const { pathname } = new URL(request.url());
     if (request.method() === "POST" && /\/generate\/(preview|insert)$/.test(pathname)) posts.push(pathname);
   });
-  await page.locator('[data-action="open-generate-data-modal"]').click();
+  const preview = "/api/data/notes/generate/preview";
+  await Promise.all([
+    waitForSuccessfulPost(page, preview),
+    page.locator('[data-action="open-generate-data-modal"]').click(),
+  ]);
   const form = page.locator('[data-form="generate-data"]');
-  const insert = form.locator('button[type="submit"]').filter({ hasText: "Insert Rows" });
+  const insert = form.locator('button[type="submit"]');
   const count = form.locator('input[name="rowCount"]');
   const reason = form.getByText(/read-only/i);
   await reason.waitFor();
@@ -2728,23 +2796,28 @@ test("Generate Data previews rows on a read-only database without allowing inser
   assert.ok(reasonId);
   assert.ok((await insert.getAttribute("aria-describedby"))?.split(/\s+/).includes(reasonId));
   assert.equal(await insert.evaluate(button => button.disabled), true);
-  await count.fill("2");
-  const preview = "/api/data/notes/generate/preview";
-  await Promise.all([
-    waitForSuccessfulPost(page, preview),
-    form.locator('[data-action="preview-generate-data"]').click(),
-  ]);
   const rows = form.locator(".synthetic-generator-preview tbody tr");
+  await rows.nth(2).waitFor();
+  await Promise.all([waitForSuccessfulPost(page, preview), count.fill("2")]);
+  await rows.nth(2).waitFor({ state: "detached" });
   await rows.first().waitFor();
   assert.equal(await rows.count(), 2);
+  assert.match(await insert.textContent(), /Insert 2 rows into notes/);
   assert.equal(await insert.evaluate(button => button.disabled), true);
 
+  const refresh = form.locator('[data-action="preview-generate-data"]');
+  await Promise.all([
+    waitForSuccessfulPost(page, preview),
+    refresh.press("Enter"),
+  ]);
+  await rows.nth(1).waitFor();
+  assert.ok(await refresh.evaluate(node => document.activeElement === node));
   await count.press("Enter");
   assert.ok(await form.evaluate(node => node.checkValidity()));
   await form.evaluate(node => node.requestSubmit());
   await form.locator('[data-action="close-modal"]').click();
   await form.waitFor({ state: "detached" });
-  assert.deepEqual(posts, [preview]);
+  assert.deepEqual(posts, [preview, preview, preview]);
   assert.deepEqual(committedTitles(other), ["Other database"]);
 });
 

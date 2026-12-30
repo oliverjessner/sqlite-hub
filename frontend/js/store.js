@@ -35,6 +35,7 @@ import { buildRiskySqlBackupContext, detectRiskySqlOperations } from './utils/ri
 import {
     buildSyntheticDataMappings,
     getDefaultSyntheticOptions,
+    getSyntheticInputError,
     normalizeSyntheticGeneratorType,
 } from './utils/syntheticData.js';
 import {
@@ -117,6 +118,7 @@ let initializing = false;
 let browseController = null;
 let sheetRequest = null;
 let dataSearchTimer = null;
+let generatePreviewTimer = null;
 let advisorController = null;
 let backupDiffController = null;
 let connectionsLoadVersion = 0;
@@ -3009,6 +3011,10 @@ function startModalSubmission() {
 }
 
 function closeModalInternal() {
+    if (state.modal?.kind === 'generate-data') {
+        if (state.modal.submitting) return;
+        clearTimeout(generatePreviewTimer);
+    }
     if (state.modal?.kind === 'backup-restore-preview') {
         const { backupId, connectionId } = state.modal;
         resetBackupDiff();
@@ -3256,13 +3262,21 @@ function getGenerateDataModalColumn(modal, columnName) {
     return (modal?.columns ?? []).find(column => column.name === columnName) ?? null;
 }
 
-function resetGenerateDataPreview(modal) {
-    if (!modal) {
-        return;
-    }
-
+function scheduleGenerateDataPreview(modal, options, controlsChanged = false) {
+    clearTimeout(generatePreviewTimer);
+    // Invalidate any in-flight response immediately, including during the debounce.
+    modal.previewRequestId = (modal.previewRequestId ?? 0) + 1;
     modal.previewRows = [];
-    modal.previewColumns = (modal.columns ?? []).map(column => column.name);
+    modal.error = null;
+    modal.previewLoading = !getSyntheticInputError(modal);
+    if (modal.previewLoading) {
+        generatePreviewTimer = setTimeout(() => {
+            if (state.modal === modal) void previewGenerateDataRows();
+        }, 250);
+    }
+    // Typing only needs the dialog snapshot, not a clone of the entire workspace.
+    if (options.notify === false) return clone({ modal, connection: state.connections.active });
+    emitChange(controlsChanged ? undefined : 'generate-data-preview');
 }
 
 function buildGenerateDataPayload(modal) {
@@ -3305,11 +3319,11 @@ export function openGenerateDataModal() {
         error: null,
         submitting: false,
     };
-    emitChange();
+    void previewGenerateDataRows();
 }
 
 export function updateGenerateDataModal(field, value, options = {}) {
-    if (state.modal?.kind !== 'generate-data') {
+    if (state.modal?.kind !== 'generate-data' || state.modal.submitting) {
         return;
     }
 
@@ -3321,18 +3335,14 @@ export function updateGenerateDataModal(field, value, options = {}) {
         }
 
         state.modal.rowCount = nextValue;
-        state.modal.error = null;
-        resetGenerateDataPreview(state.modal);
-        if (options.notify !== false) {
-            emitChange();
-        }
+        return scheduleGenerateDataPreview(state.modal, options);
     }
 }
 
 export function updateGenerateDataMapping(columnName, field, value, options = {}) {
     const modal = state.modal;
 
-    if (modal?.kind !== 'generate-data') {
+    if (modal?.kind !== 'generate-data' || modal.submitting) {
         return;
     }
 
@@ -3366,47 +3376,43 @@ export function updateGenerateDataMapping(columnName, field, value, options = {}
         };
     }
 
-    modal.error = null;
-    resetGenerateDataPreview(modal);
-    if (options.notify !== false) {
-        emitChange();
-    }
+    return scheduleGenerateDataPreview(modal, options, field === 'generator' || field === 'range');
 }
 
 export async function previewGenerateDataRows() {
     const modal = state.modal;
 
-    if (modal?.kind !== 'generate-data') {
+    if (modal?.kind !== 'generate-data' || modal.submitting || getSyntheticInputError(modal)) {
         return null;
     }
 
+    clearTimeout(generatePreviewTimer);
     const requestId = (modal.previewRequestId ?? 0) + 1;
     modal.previewRequestId = requestId;
-    modal.previewLoading = true;
-    modal.error = null;
-    emitChange();
+    const current = () => state.modal === modal && modal.previewRequestId === requestId;
+    if (!modal.previewLoading) {
+        modal.previewLoading = true;
+        modal.previewRows = [];
+        modal.error = null;
+        emitChange('generate-data-preview');
+    }
 
     try {
         const response = await api.previewSyntheticDataRows(modal.tableName, buildGenerateDataPayload(modal));
 
-        if (state.modal?.kind !== 'generate-data' || state.modal.previewRequestId !== requestId) {
-            return null;
-        }
+        if (!current()) return null;
 
-        state.modal.previewColumns = response.data?.columns ?? [];
-        state.modal.previewRows = response.data?.rows ?? [];
-        state.modal.error = null;
+        modal.previewColumns = response.data?.columns ?? [];
+        modal.previewRows = response.data?.rows ?? [];
         return response.data;
     } catch (error) {
-        if (state.modal?.kind === 'generate-data' && state.modal.previewRequestId === requestId) {
-            state.modal.error = normalizeError(error);
-        }
+        if (current()) modal.error = normalizeError(error);
 
         return null;
     } finally {
-        if (state.modal?.kind === 'generate-data' && state.modal.previewRequestId === requestId) {
-            state.modal.previewLoading = false;
-            emitChange();
+        if (current()) {
+            modal.previewLoading = false;
+            emitChange('generate-data-preview');
         }
     }
 }
@@ -3415,7 +3421,8 @@ export async function submitGenerateDataRows() {
     const modal = state.modal;
     const connection = state.connections.active;
 
-    if (modal?.kind !== 'generate-data' || modal.submitting || !connection || connection.readOnly) {
+    if (modal?.kind !== 'generate-data' || modal.submitting || !connection || connection.readOnly ||
+        modal.previewLoading || !modal.previewRows?.length || getSyntheticInputError(modal)) {
         return null;
     }
 
@@ -3425,7 +3432,8 @@ export async function submitGenerateDataRows() {
         const response = await api.insertSyntheticDataRows(modal.tableName, buildGenerateDataPayload(modal));
         scheduleDatabaseStatusRefresh();
 
-        if (state.modal?.kind === 'generate-data') {
+        if (state.modal === modal) {
+            modal.submitting = false;
             closeModalInternal();
         }
 

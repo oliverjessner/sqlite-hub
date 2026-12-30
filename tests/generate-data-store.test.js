@@ -53,7 +53,39 @@ test("generate data field change does not rerender when input already updated st
     );
   } finally {
     unsubscribe();
+    store.closeModal();
   }
+});
+
+test("Generate Data discards pending previews on edit and when reopening the same table", async t => {
+  const store = await importStore();
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const open = () => store.openModal("generate-data", { tableName: "notes", rowCount: 1, previewRows: [] });
+  const response = title => Response.json({ success: true, data: { columns: ["title"], rows: [{ title }] } });
+  const edited = Promise.withResolvers();
+  const closed = Promise.withResolvers();
+  const replies = [edited.promise, closed.promise, response("Current")];
+  const send = t.mock.method(globalThis, "fetch", () => replies.shift());
+
+  open();
+  const beforeEdit = store.previewGenerateDataRows();
+  store.updateGenerateDataModal("rowCount", "2");
+  const waiting = store.getState().modal;
+  edited.resolve(response("Stale"));
+  await beforeEdit;
+  assert.deepEqual(store.getState().modal, waiting);
+  store.closeModal();
+  open();
+  t.mock.timers.tick(1000);
+  assert.equal(send.mock.callCount(), 1);
+
+  const beforeClose = store.previewGenerateDataRows();
+  store.closeModal();
+  open();
+  await store.previewGenerateDataRows();
+  closed.resolve(response("From the previous dialog"));
+  await beforeClose;
+  assert.deepEqual(store.getState().modal.previewRows, [{ title: "Current" }]);
 });
 
 test("Generate Data checks the current connection again before submitting a preview", async t => {
@@ -78,6 +110,13 @@ test("Generate Data checks the current connection again before submitting a prev
 
   await store.refreshCurrentRoute();
   store.openModal("generate-data", { tableName: "notes", rowCount: 1 });
+  for (const count of ["", "0", "1.5", "10001"]) {
+    store.updateGenerateDataModal("rowCount", count);
+    assert.equal(await store.previewGenerateDataRows(), null);
+    assert.equal(await store.submitGenerateDataRows(), null);
+    assert.deepEqual(posts, []);
+  }
+  store.updateGenerateDataModal("rowCount", "1");
   await store.previewGenerateDataRows();
   const preview = store.getState().modal;
   assert.deepEqual(preview.previewRows, [{ title: "Test" }]);
@@ -94,7 +133,9 @@ test("Generate Data checks the current connection again before submitting a prev
   await store.refreshCurrentRoute();
   const html = renderModal(store.getState());
   assert.doesNotMatch(html, /generate-data-insert-hint|type="submit"[^>]*\sdisabled\b/);
-  assert.deepEqual(await store.submitGenerateDataRows(), { insertedRowCount: 1 });
+  const pending = store.submitGenerateDataRows();
+  assert.equal(await store.submitGenerateDataRows(), null);
+  assert.deepEqual(await pending, { insertedRowCount: 1 });
   assert.deepEqual(posts, ["/api/data/notes/generate/preview", "/api/data/notes/generate/insert"]);
   assert.equal(store.getState().modal, null);
 });

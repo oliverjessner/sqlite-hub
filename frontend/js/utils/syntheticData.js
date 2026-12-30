@@ -21,6 +21,23 @@ export const SYNTHETIC_GENERATOR_TYPES = [
 
 const GENERATOR_VALUES = new Set(SYNTHETIC_GENERATOR_TYPES.map(type => type.value));
 
+export function getSyntheticInputError(modal) {
+    const count = Number(modal.rowCount);
+    if (!Number.isInteger(count) || count < 1 || count > 10000) {
+        return 'Enter a whole number of rows from 1 to 10,000.';
+    }
+
+    for (const mapping of modal.mappings ?? []) {
+        if (mapping.generator !== 'boolean') continue;
+        const value = mapping.options?.trueProbability ?? 50;
+        const percent = Number(value);
+        if (value === '' || !Number.isInteger(percent) || percent < 0 || percent > 100) {
+            return `Enter a whole percentage from 0 to 100 for ${mapping.columnName}.`;
+        }
+    }
+    return '';
+}
+
 function normalizeColumnName(value) {
     return String(value ?? '')
         .trim()

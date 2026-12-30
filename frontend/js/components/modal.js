@@ -20,7 +20,7 @@ import {
     isWidePieChartResult,
     QUERY_CHART_TYPES,
 } from '../lib/queryCharts.js';
-import { SYNTHETIC_GENERATOR_TYPES, getSyntheticGeneratorLabel } from '../utils/syntheticData.js';
+import { SYNTHETIC_GENERATOR_TYPES, getSyntheticGeneratorLabel, getSyntheticInputError } from '../utils/syntheticData.js';
 import {
     MAX_CONNECTION_TAG_NAME_LENGTH,
     normalizeConnectionTagKey,
@@ -881,6 +881,7 @@ function renderSyntheticOptionInput({
         min !== null ? `min="${escapeHtml(min)}"` : '',
         max !== null ? `max="${escapeHtml(max)}"` : '',
         step !== null ? `step="${escapeHtml(step)}"` : '',
+        option === 'trueProbability' ? 'required' : '',
     ].filter(Boolean);
 
     return `<input ${attributes.join(' ')} />`;
@@ -971,16 +972,20 @@ function renderSyntheticMappingOptions(mapping) {
               </div>
             `;
         case 'boolean':
-            return renderSyntheticOptionInput({
-                columnName,
-                option: 'trueProbability',
-                type: 'number',
-                value: options.trueProbability ?? 50,
-                min: 0,
-                max: 100,
-                step: 1,
-                placeholder: 'True %',
-            });
+            return `
+              <label class="synthetic-probability">
+                <span>True probability (%)</span>
+                ${renderSyntheticOptionInput({
+                    columnName,
+                    option: 'trueProbability',
+                    type: 'number',
+                    value: options.trueProbability ?? 50,
+                    min: 0,
+                    max: 100,
+                    step: 1,
+                })}
+              </label>
+            `;
         case 'timestamp':
             return `
               <div class="synthetic-generator-options-grid synthetic-generator-options-grid--timestamp">
@@ -1023,7 +1028,7 @@ function renderSyntheticMappingOptions(mapping) {
             });
         case 'skip':
         default:
-            return `<span class="font-mono text-[10px] uppercase tracking-[0.16em] text-on-surface-variant/45">No options</span>`;
+            return '';
     }
 }
 
@@ -1039,22 +1044,21 @@ function formatSyntheticPreviewValue(value) {
     return String(value);
 }
 
-function renderSyntheticPreview(modal) {
+function renderSyntheticPreview(modal, inputError) {
+    if (inputError) return `<p class="text-sm text-error" role="alert">${escapeHtml(inputError)}</p>`;
+    if (modal.error) return renderError(modal.error);
+    if (modal.previewLoading) return '<p>Generating examples…</p>';
     const rows = (modal.previewRows ?? []).slice(0, 3);
     const columns = modal.previewColumns?.length
         ? modal.previewColumns
         : (modal.columns ?? []).map(column => column.name);
 
     if (!rows.length) {
-        return `
-          <div class="border border-outline-variant/10 bg-surface-container-lowest px-4 py-4 text-sm text-on-surface-variant/55">
-            Preview creates up to 3 rows without writing to the database.
-          </div>
-        `;
+        return '<p>No examples available.</p>';
     }
 
     return `
-      <div class="synthetic-generator-preview">
+      <div class="synthetic-generator-preview" tabindex="0" role="region" aria-label="Example rows">
         <table>
           <thead>
             <tr>
@@ -1084,21 +1088,37 @@ function renderSyntheticPreview(modal) {
     `;
 }
 
-export function renderGenerateDataForm(modal, connection) {
-    const columns = modal.columns ?? [];
-    const mappings = modal.mappings ?? [];
-    const previewDisabled = modal.submitting || modal.previewLoading;
+export function getGenerateDataStatus(modal, connection) {
+    const count = Number(modal.rowCount);
+    const inputError = getSyntheticInputError(modal);
+    const previewDisabled = modal.submitting || modal.previewLoading || Boolean(inputError);
+    const insertLabel = modal.submitting ? 'Inserting…' : inputError ? 'Insert rows'
+        : `Insert ${formatNumber(count)} ${count === 1 ? 'row' : 'rows'} into ${modal.tableName}`;
     const insertHint = !connection
         ? 'Open a database to insert rows.'
         : connection.readOnly
           ? 'This database is read-only. You can preview rows but cannot insert them.'
           : '';
+    return {
+        previewDisabled,
+        preview: renderSyntheticPreview(modal, inputError),
+        insertLabel,
+        insertHint,
+        insertDisabled: previewDisabled || Boolean(insertHint) || !modal.previewRows?.length,
+    };
+}
+
+export function renderGenerateDataForm(modal, connection) {
+    const columns = modal.columns ?? [];
+    const mappings = modal.mappings ?? [];
+    const { previewDisabled, preview, insertHint, insertDisabled, insertLabel } = getGenerateDataStatus(modal, connection);
 
     return `
     <form class="generate-data-modal-form" data-form="generate-data">
-      <div class="synthetic-generator-count-row">
-        <label class="block space-y-2">
-          <span class="text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">Rows</span>
+      <div class="synthetic-generator-count-row" ${modal.submitting ? 'inert' : ''}>
+        <code>${escapeHtml(modal.tableName)}</code>
+        <label>
+          Rows
           <input
             class="control-input w-full border border-outline-variant/20 bg-surface-container-lowest text-sm text-on-surface outline-none transition-colors focus:border-primary-container"
             data-bind="generate-data-field"
@@ -1106,16 +1126,14 @@ export function renderGenerateDataForm(modal, connection) {
             max="10000"
             min="1"
             name="rowCount"
+            required
             step="1"
             type="number"
             value="${escapeHtml(modal.rowCount ?? 100)}"
           />
         </label>
-        <div class="flex items-end text-sm leading-6 text-on-surface-variant/60">
-          Create test rows for "${escapeHtml(modal.tableName ?? '')}".
-        </div>
       </div>
-      <div class="synthetic-generator-grid custom-scrollbar">
+      <div class="synthetic-generator-grid custom-scrollbar" ${modal.submitting ? 'inert' : ''}>
         <div class="synthetic-generator-grid__header">
           <div>Column</div>
           <div>SQLite Type</div>
@@ -1149,6 +1167,7 @@ export function renderGenerateDataForm(modal, connection) {
                                   data-bind="generate-data-mapping"
                                   data-column-name="${escapeHtml(mapping.columnName)}"
                                   data-field="generator"
+                                  aria-label="Generator for ${escapeHtml(mapping.columnName)}"
                                   title="${escapeHtml(getSyntheticGeneratorLabel(mapping.generator))}"
                                 >
                                   ${renderSyntheticGeneratorOptions(mapping.generator)}
@@ -1164,29 +1183,18 @@ export function renderGenerateDataForm(modal, connection) {
                 : `<div class="px-4 py-6 text-sm text-on-surface-variant/55">No writable columns available.</div>`
         }
       </div>
-      <div class="space-y-3">
-        <div class="font-mono text-[10px] uppercase tracking-[0.18em] text-primary-container">Preview</div>
-        ${renderSyntheticPreview(modal)}
+      <div class="synthetic-preview-heading">
+        <span>Preview <small>No data written</small></span>
+        <button class="standard-button" data-action="preview-generate-data" type="button" ${previewDisabled ? 'disabled' : ''}>Refresh</button>
       </div>
-      ${renderError(modal.error)}
-      <div class="flex flex-wrap items-center justify-between gap-3 pt-2">
-        <button class="standard-button" data-action="close-modal" type="button">Cancel</button>
-        ${insertHint ? `<p id="generate-data-insert-hint" class="text-sm text-on-surface-variant">${insertHint}</p>` : ''}
-        <div class="flex flex-wrap items-center justify-end gap-2">
-          <button class="standard-button" data-action="preview-generate-data" type="button" ${previewDisabled ? 'disabled aria-disabled="true"' : ''}>
-            <span class="material-symbols-outlined text-sm">visibility</span>
-            ${modal.previewLoading ? 'Previewing...' : 'Preview'}
-          </button>
-          <button
-            class="signature-button"
-            type="submit"
-            ${modal.submitting || insertHint ? 'disabled aria-disabled="true"' : ''}
-            ${insertHint ? 'aria-describedby="generate-data-insert-hint"' : ''}
-          >
-            <span class="material-symbols-outlined text-sm">auto_awesome</span>
-            ${modal.submitting ? 'Inserting...' : 'Insert Rows'}
-          </button>
-        </div>
+      <div data-generate-preview aria-live="polite" aria-busy="${Boolean(modal.previewLoading)}">${preview}</div>
+      ${insertHint ? `<p id="generate-data-insert-hint" class="text-sm text-on-surface-variant">${insertHint}</p>` : ''}
+      <div class="synthetic-generator-actions">
+        <button class="standard-button" data-action="close-modal" type="button" ${modal.submitting ? 'disabled' : ''}>Cancel</button>
+        <button class="signature-button" type="submit"
+          ${insertDisabled ? 'disabled' : ''}
+          ${insertHint ? 'aria-describedby="generate-data-insert-hint"' : ''}
+        >${escapeHtml(insertLabel)}</button>
       </div>
     </form>
   `;
@@ -2212,9 +2220,9 @@ export function renderModal(state) {
             body: renderGenerateTypesForm(modal),
         },
         'generate-data': {
-            eyebrow: 'Tables // Synthetic rows',
-            title: 'Generate Synthetic Data',
-            body: renderGenerateDataForm(modal, state.connections?.active),
+            eyebrow: 'Tables',
+            title: 'Generate test data',
+            body: modal.kind === 'generate-data' ? renderGenerateDataForm(modal, state.connections?.active) : '',
         },
         'edit-connection': {
             eyebrow: 'Registry // Update saved SQLite target',
@@ -2294,7 +2302,7 @@ export function renderModal(state) {
         return '';
     }
 
-    const closeDisabled = modal.submitting && ['transaction-switch', 'row-update-preview'].includes(modal.kind);
+    const closeDisabled = modal.submitting && ['transaction-switch', 'row-update-preview', 'generate-data'].includes(modal.kind);
     const modalBodyClass =
         modal.kind === 'generate-data'
             ? 'app-modal-body app-modal-body--no-scroll px-6 py-6'

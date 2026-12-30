@@ -5,7 +5,7 @@ import { setupMobileNavigation } from './components/mobileNavigation.js';
 import { downloadTextFile } from './utils/download.js';
 import { connectionInitials } from './components/connectionAvatar.js';
 import { cardPrimaryForClick, positionCardMenu } from './components/connectionCard.js';
-import { renderModal } from './components/modal.js';
+import { getGenerateDataStatus, renderModal } from './components/modal.js';
 import { createModalFocus, wrapModalTab } from './components/modalFocus.js';
 import { closeMenusOutside, dismissMenuOnEscape } from './components/menuDismissal.js';
 import { protectDraftOnEscape } from './components/draftEscape.js';
@@ -1419,7 +1419,28 @@ async function handleTableDesignerImport(fileInput) {
     }
 }
 
+// Keep inputs, text selection and the scrollable mapping grid mounted while examples load.
+function syncGenerateDataPreview(form, { modal, connection }) {
+    const status = getGenerateDataStatus(modal, connection);
+    const preview = form.querySelector('[data-generate-preview]');
+    const insert = form.querySelector('button[type="submit"]');
+    preview.setAttribute('aria-busy', String(modal.previewLoading));
+    replaceChildrenFromRenderedMarkup(preview, status.preview);
+    form.querySelector('[data-action="preview-generate-data"]').disabled = status.previewDisabled;
+    insert.textContent = status.insertLabel;
+    insert.disabled = status.insertDisabled;
+}
+
 function renderApp(state, change) {
+    if (change === 'generate-data-preview' && state.modal?.kind === 'generate-data') {
+        const form = shellRefs.modal.querySelector('[data-form="generate-data"]');
+        if (form) {
+            syncGenerateDataPreview(form, { modal: state.modal, connection: state.connections.active });
+            lastRenderedModalMarkup = renderModal(state);
+            return;
+        }
+    }
+
     // Keep Cancel and its keyboard focus in place throughout a streamed comparison.
     if (change === 'backup-diff-progress' && state.route.name === 'backups') {
         const preview = state.modal?.kind === 'backup-restore-preview';
@@ -2929,9 +2950,12 @@ async function handleAction(actionNode) {
         case 'open-generate-data-modal':
             openGenerateDataModal();
             return;
-        case 'preview-generate-data':
+        case 'preview-generate-data': {
+            const restoreFocus = document.activeElement === actionNode;
             await previewGenerateDataRows();
+            if (restoreFocus && document.activeElement === document.body) actionNode.focus({ preventScroll: true });
             return;
+        }
         case 'export-data-format': {
             const format = actionNode.dataset.exportFormat;
             const filename = getExportFilenameFromAction(actionNode);
@@ -3600,17 +3624,13 @@ document.addEventListener('input', event => {
         return;
     }
 
-    if (bindNode.dataset.bind === 'generate-data-field') {
-        updateGenerateDataModal(bindNode.dataset.field, bindNode.value, { notify: false });
-        return;
-    }
-
-    if (bindNode.dataset.bind === 'generate-data-mapping') {
-        if (bindNode instanceof HTMLSelectElement) {
-            return;
-        }
-
-        updateGenerateDataMapping(bindNode.dataset.columnName, bindNode.dataset.field, bindNode.value, { notify: false });
+    if (bindNode.dataset.bind === 'generate-data-field' || bindNode.dataset.bind === 'generate-data-mapping') {
+        if (bindNode instanceof HTMLSelectElement) return;
+        const { columnName, field } = bindNode.dataset;
+        const draft = bindNode.dataset.bind === 'generate-data-field'
+            ? updateGenerateDataModal(field, bindNode.value, { notify: false })
+            : updateGenerateDataMapping(columnName, field, bindNode.value, { notify: false });
+        if (draft) syncGenerateDataPreview(bindNode.form, draft);
         return;
     }
 
