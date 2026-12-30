@@ -23,6 +23,7 @@ function createRuntime(paths = resolveAppStatePaths(PACKAGE_ROOT)) {
   });
 
   function close() {
+    services?.databaseDiscoveryService.dispose();
     try {
       connectionManager.closeCurrent();
     } finally {

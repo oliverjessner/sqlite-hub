@@ -155,12 +155,12 @@ export function startDatabaseDiscovery(payload) {
   return request("/api/connections/discovery/scan", { method: "POST", body: payload });
 }
 
-export function getDatabaseDiscoveryScan(sessionId) {
-  return request(`/api/connections/discovery/scan/${encodeURIComponent(sessionId)}`);
+export function getDatabaseDiscoveryScan(sessionId, offset, signal) {
+  return request(`/api/connections/discovery/scan/${encodeURIComponent(sessionId)}?offset=${offset}&limit=200`, { signal });
 }
 
-export function cancelDatabaseDiscoveryScan(sessionId) {
-  return request(`/api/connections/discovery/scan/${encodeURIComponent(sessionId)}/cancel`, { method: "POST" });
+export function cancelDatabaseDiscoveryScan(sessionId, offset) {
+  return request(`/api/connections/discovery/scan/${encodeURIComponent(sessionId)}/cancel?offset=${offset}&limit=200`, { method: "POST" });
 }
 
 export function previewDiscoveredDatabase(sessionId, resultId) {

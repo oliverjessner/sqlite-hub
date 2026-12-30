@@ -104,6 +104,8 @@ In a checkout, run `node --test tests/mcp-stdio.test.js`. These tests launch the
 
 Read-only and safe tools:
 
+- `get_sqlite_wrapped` counts local SQLite files in default app folders and returns aggregate numbers.
+- `cancel_sqlite_wrapped` stops a running scan in the current MCP process.
 - `list_connections`: list imported SQLite Hub database ids and labels.
 - `get_database_overview`: inspect database health, SQLite metadata, table counts, and schema-map statistics.
 - `list_tables`: list database tables.
@@ -127,6 +129,71 @@ Controlled write tools:
 - `create_backup`: create a verified backup through SQLite Hub's existing backup mechanism.
 - `generate_types`: generate TypeScript, Rust, Kotlin, Swift, or Go types from one table or all tables.
 - `create_chart_from_query`: create a saved chart from a read-only `SELECT` query. It writes chart metadata to SQLite Hub but does not export files.
+
+## SQLite Wrapped
+
+An agent can answer this question without any imported databases.
+
+> Wie viele SQLite-Dateien findest du in meinen App-Ordnern und wie viele davon haben keine Dateiendung?
+
+Only an explicit `get_sqlite_wrapped({})` call starts a scan. Server startup, tool discovery and polling do not start one. The tool reads local file metadata and SQLite headers under your OS account in the [default app folders](find-installed-databases.md). Each valid normalized path counts once, including already connected and extensionless files. The size totals include main files only. The tool skips symlinks and excludes sidecars. It does not open databases for SQL, import connections, write files or accept paths, a `databaseId`, SQL or export options.
+
+**Privacy.** SQLite Hub does not upload data for Wrapped. The aggregate numbers go to the calling MCP client, which may send them to its AI provider. Responses exclude file paths, names, application identifiers, database contents and raw errors. The STDIO process keeps Wrapped jobs in memory, separate from private GUI sessions.
+
+### Example agent interaction
+
+Send these `tools/call` parameters. Each successful reply contains `structuredContent` and the same JSON in a text content block. This example shows synthetic results.
+
+```json
+{"name":"get_sqlite_wrapped","arguments":{}}
+```
+
+Short scans return the completed result immediately. For longer scans, after about 1.5 seconds the server returns a progress snapshot.
+
+```json
+{
+  "status": "running",
+  "scanId": "db1531a2-5387-4ab8-874b-492a74422726",
+  "retryAfterMs": 1000,
+  "databaseCount": 1,
+  "scannedFileCount": 2,
+  "inaccessibleCount": 0
+}
+```
+
+Only while `status` is `running`, wait `retryAfterMs` milliseconds and poll the **same server** with the returned ID.
+
+```json
+{"name":"get_sqlite_wrapped","arguments":{"scanId":"db1531a2-5387-4ab8-874b-492a74422726"}}
+```
+
+Stop when the server returns the [CLI JSON result](CLI.md#agent-contract).
+
+```json
+{
+  "schemaVersion": 1,
+  "status": "completed",
+  "platform": "darwin",
+  "profile": "default",
+  "databaseCount": 2,
+  "totalSizeBytes": 24576,
+  "largestDatabaseBytes": 16384,
+  "extensionlessCount": 1,
+  "estimatedAppCount": null,
+  "scannedFileCount": 4,
+  "inaccessibleCount": 0
+}
+```
+
+The agent can now respond “In den durchsuchten App-Ordnern habe ich zwei SQLite-Dateien gefunden. Eine davon hat keine Dateiendung.” Report any positive `inaccessibleCount` as limited coverage. Omit the app estimate when it is `null`.
+
+If the user asks to stop a running scan, send the following call and stop polling after `{"status":"cancelled"}`.
+
+```json
+{"name":"cancel_sqlite_wrapped","arguments":{"scanId":"db1531a2-5387-4ab8-874b-492a74422726"}}
+```
+
+Stop on `cancelled`, `failed` or an MCP error. These do not provide a complete result. Each server runs one scan at a time. Repeating `{}` during that scan returns its progress. The server keeps up to three sessions, including the active scan, for at most 30 minutes from each start. Shutdown cancels running work and clears all sessions. Unknown, expired, evicted and foreign IDs fail without starting a replacement.
 
 ## Inserting Rows
 
@@ -203,7 +270,7 @@ The Settings view has an `MCP` tab. It shows whether the MCP server is running, 
 
 Connection state is tracked from the SDK initialization handshake and tool calls in the spawned process. When the STDIO process exits cleanly, SQLite Hub marks the session as disconnected. Starting the web app alone does not start MCP.
 
-Request and protocol errors are persisted under **Logs → MCP** with the method, request ID, transport, and error details, and are also written to stderr. Request arguments are not stored in MCP access-log metadata. Existing SQL Query History behavior remains unchanged. Errors without a database association appear as server-wide entries in the selected database's Logs view.
+Request and protocol errors are persisted under **Logs → MCP** with the method, request ID, transport, and error details, and are also written to stderr. Wrapped calls do not write per-tool status or access logs. Their errors use sanitized diagnostics on stderr. Request arguments are not stored in MCP access-log metadata. Existing SQL Query History behavior remains unchanged. Errors without a database association appear as server-wide entries in the selected database's Logs view.
 
 The status panel reflects the most recently updated process; it is not a per-client session monitor. Forced termination such as SIGKILL cannot record a clean disconnect. Local STDIO configuration applies to desktop/local clients, not ChatGPT web.
 

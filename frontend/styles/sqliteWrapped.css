@@ -1,0 +1,157 @@
+.sqlite-wrapped {
+    container-type: inline-size;
+    display: grid;
+    gap: var(--spacing-4);
+    grid-template-columns: minmax(0, 1fr);
+    padding: var(--spacing-4);
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+    color: var(--color-on-surface);
+}
+
+.sqlite-wrapped h2 {
+    font-size: 1.25rem;
+    font-weight: 900;
+    letter-spacing: -0.035em;
+    line-height: 1.1;
+}
+
+.sqlite-wrapped__intro {
+    font-size: 0.9375rem;
+    line-height: 1.55;
+}
+
+.sqlite-wrapped__intro img {
+    width: 100%;
+    height: 8rem;
+    object-fit: contain;
+    margin-bottom: var(--spacing-4);
+    background-color: var(--color-surface-lowest);
+    background-image: radial-gradient(var(--primary-alpha-20) 1px, transparent 1px);
+    background-size: var(--spacing-4) var(--spacing-4);
+}
+
+.sqlite-wrapped__scope,
+.sqlite-wrapped__legend {
+    font-family: var(--font-family-mono);
+    font-size: 0.75rem;
+    line-height: 1.4;
+}
+
+.sqlite-wrapped__scope {
+    color: var(--color-on-surface-variant);
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+}
+
+.sqlite-wrapped [data-wrapped-count] {
+    display: block;
+    margin-block: var(--spacing-2) var(--spacing-1);
+    color: var(--color-primary-container);
+    font-weight: 900;
+    letter-spacing: -0.055em;
+    line-height: 1;
+}
+
+.sqlite-wrapped__caption {
+    font-weight: 650;
+    line-height: 1.2;
+}
+
+.sqlite-wrapped__track {
+    margin-top: var(--spacing-4);
+    background-color: var(--color-tertiary-dim);
+}
+
+.sqlite-wrapped__track > div {
+    height: var(--spacing-2);
+    background-color: var(--color-primary-container);
+}
+
+.sqlite-wrapped__legend {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--spacing-2);
+    margin-block: var(--spacing-2) var(--spacing-4);
+    color: var(--color-primary-container);
+}
+
+.sqlite-wrapped__legend span + span {
+    color: var(--color-tertiary-dim);
+    text-align: right;
+}
+
+.sqlite-wrapped dl {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--spacing-1);
+    font-size: 0.875rem;
+    line-height: 1.5;
+    color: var(--color-on-surface-variant);
+}
+
+.sqlite-wrapped dd {
+    font-family: var(--font-family-mono);
+    color: var(--color-on-surface);
+    font-weight: 700;
+    text-align: right;
+}
+
+.sqlite-wrapped canvas {
+    width: 100%;
+    height: auto;
+    border: 1px solid var(--color-surface-highest);
+}
+
+.sqlite-wrapped__actions {
+    display: flex;
+    flex-wrap: wrap;
+    margin-top: var(--spacing-2);
+    gap: var(--spacing-2);
+}
+
+.sqlite-wrapped__actions button {
+    flex-grow: 1;
+}
+
+.sqlite-wrapped__note,
+.sqlite-wrapped__feedback,
+.sqlite-wrapped__coverage {
+    font-size: 0.8125rem;
+    color: var(--color-on-surface-variant);
+    line-height: 1.45;
+}
+
+.sqlite-wrapped__coverage:not(:empty) {
+    margin-top: var(--spacing-2);
+}
+
+.sqlite-wrapped__feedback,
+.sqlite-wrapped__coverage {
+    color: var(--color-primary-container);
+}
+
+.sqlite-wrapped__feedback:not(:empty),
+.sqlite-wrapped details,
+.sqlite-wrapped [data-wrapped-text] {
+    margin-top: var(--spacing-2);
+}
+
+.sqlite-wrapped details {
+    font-size: 0.875rem;
+    line-height: 1.5;
+}
+
+.sqlite-wrapped summary {
+    cursor: pointer;
+    font-weight: 650;
+}
+
+.sqlite-wrapped summary:hover {
+    color: var(--color-primary-container);
+}
+
+.sqlite-wrapped summary:focus-visible {
+    outline: 2px solid var(--color-primary-container);
+    outline-offset: 2px;
+}

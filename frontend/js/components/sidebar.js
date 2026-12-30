@@ -43,6 +43,7 @@ const sidebarItems = [
             { label: 'DOCUMENTS', href: '#/documents', key: 'documents' },
             { label: 'BACKUPS', href: '#/backups', key: 'backups' },
             { label: 'TEXT2STRUCT', href: '#/text-to-struct', key: 'textToStruct' },
+            { label: 'DISCOVER', href: '#/discovery', key: 'discovery' },
         ],
     },
     {
@@ -78,7 +79,7 @@ function getActiveSidebarKey(routeName) {
         return 'insights';
     }
 
-    if (routeName === 'documents' || routeName === 'backups' || routeName === 'textToStruct') {
+    if (routeName === 'documents' || routeName === 'backups' || routeName === 'textToStruct' || routeName === 'discovery') {
         return 'workspace';
     }
 

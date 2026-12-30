@@ -25,6 +25,54 @@ sqlite-hub types generate --help
 
 Database-scoped commands consistently use `--db <database>`. A database can be selected by its SQLite Hub ID or label.
 
+## SQLite Wrapped
+
+Count SQLite files in the [default app folders](find-installed-databases.md) for your OS. There is no need to start the web app, configure a connection or install the CLI globally.
+
+```bash
+npx sqlite-hub wrapped --json
+npx sqlite-hub scan
+```
+
+With the CLI on your PATH, use `wrapped` or its exact alias `scan`.
+
+```bash
+sqlite-hub wrapped
+sqlite-hub wrapped --json
+sqlite-hub scan --json
+sqlite-hub wrapped --directory ./fixtures --json
+sqlite-hub wrapped --directory ./first --directory=./second
+sqlite-hub wrapped --help
+```
+
+Each `--directory` adds an existing, accessible folder to a custom scan. Specify up to eight folders. Relative paths start at the current working directory. With any explicit folder, the CLI scans **only** the supplied folders. Empty values, leading or trailing whitespace, parent directory segments, missing folders, files and symbolic links as roots fail the command before scanning. There is no retry against default folders.
+
+The scanner reads file metadata and SQLite headers locally. Each matching normalized path counts once, including connected files and files without extensions. Symlinks and SQLite sidecars are excluded from matches and byte totals. No databases are imported, no SQL runs and the CLI leaves the connection registry untouched.
+
+### Agent contract
+
+Without `--json`, the command prints a short summary. With `--json`, successful stdout contains one object and a newline, with no colors or progress messages. This synthetic example uses the same versioned result as [MCP](MCP.md#sqlite-wrapped).
+
+```json
+{
+  "schemaVersion": 1,
+  "status": "completed",
+  "platform": "darwin",
+  "profile": "default",
+  "databaseCount": 2,
+  "totalSizeBytes": 24576,
+  "largestDatabaseBytes": 16384,
+  "extensionlessCount": 1,
+  "estimatedAppCount": null,
+  "scannedFileCount": 4,
+  "inaccessibleCount": 0
+}
+```
+
+Check the exit code before parsing stdout. For version 1, `profile` is `default` or `custom` in the CLI. The GUI can also combine locations as `mixed`. `platform` is `darwin`, `win32`, `linux` or `other`. Both sizes are main-file bytes and are zero when no files match. `estimatedAppCount` counts distinct reliable app identifiers and is `null` if none could be inferred. `scannedFileCount` counts regular files encountered, including non-matches. If `inaccessibleCount` is positive, indicate limited coverage. The snapshot describes only the selected folders at scan time.
+
+On failure, stdout is empty. With `--json`, stderr contains a single error object with `success: false`, `error.code` and `error.message`. Invalid arguments return `CLI_USAGE`. A failed or expired scan returns `SCAN_FAILED`. Ctrl+C cancels the scan and returns `SCAN_INTERRUPTED`. These commands never print paths or partial totals on failure.
+
 ## Starting SQLite Hub
 
 Running the CLI without a command starts the server on port `4173`:
@@ -290,6 +338,7 @@ sqlite-hub backup create --db Unit-00 --json
 
 - `0`: command completed successfully
 - `1`: invalid syntax, missing arguments, lookup failure, execution failure, or file-output failure
+- `130` indicates that SIGINT interrupted `wrapped` or `scan`.
 
 Syntax errors include the relevant command usage. Use the command's `--help` page for all accepted arguments and options.
 

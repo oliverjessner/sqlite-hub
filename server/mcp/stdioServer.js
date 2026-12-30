@@ -8,6 +8,7 @@ const { McpStatusService } = require("../services/mcpStatusService");
 const { MCP_TOOL_DEFINITIONS, McpToolService } = require("../services/mcpToolService");
 const { resolveAppStatePaths } = require("../utils/appPaths");
 const { errorResponse, ValidationError } = require("../utils/errors");
+const { isWrappedTool } = require("./wrapped");
 
 function createAppStateStore() {
   const packageRoot = path.resolve(__dirname, "../..");
@@ -81,7 +82,7 @@ async function startMcpStdioServer({ input = process.stdin, output = process.std
 
   function reportError(problem, request = null) {
     try {
-      services.statusService.markRequestError(problem, request);
+      if (!isWrappedTool(request?.params?.name)) services.statusService.markRequestError(problem, request);
     } catch {
       // Diagnostics still reach stderr if the state database is unavailable.
     }
@@ -104,13 +105,14 @@ async function startMcpStdioServer({ input = process.stdin, output = process.std
     if (message.method && message.id !== undefined) {
       let resolve;
       const done = new Promise((finished) => { resolve = finished; });
+      const wrapped = isWrappedTool(message.params?.name);
       requests.set(message.id, {
         done,
         resolve,
         message: {
           id: message.id,
           method: message.method,
-          params: { name: message.params?.name, arguments: { databaseId: message.params?.arguments?.databaseId } },
+          params: { name: message.params?.name, arguments: wrapped ? {} : { databaseId: message.params?.arguments?.databaseId } },
         },
       });
     }
@@ -124,7 +126,11 @@ async function startMcpStdioServer({ input = process.stdin, output = process.std
       const problem = message.error.data?.diagnostics
         ? message.error.data
         : { code: message.error.code, message: "Invalid MCP request. Check the method and parameters." };
-      reportError(problem, requests.get(message.id)?.message);
+      const request = requests.get(message.id)?.message;
+      if (isWrappedTool(request?.params?.name) && !message.error.data?.diagnostics) {
+        message = { ...message, error: problem };
+      }
+      reportError(problem, request);
     }
     try {
       await send(message);
@@ -147,6 +153,7 @@ async function startMcpStdioServer({ input = process.stdin, output = process.std
       // A cancelled request may still have a queued tool callback in the SDK.
       await new Promise((resolve) => setImmediate(resolve));
       await Promise.allSettled([...activeCalls]);
+      services.toolService.dispose?.();
       await server.close();
       output.off("error", onOutputError);
       requests.clear();

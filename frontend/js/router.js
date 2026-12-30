@@ -42,6 +42,8 @@ export function parseHash(hash = window.location.hash) {
     }
 
     switch (segments[0]) {
+        case 'discovery':
+            return { name: 'discovery', path: '/discovery', params: {} };
         case 'connections':
             return { name: 'connections', path: '/connections', params: {} };
         case 'backups':

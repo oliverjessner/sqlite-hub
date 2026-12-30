@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const Database = require("better-sqlite3");
+const { SqliteWrapped, scanProfile } = require("./sqliteWrapped");
 const { NotFoundError, ValidationError } = require("../../utils/errors");
 const {
   assertSafePathInput,
@@ -133,22 +134,22 @@ function expandHome(inputPath, homeDirectory = os.homedir()) {
   return value.startsWith("~/") ? path.join(homeDirectory, value.slice(2)) : value;
 }
 
-function normalizePathForComparison(inputPath, options = {}) {
-  const homeDirectory = options.homeDirectory ?? os.homedir();
-  const platform = options.platform ?? process.platform;
-  const absolutePath = path.resolve(expandHome(inputPath, homeDirectory));
-  let canonicalPath = absolutePath;
-
-  try {
-    canonicalPath = fs.realpathSync.native(absolutePath);
-  } catch {
-    canonicalPath = absolutePath;
-  }
-
+function comparisonKey(canonicalPath, platform) {
   const normalized = path.normalize(canonicalPath).replace(/[\\/]+$/, "") || path.parse(canonicalPath).root;
   return platform === "darwin" || platform === "win32"
     ? normalized.toLocaleLowerCase("en-US")
     : normalized;
+}
+
+function normalizePathForComparison(inputPath, options = {}) {
+  const homeDirectory = options.homeDirectory ?? os.homedir();
+  const platform = options.platform ?? process.platform;
+  const absolutePath = path.resolve(expandHome(inputPath, homeDirectory));
+  try {
+    return comparisonKey(fs.realpathSync.native(absolutePath), platform);
+  } catch {
+    return comparisonKey(absolutePath, platform);
+  }
 }
 
 function hasPermissionBit(stat, mask) {
@@ -171,12 +172,10 @@ async function canAccess(filePath, mode, permissionMask) {
 async function hasSqliteHeader(filePath) {
   let handle;
   try {
-    handle = await fs.promises.open(filePath, "r");
+    handle = await fs.promises.open(filePath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
     const header = Buffer.alloc(SQLITE_HEADER.length);
     const { bytesRead } = await handle.read(header, 0, header.length, 0);
     return bytesRead === SQLITE_HEADER.length && header.equals(SQLITE_HEADER);
-  } catch {
-    return false;
   } finally {
     await handle?.close().catch(() => {});
   }
@@ -205,6 +204,24 @@ function friendlyBundleName(bundleIdentifier) {
     return APPLICATION_NAMES.get(normalized);
   }
 
+  return null;
+}
+
+// Human-readable folder labels are not identities. Count only known mappings
+// and IDs in dedicated per-app namespaces, never shared app group directories.
+function wrappedApplicationId(filePath, root) {
+  if (root.custom || root.key === "groupContainers") return null;
+  const segments = path.relative(root.path, filePath).split(path.sep);
+  if (segments.length < 2) return null;
+  const id = segments[0].toLowerCase();
+  if (APPLICATION_NAMES.has(id)) return id;
+  if (["applicationSupport", "systemApplicationSupport"].includes(root.key)
+      && segments.length > 2 && segments[0] === "Google" && segments[1] === "Chrome") {
+    return "com.google.chrome";
+  }
+  if (["containers", "flatpakData"].includes(root.key) && /^[a-z][\w-]*(?:\.[\w-]+){2,}$/.test(id)) {
+    return id;
+  }
   return null;
 }
 
@@ -253,17 +270,50 @@ function nextUniqueLabel(baseLabel, usedLabels) {
   return candidate;
 }
 
-function publicSession(session) {
+function scanPage({ offset, limit } = {}) {
+  if (offset === undefined && limit === undefined) return null;
+  const start = offset ?? 0;
+  const size = limit ?? 250;
+  const integer = value => ["number", "string"].includes(typeof value)
+    && /^\d+$/.test(value) && Number.isSafeInteger(Number(value));
+  if (!integer(start) || !integer(size) || Number(size) < 1 || Number(size) > 1000) {
+    throw new ValidationError("Use a non-negative offset and a limit between 1 and 1000.");
+  }
+  return { offset: Number(start), limit: Number(size) };
+}
+
+function publicSession(session, page = null) {
+  const wrapped = session.finalWrapped
+    ? { ...session.finalWrapped }
+    : session.aggregate.snapshot(session.status, session.progress);
+  const summary = { id: session.id, status: session.status, wrapped };
+  if (session.aggregateOnly) return summary;
+
+  // Results are append-only. A paged client needs to transfer only new rows.
+  const results = page ? session.results.slice(page.offset, page.offset + page.limit) : session.results;
   return {
-    id: session.id,
-    status: session.status,
+    ...summary,
     startedAt: session.startedAt,
+    expiresAt: new Date(session.expiresAt).toISOString(),
     completedAt: session.completedAt,
     showAlreadyConnected: session.showAlreadyConnected,
     roots: session.roots.map((root) => ({ key: root.key, label: root.label, path: root.path, custom: root.custom })),
     progress: { ...session.progress },
-    results: session.results.map((result) => ({ ...result })),
+    results: results.map((result) => ({ ...result })),
+    resultCount: session.results.length,
+    nextOffset: (page?.offset ?? 0) + results.length,
   };
+}
+
+function finishSession(session, status) {
+  if (session.status !== "running") return;
+  session.status = status;
+  session.completedAt = new Date().toISOString();
+  session.progress.currentPath = "";
+  session.finalWrapped = session.aggregate.snapshot(status, session.progress);
+  session.aggregate = null;
+  session.seenDirectories.clear();
+  session.existingConnections.clear();
 }
 
 class DatabaseDiscoveryService {
@@ -273,6 +323,7 @@ class DatabaseDiscoveryService {
     this.platform = options.platform ?? process.platform;
     this.environment = options.environment ?? process.env;
     this.previewTimeoutMs = options.previewTimeoutMs ?? 750;
+    this.sessionTtlMs = options.sessionTtlMs ?? SESSION_TTL_MS;
     this.sessions = new Map();
     this.scanLocations = options.scanLocations ?? createPlatformScanLocations({
       platform: this.platform,
@@ -291,16 +342,32 @@ class DatabaseDiscoveryService {
   }
 
   pruneSessions() {
-    const cutoff = Date.now() - SESSION_TTL_MS;
+    const now = Date.now();
     for (const [id, session] of this.sessions.entries()) {
-      if (new Date(session.startedAt).getTime() < cutoff) {
-        session.cancelled = true;
-        this.sessions.delete(id);
-      }
+      if (session.expiresAt <= now) this.deleteScan(id);
     }
   }
 
+  deleteScan(id) {
+    const session = this.sessions.get(id);
+    if (!session) return;
+    clearTimeout(session.timer);
+    finishSession(session, "cancelled");
+    this.sessions.delete(id);
+  }
+
+  dispose() {
+    for (const id of this.sessions.keys()) this.deleteScan(id);
+  }
+
   resolveRoots({ locationKeys, customDirectories } = {}) {
+    if (locationKeys !== undefined && !Array.isArray(locationKeys)) {
+      throw new ValidationError("Select scan locations from the available list.");
+    }
+    if (customDirectories !== undefined
+        && (!Array.isArray(customDirectories) || customDirectories.length > MAX_CUSTOM_DIRECTORIES)) {
+      throw new ValidationError("Select up to eight custom directories.");
+    }
     const requestedKeys = new Set(
       Array.isArray(locationKeys)
         ? locationKeys
@@ -320,11 +387,14 @@ class DatabaseDiscoveryService {
       });
     }
 
-    const custom = Array.isArray(customDirectories) ? customDirectories.slice(0, MAX_CUSTOM_DIRECTORIES) : [];
-    for (const directory of custom) {
+    // A selected symlink is skipped below. Don't let it mask a separately
+    // selected real directory by resolving both to the same target here.
+    for (const directory of customDirectories ?? []) {
       const safeDirectory = assertSafePathInput(directory, "Scan directory");
+      if (safeDirectory !== directory) throw new ValidationError("Scan directories cannot start or end with whitespace.");
       const resolved = path.resolve(expandHome(safeDirectory, this.homeDirectory));
-      if (!roots.some((root) => normalizePathForComparison(root.path, this) === normalizePathForComparison(resolved, this))) {
+      const key = comparisonKey(resolved, this.platform);
+      if (!roots.some(root => comparisonKey(root.path, this.platform) === key)) {
         roots.push({ key: `custom:${roots.length}`, label: path.basename(resolved) || resolved, path: resolved, custom: true });
       }
     }
@@ -347,17 +417,22 @@ class DatabaseDiscoveryService {
 
   startScan(options = {}) {
     this.pruneSessions();
+    const roots = this.resolveRoots(options);
+    const aggregateOnly = Boolean(options.aggregateOnly);
     const session = {
       id: crypto.randomUUID(),
       status: "running",
       startedAt: new Date().toISOString(),
       completedAt: null,
-      cancelled: false,
+      expiresAt: Date.now() + this.sessionTtlMs,
+      aggregateOnly,
+      aggregate: new SqliteWrapped(this.platform, scanProfile(roots, this.scanLocations)),
       showAlreadyConnected: Boolean(options.showAlreadyConnected),
-      roots: this.resolveRoots(options),
+      roots,
       results: [],
-      seenPaths: new Set(),
-      existingConnections: this.getExistingConnectionMap(),
+      resultsById: new Map(),
+      seenDirectories: new Set(),
+      existingConnections: aggregateOnly ? new Map() : this.getExistingConnectionMap(),
       progress: {
         scannedDirectories: 0,
         scannedFiles: 0,
@@ -369,12 +444,12 @@ class DatabaseDiscoveryService {
     };
 
     this.sessions.set(session.id, session);
-    this.runScan(session).catch(() => {
-      if (session.status === "running") {
-        session.status = "failed";
-        session.completedAt = new Date().toISOString();
-      }
-    });
+    session.timer = setTimeout(() => this.deleteScan(session.id), this.sessionTtlMs);
+    session.timer.unref();
+    session.done = this.runScan(session).then(
+      () => finishSession(session, "completed"),
+      () => finishSession(session, "failed")
+    );
     return publicSession(session);
   }
 
@@ -387,63 +462,75 @@ class DatabaseDiscoveryService {
     return session;
   }
 
-  getScan(sessionId) {
-    return publicSession(this.getSession(sessionId));
+  getScan(sessionId, options) {
+    return publicSession(this.getSession(sessionId), scanPage(options));
   }
 
-  cancelScan(sessionId) {
+  async waitForScan(sessionId) {
     const session = this.getSession(sessionId);
-    session.cancelled = true;
-    if (session.status === "running") {
-      session.status = "cancelled";
-      session.completedAt = new Date().toISOString();
-    }
+    await session.done;
     return publicSession(session);
+  }
+
+  cancelScan(sessionId, options) {
+    const page = scanPage(options);
+    const session = this.getSession(sessionId);
+    finishSession(session, "cancelled");
+    return publicSession(session, page);
   }
 
   async runScan(session) {
     for (const root of session.roots) {
-      if (session.cancelled) {
-        break;
-      }
+      if (session.status !== "running") break;
       await this.scanRoot(session, root);
-    }
-
-    if (!session.cancelled) {
-      session.status = "completed";
-      session.completedAt = new Date().toISOString();
-      session.progress.currentPath = "";
     }
   }
 
   async scanRoot(session, root) {
-    const queue = [root.path];
+    const pending = [root.path];
 
-    while (queue.length && !session.cancelled) {
-      const directoryPath = queue.shift();
+    while (pending.length && session.status === "running") {
+      const directoryPath = pending.pop();
       session.progress.currentPath = directoryPath;
       let directory;
 
       try {
+        const stat = await fs.promises.lstat(directoryPath);
+        if (session.status !== "running" || stat.isSymbolicLink()) continue;
+        if (session.roots.length > 1) {
+          const key = normalizePathForComparison(directoryPath, this);
+          if (session.seenDirectories.has(key)) continue;
+          session.seenDirectories.add(key);
+        }
+        if (!stat.isDirectory() || !hasPermissionBit(stat, 0o444)
+            || (this.platform !== "win32" && !hasPermissionBit(stat, 0o111))) {
+          session.progress.inaccessibleCount += 1;
+          continue;
+        }
         directory = await fs.promises.opendir(directoryPath);
-        session.progress.scannedDirectories += 1;
+        if (session.status === "running") session.progress.scannedDirectories += 1;
       } catch {
-        session.progress.inaccessibleCount += 1;
+        if (session.status === "running") session.progress.inaccessibleCount += 1;
         continue;
       }
 
       try {
-        for await (const entry of directory) {
-          if (session.cancelled) {
+        while (session.status === "running") {
+          let entry;
+          try {
+            entry = await directory.read();
+          } catch {
+            if (session.status === "running") session.progress.inaccessibleCount += 1;
             break;
           }
+          if (!entry || session.status !== "running") break;
           const entryPath = path.join(directoryPath, entry.name);
 
           if (entry.isSymbolicLink()) {
             continue;
           }
           if (entry.isDirectory()) {
-            queue.push(entryPath);
+            pending.push(entryPath);
             continue;
           }
           if (!entry.isFile()) {
@@ -458,8 +545,8 @@ class DatabaseDiscoveryService {
             await new Promise((resolve) => setImmediate(resolve));
           }
         }
-      } catch {
-        session.progress.inaccessibleCount += 1;
+      } finally {
+        await directory.close();
       }
     }
   }
@@ -470,54 +557,36 @@ class DatabaseDiscoveryService {
     }
 
     let resolvedPath;
+    let canonicalPath;
+    let stat;
     try {
       resolvedPath = resolvePathInsideDirectory(
         root.path,
         filePath,
         "Discovered database path"
       );
-    } catch {
-      session.progress.inaccessibleCount += 1;
-      return;
-    }
-
-    let stat;
-    try {
       stat = await fs.promises.lstat(resolvedPath);
-    } catch {
-      session.progress.inaccessibleCount += 1;
-      return;
-    }
-
-    if (!stat.isFile() || stat.isSymbolicLink() || stat.size < MIN_DATABASE_SIZE_BYTES) {
-      return;
-    }
-
-    try {
-      resolveExistingPathInsideDirectory(
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.size < MIN_DATABASE_SIZE_BYTES) return;
+      canonicalPath = resolveExistingPathInsideDirectory(
         root.path,
         resolvedPath,
         "Discovered database path"
       );
+      if (!(await canAccess(resolvedPath, fs.constants.R_OK, hasPermissionBit(stat, 0o444)))) {
+        if (session.status === "running") session.progress.inaccessibleCount += 1;
+        return;
+      }
+      if (!(await hasSqliteHeader(resolvedPath))) return;
     } catch {
-      session.progress.inaccessibleCount += 1;
+      if (session.status === "running") session.progress.inaccessibleCount += 1;
       return;
     }
 
-    const isReadable = await canAccess(resolvedPath, fs.constants.R_OK, hasPermissionBit(stat, 0o444));
-    if (!isReadable) {
-      session.progress.inaccessibleCount += 1;
-      return;
-    }
-    if (!(await hasSqliteHeader(resolvedPath))) {
-      return;
-    }
-
-    const normalizedPath = normalizePathForComparison(resolvedPath, this);
-    if (session.seenPaths.has(normalizedPath)) {
-      return;
-    }
-    session.seenPaths.add(normalizedPath);
+    if (session.status !== "running") return;
+    const normalizedPath = comparisonKey(canonicalPath, this.platform);
+    // Wrapped describes the scan, including matches hidden by private UI filters.
+    const unique = session.aggregate.record(normalizedPath, stat.size, wrappedApplicationId(resolvedPath, root));
+    if (!unique || session.aggregateOnly) return;
 
     const existing = session.existingConnections.get(normalizedPath) ?? null;
     if (existing) {
@@ -528,6 +597,7 @@ class DatabaseDiscoveryService {
     }
 
     const isWritable = await canAccess(resolvedPath, fs.constants.W_OK, hasPermissionBit(stat, 0o222));
+    if (session.status !== "running") return;
     const application = inferApplication(resolvedPath, root);
     const extension = path.extname(resolvedPath).toLowerCase();
     const hasWal = fs.existsSync(`${resolvedPath}-wal`);
@@ -540,7 +610,7 @@ class DatabaseDiscoveryService {
       sizeBytes: stat.size,
       modifiedAt: stat.mtime.toISOString(),
       extension: extension || null,
-      isReadable,
+      isReadable: true,
       isWritable,
       hasWal,
       hasShm,
@@ -558,19 +628,19 @@ class DatabaseDiscoveryService {
     };
 
     session.results.push(result);
+    session.resultsById.set(result.id, result);
     session.progress.discoveredCount += 1;
   }
 
   async inspectDatabase(sessionId, resultId) {
-    const session = this.getSession(sessionId);
-    const result = session.results.find((item) => item.id === resultId);
-    if (!result) {
-      throw new NotFoundError("Discovered database was not found in this scan.");
-    }
+    const result = this.resolveResult(sessionId, resultId);
 
     result.previewStatus = "loading";
     let db;
     try {
+      if (!fs.lstatSync(result.path).isFile() || normalizePathForComparison(result.path, this) !== result.normalizedPath) {
+        throw new Error("The discovered file has changed.");
+      }
       db = new Database(result.path, {
         readonly: true,
         fileMustExist: true,
@@ -602,7 +672,7 @@ class DatabaseDiscoveryService {
 
   resolveResult(sessionId, resultId) {
     const session = this.getSession(sessionId);
-    const result = session.results.find((item) => item.id === resultId);
+    const result = session.resultsById.get(resultId);
     if (!result) {
       throw new NotFoundError("Discovered database was not found in this scan.");
     }
@@ -624,7 +694,7 @@ class DatabaseDiscoveryService {
     const failed = [];
 
     for (const resultId of requestedIds) {
-      const result = session.results.find((item) => item.id === resultId);
+      const result = session.resultsById.get(resultId);
       if (!result || result.isAlreadyConnected) {
         failed.push({ id: resultId, reason: "Database is no longer importable." });
         continue;
@@ -632,10 +702,11 @@ class DatabaseDiscoveryService {
 
       try {
         const stat = fs.lstatSync(result.path);
-        if (stat.isSymbolicLink() || !stat.isFile() || stat.size < MIN_DATABASE_SIZE_BYTES || !hasSqliteHeaderSync(result.path)) {
+        const normalizedPath = normalizePathForComparison(result.path, this);
+        if (!stat.isFile() || normalizedPath !== result.normalizedPath ||
+            stat.size < MIN_DATABASE_SIZE_BYTES || !hasSqliteHeaderSync(result.path)) {
           throw new Error("File is no longer a readable SQLite database.");
         }
-        const normalizedPath = normalizePathForComparison(result.path, this);
         if (existingPaths.has(normalizedPath)) {
           throw new Error("Database is already connected.");
         }
@@ -650,6 +721,9 @@ class DatabaseDiscoveryService {
           makeActive: false,
         });
         added.push(connection);
+        result.isAlreadyConnected = true;
+        result.existingConnectionId = connection.id;
+        session.progress.alreadyConnectedCount += 1;
         existingPaths.set(normalizedPath, connection);
       } catch (error) {
         failed.push({ id: resultId, path: result.path, reason: error.message });
@@ -662,6 +736,7 @@ class DatabaseDiscoveryService {
 
 module.exports = {
   DatabaseDiscoveryService,
+  MAX_CUSTOM_DIRECTORIES,
   MACOS_SCAN_LOCATIONS,
   MIN_DATABASE_SIZE_BYTES,
   SCAN_LOCATIONS: MACOS_SCAN_LOCATIONS,

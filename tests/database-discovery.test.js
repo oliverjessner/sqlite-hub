@@ -140,6 +140,7 @@ test("database discovery rejects traversal roots and candidates outside the scan
 
   const service = createTestService(root);
   const session = {
+    status: "running",
     existingConnections: new Map(),
     progress: {
       alreadyConnectedCount: 0,
@@ -147,7 +148,6 @@ test("database discovery rejects traversal roots and candidates outside the scan
       inaccessibleCount: 0,
     },
     results: [],
-    seenPaths: new Set(),
     showAlreadyConnected: false,
   };
 
@@ -195,6 +195,10 @@ test("database discovery excludes sidecars, symlinks, unreadable files, and dupl
     ? [databasePath]
     : [databasePath, unreadablePath];
   assert.deepEqual(completed.results.map((item) => item.path).sort(), expectedPaths.sort());
+  assert.equal(completed.wrapped.databaseCount, expectedPaths.length);
+  assert.equal(completed.wrapped.totalSizeBytes, expectedPaths.reduce((sum, item) => sum + fs.statSync(item).size, 0));
+  assert.equal(completed.wrapped.scannedFileCount, 5);
+  assert.equal(completed.wrapped.inaccessibleCount, unreadablePermissionsAreEnforced ? 1 : 0);
   if (unreadablePermissionsAreEnforced) {
     assert.ok(completed.progress.inaccessibleCount >= 1);
   }
@@ -210,12 +214,14 @@ test("database discovery normalizes paths and hides existing Connections by defa
   const hidden = await waitForScan(service, service.startScan({ customDirectories: [root] }).id);
   assert.equal(hidden.results.length, 0);
   assert.equal(hidden.progress.alreadyConnectedCount, 1);
+  assert.equal(hidden.wrapped.databaseCount, 1);
 
   const shown = await waitForScan(
     service,
     service.startScan({ customDirectories: [root], showAlreadyConnected: true }).id
   );
   assert.equal(shown.results[0].isAlreadyConnected, true);
+  assert.deepEqual(hidden.wrapped, shown.wrapped);
   assert.equal(shown.results[0].existingConnectionId, "known");
   assert.equal(
     normalizePathForComparison(databasePath, { platform: "darwin" }),
@@ -259,8 +265,29 @@ test("database discovery scans are cancellable", async (t) => {
   const cancelled = service.cancelScan(started.id);
 
   assert.equal(cancelled.status, "cancelled");
+  assert.equal(cancelled.wrapped.status, "cancelled");
   await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(service.getScan(started.id).status, "cancelled");
+});
+
+test("discovery skips directory links and rejects a symlink substituted before preview or import", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "sqlite-hub-discovery-links-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const directory = path.join(root, "real");
+  const alias = path.join(root, "alias");
+  const file = createSqlite(path.join(directory, "example"));
+  const replacement = createSqlite(path.join(root, "elsewhere.db"));
+  fs.symlinkSync(directory, alias, "dir");
+  const service = createTestService(root);
+  const started = service.startScan({ customDirectories: [alias, directory] });
+  const completed = await service.waitForScan(started.id);
+  assert.deepEqual(completed.results.map(item => item.path), [file]);
+  const result = completed.results[0];
+  fs.unlinkSync(file);
+  fs.symlinkSync(replacement, file);
+  assert.equal((await service.inspectDatabase(started.id, result.id)).previewStatus, "failed");
+  assert.equal(service.importDatabases(started.id, [result.id]).failed.length, 1);
+  assert.deepEqual(service.getScan(started.id).wrapped, completed.wrapped);
 });
 
 test("database discovery imports selected databases with unique names and partial success", async (t) => {
@@ -286,6 +313,9 @@ test("database discovery imports selected databases with unique names and partia
   assert.equal(imported.failed.length, 1);
   assert.equal(imported.added[0].label, "Arc – History (2)");
   assert.equal(imported.added[0].readOnly, true);
+  const updated = service.getScan(completed.id);
+  assert.equal(updated.results.find(item => item.id === history.id).isAlreadyConnected, true);
+  assert.deepEqual(updated.wrapped, completed.wrapped);
 });
 
 test("extensionless discovered databases can be remembered and opened read-only", (t) => {

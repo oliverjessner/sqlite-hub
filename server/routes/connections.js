@@ -98,7 +98,8 @@ function createConnectionsRouter({ connectionManager, importService, backupServi
   router.post(
     "/discovery/scan",
     route((req, res) => {
-      const data = databaseDiscoveryService.startScan(req.body ?? {});
+      const { locationKeys, customDirectories, showAlreadyConnected } = req.body ?? {};
+      const data = databaseDiscoveryService.startScan({ locationKeys, customDirectories, showAlreadyConnected });
       res.status(202).json(successResponse({ message: "Local database scan started.", data, readOnly: true }));
     })
   );
@@ -106,14 +107,16 @@ function createConnectionsRouter({ connectionManager, importService, backupServi
   router.get(
     "/discovery/scan/:sessionId",
     route((req, res) => {
-      res.json(successResponse({ data: databaseDiscoveryService.getScan(req.params.sessionId), readOnly: true }));
+      const data = databaseDiscoveryService.getScan(req.params.sessionId, req.query);
+      res.json(successResponse({ data, readOnly: true }));
     })
   );
 
   router.post(
     "/discovery/scan/:sessionId/cancel",
     route((req, res) => {
-      res.json(successResponse({ message: "Database scan cancelled.", data: databaseDiscoveryService.cancelScan(req.params.sessionId), readOnly: true }));
+      const data = databaseDiscoveryService.cancelScan(req.params.sessionId, req.query);
+      res.json(successResponse({ message: "Database scan cancelled.", data, readOnly: true }));
     })
   );
 

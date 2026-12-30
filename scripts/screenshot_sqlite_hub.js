@@ -24,8 +24,8 @@ const MENU_SCENARIOS = [
     slug: "connections",
     path: "/connections",
     drawers: [],
-    modalActions: ["open-database-discovery"],
   },
+  { slug: "discovery", path: "/discovery", drawers: [] },
   { slug: "overview", path: "/overview", drawers: [] },
   {
     slug: "browse",

@@ -49,7 +49,6 @@ import {
     clearEditorResults,
     clearQueryHistorySelection,
     clearConnectionTagFilters,
-    clearDiscoveredDatabaseSelection,
     closeModal,
     checkSettingsAppVersion,
     dismissMediaTaggingIssue,
@@ -70,7 +69,6 @@ import {
     loadMoreLogs,
     loadMoreDataSheets,
     openModal,
-    openDatabaseDiscoveryModal,
     openOverviewInFinder,
     loadOverviewDetails,
     runIntegrityCheck,
@@ -193,7 +191,6 @@ import {
     submitGenerateDataRows,
     submitRowUpdatePreviewConfirmation,
     previewGenerateDataRows,
-    previewDiscoveredDatabase,
     setQueryHistoryPanelVisibility,
     setQueryHistoryCompact,
     selectDataTable,
@@ -246,7 +243,6 @@ import {
     toggleCurrentMediaTagSelection,
     toggleConnectionTagFilter,
     toggleQueryHistorySavedState,
-    addDatabaseDiscoveryDirectory,
     addEditConnectionTag,
     updateCurrentMediaTaggingField,
     updateCurrentMediaTaggingTagFormField,
@@ -267,15 +263,6 @@ import {
     updateGenerateTypesModal,
     updateEditConnectionTagQuery,
     removeEditConnectionTag,
-    removeDatabaseDiscoveryDirectory,
-    revealDiscoveredDatabase,
-    cancelDatabaseDiscoveryScan,
-    startDatabaseDiscoveryScan,
-    selectAllDiscoveredDatabases,
-    toggleDiscoveredDatabaseSelection,
-    updateDatabaseDiscoveryField,
-    confirmDiscoveredDatabaseImport,
-    importSelectedDiscoveredDatabases,
     addCurrentTableDesignerColumn,
     applyCurrentMediaTaggingSelection,
     removeCurrentTableDesignerColumn,
@@ -311,6 +298,7 @@ import { renderSettingsView } from './views/settings.js';
 import { renderStructureView } from './views/structure.js';
 import { renderAdvisorProgress, renderTableAdvisorView } from './views/tableAdvisor.js';
 import { renderTableDesignerView } from './views/tableDesigner.js';
+import { renderDiscoveryView, mountDiscovery } from './views/discovery.js';
 import { getInputStats, renderDeduplicatePicker, renderTextToStructView } from './views/textToStruct.js';
 import { findControl, replaceChildrenFromRenderedMarkup, replaceElementFromRenderedMarkup } from './utils/dom.js';
 import { resolveDocumentTitle } from './utils/documentTitle.js';
@@ -373,6 +361,7 @@ let lastRenderedTopNavMarkup = '';
 let lastRenderedSidebarMarkup = '';
 let lastRenderedStatusBarMarkup = '';
 let lastRenderedMainMarkup = '';
+let unmountDiscovery;
 let virtualResults = null;
 let virtualSheets = null;
 let resultPosition = null;
@@ -477,33 +466,6 @@ function syncMediaTagSelectionUi(input, checked) {
     input.checked = Boolean(checked);
     tagOption?.classList.toggle('is-selected', Boolean(checked));
     syncMediaTaggingApplyButtonUi(input);
-}
-
-function syncDatabaseDiscoverySelectionUi(selectedDatabaseIds = []) {
-    if (!(shellRefs.modal instanceof HTMLElement)) {
-        return false;
-    }
-
-    const selectedIds = new Set(selectedDatabaseIds);
-    for (const input of shellRefs.modal.querySelectorAll('[data-bind="discovered-database-selection"]')) {
-        if (input instanceof HTMLInputElement) {
-            input.checked = selectedIds.has(input.dataset.resultId);
-        }
-    }
-
-    const selectedCount = selectedIds.size;
-    const clearButton = shellRefs.modal.querySelector('[data-action="clear-discovered-database-selection"]');
-    if (clearButton instanceof HTMLButtonElement) {
-        clearButton.disabled = selectedCount === 0;
-    }
-
-    const importButton = shellRefs.modal.querySelector('[data-action="confirm-discovered-database-import"]');
-    if (importButton instanceof HTMLButtonElement) {
-        importButton.disabled = selectedCount === 0;
-        importButton.textContent = `Import ${selectedCount} ${selectedCount === 1 ? 'database' : 'databases'}`;
-    }
-
-    return true;
 }
 
 function syncMediaTaggingApplyButtonUi(node) {
@@ -1559,6 +1521,8 @@ function resolveView(state) {
             return renderChartsView(state);
         case 'documents':
             return renderDocumentsView(state);
+        case 'discovery':
+            return renderDiscoveryView();
         case 'textToStruct':
             return renderTextToStructView(state);
         case 'data':
@@ -1970,6 +1934,7 @@ function renderApp(state, change) {
         'logs',
         'documents',
         'textToStruct',
+        'discovery',
         'structure',
         'tableDesigner',
         'tableAdvisor',
@@ -2120,7 +2085,13 @@ function renderApp(state, change) {
             resultPosition = state.editor.result ? position : null;
             virtualResults = null;
         }
+        unmountDiscovery?.();
+        unmountDiscovery = null;
         replaceChildrenFromRenderedMarkup(shellRefs.view, main);
+        if (state.route.name === 'discovery') unmountDiscovery = mountDiscovery(shellRefs.view);
+        if (previousRouteName === 'discovery' && ['landing', 'connections'].includes(state.route.name)) {
+            shellRefs.view.querySelector('[data-action="open-database-discovery"]')?.focus({ preventScroll: true });
+        }
         if (advisorFocus) {
             const action = state.tableAdvisor.running ? 'cancel-table-analysis' : 'analyze-table-data';
             const control = advisorFocus.matches('button')
@@ -3419,57 +3390,7 @@ async function handleAction(actionNode) {
             openEditConnectionModal(actionNode.dataset.connectionId);
             return;
         case 'open-database-discovery':
-            await openDatabaseDiscoveryModal();
-            return;
-        case 'start-database-discovery-scan':
-            await startDatabaseDiscoveryScan();
-            return;
-        case 'cancel-database-discovery-scan':
-            await cancelDatabaseDiscoveryScan();
-            return;
-        case 'add-database-discovery-directory':
-            await addDatabaseDiscoveryDirectory();
-            return;
-        case 'remove-database-discovery-directory':
-            removeDatabaseDiscoveryDirectory(actionNode.dataset.directoryPath);
-            return;
-        case 'select-all-discovered-databases':
-            syncDatabaseDiscoverySelectionUi(selectAllDiscoveredDatabases({ notify: false }));
-            return;
-        case 'clear-discovered-database-selection':
-            syncDatabaseDiscoverySelectionUi(clearDiscoveredDatabaseSelection({ notify: false }));
-            return;
-        case 'preview-discovered-database':
-            await previewDiscoveredDatabase(actionNode.dataset.resultId);
-            return;
-        case 'reveal-discovered-database':
-            await revealDiscoveredDatabase(actionNode.dataset.resultId);
-            return;
-        case 'copy-discovered-database-path': {
-            const discovery = getState().modal;
-            const result = discovery?.kind === 'database-discovery'
-                ? discovery.results.find(item => item.id === actionNode.dataset.resultId)
-                : null;
-            if (!result || !navigator.clipboard?.writeText) {
-                showToast('Database path could not be copied.', 'alert');
-                return;
-            }
-            try {
-                await navigator.clipboard.writeText(result.path);
-                showToast('Database path copied.', 'success');
-            } catch {
-                showToast('Database path could not be copied.', 'alert');
-            }
-            return;
-        }
-        case 'confirm-discovered-database-import':
-            confirmDiscoveredDatabaseImport(true);
-            return;
-        case 'cancel-discovered-database-import':
-            confirmDiscoveredDatabaseImport(false);
-            return;
-        case 'execute-discovered-database-import':
-            await importSelectedDiscoveredDatabases();
+            router.navigate('/discovery');
             return;
         case 'clear-connection-tag-filters':
             clearConnectionTagFilters();
@@ -4668,14 +4589,6 @@ document.addEventListener('input', event => {
         return;
     }
 
-    if (bindNode.dataset.bind === 'database-discovery-field') {
-        if ((bindNode instanceof HTMLInputElement && bindNode.type === 'checkbox') || bindNode instanceof HTMLSelectElement) {
-            return;
-        }
-        updateDatabaseDiscoveryField(bindNode.dataset.field, bindNode.value);
-        return;
-    }
-
     if (bindNode.dataset.bind === 'text-to-struct-input') {
         setTextToStructInput(bindNode.value, { notify: false });
         syncTextToStructInputStats(bindNode.value);
@@ -4932,14 +4845,6 @@ document.addEventListener('change', event => {
         return;
     }
 
-    if (bindNode.dataset.bind === 'database-discovery-location') {
-        updateDatabaseDiscoveryField('location', {
-            key: bindNode.dataset.locationKey,
-            selected: bindNode instanceof HTMLInputElement && bindNode.checked,
-        });
-        return;
-    }
-
     // Text fields already update on input. Replacing the whole view on blur
     // would remove the Convert button between pointerdown and click.
     if (bindNode instanceof HTMLInputElement && bindNode.type === 'text' &&
@@ -4994,24 +4899,6 @@ document.addEventListener('change', event => {
     if (bindNode.dataset.bind === 'text-to-struct-output-option') {
         const value = bindNode instanceof HTMLInputElement && bindNode.type === 'checkbox' ? bindNode.checked : bindNode.value;
         updateTextToStructOutputOptions(bindNode.dataset.field, value);
-        return;
-    }
-
-    if (bindNode.dataset.bind === 'discovered-database-selection') {
-        const selectedIds = toggleDiscoveredDatabaseSelection(
-            bindNode.dataset.resultId,
-            bindNode instanceof HTMLInputElement && bindNode.checked,
-            { notify: false },
-        );
-        syncDatabaseDiscoverySelectionUi(selectedIds);
-        return;
-    }
-
-    if (bindNode.dataset.bind === 'database-discovery-field') {
-        updateDatabaseDiscoveryField(
-            bindNode.dataset.field,
-            bindNode instanceof HTMLInputElement && bindNode.type === 'checkbox' ? bindNode.checked : bindNode.value,
-        );
         return;
     }
 
