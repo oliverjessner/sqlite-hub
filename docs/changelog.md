@@ -1,5 +1,9 @@
 # v4.1.0
 
+- **Workspace → Discover** replaces the Find Installed Databases dialog. Start a local scan without an active connection, return to it as it runs, review paged matches and confirm read-only imports.
+- **SQLite Wrapped** summarizes the selected folders, including connected and extensionless files. Share the completed snapshot as a locally rendered PNG or caption without disclosing names or paths.
+- Use `sqlite-hub wrapped` or `sqlite-hub scan` for terminal summaries and JSON output. MCP agents can request, poll and cancel default-folder scans with `get_sqlite_wrapped` and `cancel_sqlite_wrapped`.
+
 # v4.0.0
 
 - In the **SQL Editor**, use **+** or **Editor → New tab** to start a blank query. Close a tab with **×**. Use **Editor → Reopen closed tab** to recover the last closed draft until you reload or switch databases.

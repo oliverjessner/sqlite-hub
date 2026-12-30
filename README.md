@@ -365,20 +365,22 @@ If a backup restore reports that Browse, Overview, Table Advisor or a backup com
 
 Recent connections show file size, modification time, last-opened time, and access mode. Connections can be activated, relabeled, moved to another path, opened read-only, assigned a PNG/JPG/WEBP icon, reset to the default icon, or removed from the recent-connections registry without deleting the database file.
 
-`Find Installed Databases` scans common local application-data locations and user-selected directories for SQLite files. Detection uses the SQLite file header, so extensionless databases such as browser `History` and `Cookies` files are supported. SQLite sidecars, symbolic links, unreadable files, invalid headers, and databases already registered as Connections are excluded safely.
-
-The default scan profile follows the current operating system:
-
-- macOS: Application Support, Containers, and Group Containers; Caches, WebKit, and system Application Support are optional
-- Windows: Roaming AppData and Local AppData; ProgramData is optional
-- Linux: XDG configuration/data and Flatpak application data; XDG cache, Snap data, and `/var/lib` are optional
-
-Scans run locally, can be cancelled, report progress, and display results as they are found. Search, filters, sorting, read-only schema previews, multi-selection, path copying, and native file-manager reveal actions are available before import. Selected databases are registered against their existing paths without copying or modifying the source files and default to read-only Connections. See the [technical notes and manual test guide](./docs/find-installed-databases.md).
-
 <p>
   <a href="./frontend/assets/mockups/connections_2_create_connection_modal.webp"><img src="./frontend/assets/mockups/connections_2_create_connection_modal.webp" alt="SQLite Hub create connection modal" width="49%"></a>
   <a href="./frontend/assets/mockups/connections_4_open_connection_modal.webp"><img src="./frontend/assets/mockups/connections_4_open_connection_modal.webp" alt="SQLite Hub open connection modal" width="49%"></a>
 </p>
+
+### Discover and SQLite Wrapped
+
+Choose **Find Installed Databases** on the start page, then **Start scan**. You can also use **Workspace → Discover** or **Connections**. No active database is required. The default scan covers common app folders on macOS, Windows and Linux. Change the locations to narrow or extend the search.
+
+SQLite Hub checks file headers locally. Each matching main-file path counts once, including extensionless files and already connected databases. Symlinks and SQLite sidecars are excluded. Review private matches, preview a schema on request and confirm a selection to add read-only connections. Filtering and importing leave the totals unchanged.
+
+**SQLite Wrapped** shows the count, total size, largest file, extensionless files and an app estimate when identifiable. It flags limited coverage. Copy the completed summary as text or save a locally generated PNG without paths, names or contents.
+
+![SQLite Wrapped PNG exported from synthetic data](./docs/images/sqlite-wrapped.png)
+
+Run `npx sqlite-hub wrapped --json` or `npx sqlite-hub scan` without starting the GUI. An MCP client can call `get_sqlite_wrapped({})` for the default folders and may pass the numbers to its AI provider. See the [Discovery guide](./docs/find-installed-databases.md), [CLI options](./docs/CLI.md#sqlite-wrapped) and [agent example](./docs/MCP.md#sqlite-wrapped).
 
 ### Local-first
 

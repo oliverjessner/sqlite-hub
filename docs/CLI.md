@@ -45,7 +45,7 @@ sqlite-hub wrapped --directory ./first --directory=./second
 sqlite-hub wrapped --help
 ```
 
-Each `--directory` adds an existing, accessible folder to a custom scan. Specify up to eight folders. Relative paths start at the current working directory. With any explicit folder, the CLI scans **only** the supplied folders. Empty values, missing folders, files and invalid paths fail the command before scanning. There is no retry against default folders.
+Each `--directory` adds an existing, accessible folder to a custom scan. Specify up to eight folders. Relative paths start at the current working directory. With any explicit folder, the CLI scans **only** the supplied folders. Empty values, leading or trailing whitespace, parent directory segments, missing folders, files and symbolic links as roots fail the command before scanning. There is no retry against default folders.
 
 The scanner reads file metadata and SQLite headers locally. Each matching normalized path counts once, including connected files and files without extensions. Symlinks and SQLite sidecars are excluded from matches and byte totals. No databases are imported, no SQL runs and the CLI leaves the connection registry untouched.
 
