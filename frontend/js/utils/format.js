@@ -29,6 +29,16 @@ export function formatNumber(value) {
   return Number.isFinite(numeric) ? numeric.toLocaleString("en-US") : "0";
 }
 
+export function formatVersionCheck(result) {
+  // The server already checks for upgrades. Ignore a tag prefix and build metadata when testing equality.
+  const release = value => String(value ?? "").trim().replace(/^v/i, "").split("+", 1)[0];
+  const current = release(result?.currentVersion);
+  const latest = release(result?.latestVersion);
+  if (!current || !latest || typeof result.updateAvailable !== "boolean") return null;
+  if (result.updateAvailable) return "Update available.";
+  return current === latest ? "You’re up to date." : "Your installed version is newer.";
+}
+
 export function formatBytes(value) {
   const bytes = Number(value);
 

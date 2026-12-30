@@ -2,7 +2,7 @@ import { getDataCellReadonlyReason, getAdjacentDataCell, isNullableDataColumn } 
 import { SHEET_BATCH_SIZE, SHEET_CACHE_SIZE, mergeSheetPage, sheetPageStart, sheetRow, sheetRowActions } from './utils/sheetRows.js';
 import * as api from './api.js';
 import { dataConnectionMismatch, dataTablePath } from './router.js';
-import { formatCellValue, inferStatusTone, truncateMiddle } from './utils/format.js';
+import { formatCellValue, formatVersionCheck, inferStatusTone, truncateMiddle } from './utils/format.js';
 import {
     addTableDesignerColumn,
     addTableDesignerCheckConstraint,
@@ -1721,16 +1721,14 @@ export async function checkSettingsAppVersion(options = {}) {
 
         state.settings.versionCheck = result;
         if (!silent) {
-            pushToast(
-                result?.updateAvailable ? `SQLite Hub v${result.latestVersion} is available.` : 'SQLite Hub is up to date.',
-                'success',
-            );
+            const message = formatVersionCheck(result);
+            pushToast(message ?? 'Could not check for updates.', message ? 'success' : 'alert');
         }
         return result;
     } catch (error) {
         state.settings.versionCheckError = normalizeError(error);
         if (!silent) {
-            pushToast('Version check failed.', 'alert');
+            pushToast('Could not check for updates.', 'alert');
         }
         return null;
     } finally {

@@ -1,6 +1,6 @@
 import { renderPageHeader } from '../components/pageHeader.js';
 import { renderTextInput } from '../components/formControls.js';
-import { escapeHtml, formatCompactDateTime, formatNumber } from '../utils/format.js';
+import { escapeHtml, formatCompactDateTime, formatNumber, formatVersionCheck } from '../utils/format.js';
 
 function renderSettingsNavigation(activeSection) {
     const items = [
@@ -31,62 +31,74 @@ function renderSettingsNavigation(activeSection) {
     `;
 }
 
-function renderVersionCheckStatus(settings) {
-    const result = settings.versionCheck;
-    const error = settings.versionCheckError;
-
-    if (error) {
-        return `
-          <div class="border border-error/20 bg-error-container/10 px-4 py-3 text-sm text-on-surface">
-            <div class="font-mono text-[10px] font-bold uppercase tracking-[0.18em] text-error">
-              ${escapeHtml(error.code ?? 'VERSION_CHECK_FAILED')}
-            </div>
-            <div class="mt-1 text-on-surface-variant">${escapeHtml(error.message ?? 'Version check failed.')}</div>
-          </div>
-        `;
-    }
-
-    if (!result) {
-        return `
-          <div class="border border-outline-variant/10 bg-surface-container-high px-4 py-3 text-sm text-on-surface-variant">
-            No version check has been run yet.
-          </div>
-        `;
-    }
-
-    const updateAvailable = Boolean(result.updateAvailable);
-    const releaseLink =
-        updateAvailable && result.releaseUrl
-            ? `
-              <a
-                class="standard-button"
-                href="${escapeHtml(result.releaseUrl)}"
-                rel="noreferrer"
-                target="_blank"
-              >
-                <span class="material-symbols-outlined text-sm">open_in_new</span>
-                Open Release
-              </a>
-            `
-            : '';
-
+function renderInformationLink(url, label) {
     return `
-      <div class="border ${
-          updateAvailable ? 'border-primary-container/30 bg-primary-container/5' : 'border-outline-variant/10 bg-surface-container-high'
-      } px-4 py-3">
-        <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div class="min-w-0">
-            <div class="font-mono text-[10px] font-bold uppercase tracking-[0.18em] ${
-                updateAvailable ? 'text-primary-container' : 'text-on-surface-variant/70'
-            }">
-              ${updateAvailable ? 'New Version Available' : 'Up To Date'}
+      <a class="group inline-flex items-center gap-1" href="${escapeHtml(url)}" rel="noreferrer" target="_blank">
+        <span class="group-hover:text-primary-container group-hover:underline">${escapeHtml(label)}</span>
+        <span class="material-symbols-outlined text-sm" aria-hidden="true">open_in_new</span>
+      </a>
+    `;
+}
+
+function renderVersionCheckStatus(settings) {
+    const { versionCheck, versionCheckLoading, versionCheckError } = settings;
+    if (versionCheckLoading) return 'Checking npm…';
+    const message = formatVersionCheck(versionCheck);
+    if (versionCheckError || (versionCheck && !message)) {
+        return '<span class="text-error">Could not check for updates. Check your connection and try again.</span>';
+    }
+    if (!versionCheck) return 'No version check has been run yet.';
+
+    const { latestVersion, updateAvailable, releaseUrl } = versionCheck;
+    return `
+      <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+        <span><span class="text-on-surface-variant">Latest release</span> <strong>${escapeHtml(latestVersion)}</strong></span>
+        <span>${message}</span>
+        ${updateAvailable && releaseUrl ? renderInformationLink(releaseUrl, 'Open release') : ''}
+      </div>
+    `;
+}
+
+function renderInformation(settings) {
+    const { appVersion, sqliteVersion, versionCheckLoading } = settings;
+    return `
+      <div class="settings-information max-w-3xl space-y-6 text-sm">
+        <section class="space-y-4" aria-labelledby="installed-version">
+          <div class="flex flex-wrap items-center justify-between gap-4">
+            <div class="min-w-0">
+              <p class="text-on-surface-variant">Installed version</p>
+              <h2 id="installed-version" class="my-1 text-3xl font-bold tracking-tight">
+                SQLite Hub ${escapeHtml(appVersion ?? 'unknown')}
+              </h2>
+              <p class="text-on-surface-variant">SQLite runtime ${escapeHtml(sqliteVersion ?? 'unknown')}</p>
             </div>
-            <div class="mt-1 text-sm text-on-surface-variant">
-              Current v${escapeHtml(result.currentVersion ?? '0.0.0')} · Latest v${escapeHtml(result.latestVersion ?? 'unknown')}
-            </div>
+            <button type="button" class="standard-button" data-action="check-app-version"
+                aria-disabled="${Boolean(versionCheckLoading)}">
+              <span class="material-symbols-outlined" aria-hidden="true">${versionCheckLoading ? 'progress_activity' : 'sync'}</span>
+              <span class="font-body text-[13px] normal-case tracking-normal">Check for updates</span>
+            </button>
           </div>
-          ${releaseLink}
-        </div>
+          <div role="status">${renderVersionCheckStatus(settings)}</div>
+        </section>
+
+        <section class="space-y-3 border-t border-outline-variant/50 pt-6" aria-labelledby="custom-port">
+          <h2 id="custom-port" class="font-semibold">Run SQLite Hub on a different port</h2>
+          <div class="flex flex-wrap items-center justify-between gap-2 bg-surface-container-lowest px-2 py-3 sm:px-4">
+            <code class="select-all font-mono text-[13px] text-primary-container sm:text-sm" data-cli-command>sqlite-hub serve --port 4181</code>
+            <button class="standard-button" type="button" data-action="copy-cli-command">
+              <span class="hidden sm:inline-flex" aria-hidden="true"><span class="material-symbols-outlined">content_copy</span></span>
+              <span class="font-body text-[13px] normal-case tracking-normal">Copy</span>
+            </button>
+          </div>
+        </section>
+
+        <footer class="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-outline-variant/50 pt-4 text-on-surface-variant">
+          <span>© Oliver Jessner</span>
+          <div class="flex items-center gap-5">
+            ${renderInformationLink('https://oliverjessner.at', 'Website')}
+            ${renderInformationLink('https://github.com/oliverjessner/sqlite-hub', 'GitHub')}
+          </div>
+        </footer>
       </div>
     `;
 }
@@ -372,9 +384,6 @@ function renderSettingsContent(state) {
 
     const activeSection =
         state.settings.section === 'api-tokens' ? 'api-tokens' : state.settings.section === 'mcp' ? 'mcp' : 'information';
-    const appVersion = escapeHtml(state.settings.appVersion ?? '0.0.0');
-    const sqliteVersion = escapeHtml(state.settings.sqliteVersion ?? 'unknown');
-    const versionCheckLoading = Boolean(state.settings.versionCheckLoading);
     const tokenDatabase = state.settings.tokenDatabase;
     const apiTokens = state.settings.apiTokens ?? [];
     const createdApiToken = state.settings.createdApiToken;
@@ -437,118 +446,6 @@ function renderSettingsContent(state) {
         `
         : '<div class="text-sm leading-6 text-on-surface-variant">Select a database before creating database-specific API tokens.</div>';
 
-    const informationSection = `
-      <div class="grid grid-cols-1 gap-6 xl:grid-cols-2">
-      <section class="shell-section overflow-hidden">
-        <div class="flex items-center justify-between border-b border-outline-variant/10 bg-surface-container-highest px-4 py-2">
-          <span class="text-[10px] font-bold uppercase tracking-[0.25em]">Application</span>
-          <span class="material-symbols-outlined text-xs text-primary-container">deployed_code</span>
-        </div>
-        <div class="space-y-5 p-6">
-          <div class="grid grid-cols-1 gap-5 sm:grid-cols-2">
-            <div>
-              <div class="text-[10px] font-mono uppercase tracking-[0.2em] text-on-surface-variant/60">
-                Current_Version
-              </div>
-              <div class="mt-2 font-body text-4xl font-black uppercase tracking-tight text-primary-container">
-                v${appVersion}
-              </div>
-            </div>
-            <div>
-              <div class="text-[10px] font-mono uppercase tracking-[0.2em] text-on-surface-variant/60">
-                SQLite_Runtime
-              </div>
-              <div class="mt-2 font-body text-4xl font-black uppercase tracking-tight text-primary-container">
-                ${sqliteVersion}
-              </div>
-            </div>
-          </div>
-          <div class="border-t border-outline-variant/10 py-4 text-sm leading-6 text-on-surface-variant">
-            SQL functions and syntax are evaluated with this SQLite runtime.
-          </div>
-          <div class="border-t border-outline-variant/10 pt-4">
-            <div class="mb-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div class="text-[10px] font-mono uppercase tracking-[0.2em] text-on-surface-variant/60">
-                Version_Check
-              </div>
-              <button
-                class="standard-button"
-                data-action="check-app-version"
-                type="button"
-                ${versionCheckLoading ? 'disabled aria-disabled="true"' : ''}
-              >
-                <span class="material-symbols-outlined text-sm">${versionCheckLoading ? 'progress_activity' : 'sync'}</span>
-                ${versionCheckLoading ? 'Checking...' : 'Check Updates'}
-              </button>
-            </div>
-            ${renderVersionCheckStatus(state.settings)}
-          </div>
-        </div>
-      </section>
-
-      <section class="shell-section overflow-hidden">
-        <div class="flex items-center justify-between border-b border-outline-variant/10 bg-surface-container-highest px-4 py-2">
-          <span class="text-[10px] font-bold uppercase tracking-[0.25em]">CLI</span>
-          <span class="material-symbols-outlined text-xs text-primary-container">terminal</span>
-        </div>
-        <div class="space-y-4 p-6">
-          <div>
-            <div class="text-[10px] font-mono uppercase tracking-[0.2em] text-on-surface-variant/60">
-              Custom_Port
-            </div>
-            <div class="mt-3 border border-outline-variant/10 bg-surface-container-high px-4 py-3 font-mono text-sm text-primary-container">
-              sqlite-hub serve --port PORT
-            </div>
-          </div>
-          <div class="text-sm leading-6 text-on-surface-variant">
-            Start SQLite Hub with a different local port when the default port is already in use.
-          </div>
-        </div>
-      </section>
-
-      <section class="shell-section overflow-hidden">
-        <div class="flex items-center justify-between border-b border-outline-variant/10 bg-surface-container-highest px-4 py-2">
-          <span class="text-[10px] font-bold uppercase tracking-[0.25em]">Copyright</span>
-          <span class="material-symbols-outlined text-xs text-primary-container">badge</span>
-        </div>
-        <div class="space-y-4 p-6">
-          <div class="text-sm leading-7 text-on-surface">
-            Copyright Oliver Jessner
-          </div>
-          <a
-            class="standard-button"
-            href="https://oliverjessner.at"
-            rel="noreferrer"
-            target="_blank"
-          >
-            <span class="material-symbols-outlined text-sm">open_in_new</span>
-            Open Website
-          </a>
-        </div>
-      </section>
-
-      <section class="shell-section overflow-hidden">
-        <div class="flex items-center justify-between border-b border-outline-variant/10 bg-surface-container-highest px-4 py-2">
-          <span class="text-[10px] font-bold uppercase tracking-[0.25em]">Source Code</span>
-          <span class="material-symbols-outlined text-xs text-primary-container">badge</span>
-        </div>
-        <div class="space-y-4 p-6">
-          <div class="text-sm leading-7 text-on-surface">
-            Open Source Code
-          </div>
-          <a
-            class="standard-button"
-            href="https://github.com/oliverjessner/sqlite-hub"
-            rel="noreferrer"
-            target="_blank"
-          >
-            <span class="material-symbols-outlined text-sm">open_in_new</span>
-            Open Github 
-          </a>
-        </div>
-      </section>
-      </div>
-    `;
     const apiTokensSection = `
       <section class="shell-section overflow-hidden">
         <div class="flex items-center justify-between border-b border-outline-variant/10 bg-surface-container-highest px-4 py-2">
@@ -565,7 +462,7 @@ function renderSettingsContent(state) {
     return `
       <div class="space-y-6">
         ${renderSettingsNavigation(activeSection)}
-        ${activeSection === 'api-tokens' ? apiTokensSection : activeSection === 'mcp' ? mcpSection : informationSection}
+        ${activeSection === 'api-tokens' ? apiTokensSection : activeSection === 'mcp' ? mcpSection : renderInformation(state.settings)}
       </div>
     `;
 }
@@ -582,7 +479,7 @@ export function renderSettingsView(state) {
                       ? 'Security // Database API access'
                       : state.settings.section === 'mcp'
                         ? 'Agents // Local MCP access'
-                        : 'Application // Build + Credits',
+                        : '',
           })}
           ${renderSettingsContent(state)}
         </div>

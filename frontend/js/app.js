@@ -1645,6 +1645,8 @@ function renderApp(state, change) {
             document.activeElement?.closest('[data-advisor-controls]') ? document.activeElement : null;
         const overviewFocus = previousRouteName === 'overview' && state.route.name === 'overview' &&
             shellRefs.view.contains(document.activeElement) ? document.activeElement : null;
+        const informationFocus = state.route.name === 'settings' && document.activeElement?.closest('.settings-information')
+            ? document.activeElement : null;
         // The registry refresh can replace the Discover button again after navigating back.
         const focusDiscover = state.route.name === 'connections' &&
             (previousRouteName === 'discovery' || document.activeElement?.matches('[data-action="open-database-discovery"]'));
@@ -1657,6 +1659,7 @@ function renderApp(state, change) {
         unmountDiscovery = null;
         replaceChildrenFromRenderedMarkup(shellRefs.view, main);
         if (state.route.name === 'discovery') unmountDiscovery = mountDiscovery(shellRefs.view);
+        if (informationFocus) findControl(shellRefs.view, informationFocus)?.focus({ preventScroll: true });
         if (focusDiscover) {
             shellRefs.view.querySelector('[data-action="open-database-discovery"]')?.focus({ preventScroll: true });
         }
@@ -2488,8 +2491,19 @@ async function handleAction(actionNode) {
             setSettingsSection(actionNode.dataset.section);
             return;
         case 'check-app-version':
-            await checkSettingsAppVersion();
+            if (!getState().settings.versionCheckLoading) await checkSettingsAppVersion();
             return;
+        case 'copy-cli-command': {
+            const command = shellRefs.view.querySelector('[data-cli-command]')?.textContent;
+            if (!command) return;
+            try {
+                await navigator.clipboard.writeText(command);
+                showToast('Command copied.', 'success');
+            } catch {
+                showToast('Could not copy the command. Select it and copy it manually.', 'alert');
+            }
+            return;
+        }
         case 'open-delete-api-token-modal':
             openDeleteSettingsApiTokenModal(actionNode.dataset.tokenId);
             return;

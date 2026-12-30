@@ -1380,6 +1380,83 @@ test("virtual read-only results wrap long values and keep the next row visible o
 
 const phoneSize = { width: 390, height: 720 };
 
+test("Settings Information copies the visible CLI command and distinguishes release checks, errors and retries", async t => {
+  const { page, url } = await createBrowserSession(t, { sampleFile: null });
+  page.setDefaultTimeout(7500);
+  const currentVersion = require("../package.json").version;
+  const major = Number(currentVersion.split(".")[0]);
+  const newer = `${major + 1}.0.0`;
+  const older = `${major - 1}.0.0`;
+  const release = version => `https://www.npmjs.com/package/sqlite-hub/v/${version}`;
+  let latestVersion = newer;
+  let checks = 0;
+  await page.route("**/api/settings/version-check", route => {
+    checks++;
+    if (!latestVersion) return route.fulfill({ status: 502, json: {
+      success: false, error: { code: "VERSION_CHECK_FAILED", message: "Offline" },
+    } });
+    return route.fulfill({ json: { success: true, data: {
+      currentVersion, latestVersion, updateAvailable: latestVersion === newer, releaseUrl: release(latestVersion),
+    } } });
+  });
+  await page.addInitScript(() => {
+    window.copiedCommands = [];
+    Object.defineProperty(navigator, "clipboard", { value: {
+      async writeText(command) {
+        if (window.copiedCommands.length) throw new DOMException("Denied", "NotAllowedError");
+        window.copiedCommands.push(command);
+      },
+    } });
+  });
+
+  await page.goto(url + "/#/settings");
+  const info = page.locator(".settings-information");
+  const check = info.locator('[data-action="check-app-version"]');
+  const link = info.getByRole("link", { name: "Open release" });
+  async function expectRelease(status) {
+    await info.getByText(status).waitFor();
+    await info.getByText("Latest release", { exact: true }).waitFor();
+    assert.ok((await info.innerText()).includes(latestVersion));
+  }
+  await expectRelease("Update available.");
+  assert.equal(checks, 1);
+  assert.equal(await link.getAttribute("href"), release(newer));
+  assert.ok(await info.getByRole("button", { name: "Check for updates" }).isVisible());
+
+  const command = info.locator("code[data-cli-command]");
+  const copy = info.locator('[data-action="copy-cli-command"]');
+  const visible = await command.innerText();
+  assert.equal(visible, "sqlite-hub serve --port 4181");
+  await copy.press("Enter");
+  await page.waitForFunction(() => window.copiedCommands.length > 0);
+  assert.deepEqual(await page.evaluate(() => window.copiedCommands), [visible]);
+  await copy.click();
+  await page.getByText(/Could not copy/i).waitFor();
+
+  latestVersion = null;
+  await check.click();
+  await info.getByText(/Could not check for updates/i).waitFor();
+  assert.equal(await link.isVisible(), false);
+  await check.and(page.locator(":focus")).waitFor();
+  await page.setViewportSize(phoneSize);
+  latestVersion = older;
+  await check.press("Enter");
+  await expectRelease("Your installed version is newer.");
+  await page.locator("#toast-root").getByText("Your installed version is newer.", { exact: true }).waitFor();
+  await check.and(page.locator(":focus")).waitFor();
+  assert.equal(await info.getByText(/Could not check for updates/i).isVisible(), false);
+  latestVersion = currentVersion;
+  await check.click();
+  await expectRelease(/up to date/i);
+  assert.equal(checks, 4);
+  assert.ok(await info.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+  await page.setViewportSize({ width: 320, height: 720 });
+  const website = info.getByRole("link", { name: "Website" });
+  const github = info.getByRole("link", { name: "GitHub" });
+  assert.equal((await website.boundingBox()).y, (await github.boundingBox()).y);
+  assert.ok(await info.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+});
+
 test("mobile navigation opens the sidebar for Browse, Settings and the database picker", async t => {
   const { page, editor, sample, other, connectionManager } = await openEditor(t, {
     withSecondConnection: true,
