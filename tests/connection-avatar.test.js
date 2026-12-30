@@ -33,9 +33,9 @@ test("connection IDs select one of twelve stable colors independently of names a
   assert.deepEqual(ids.toReversed().map(connectionColor), colors.toReversed());
 
   const id = '"><script>';
-  for (const label of ["Test", "Renamed", "<script>"]) {
-    const markup = renderConnectionAvatar({ id, label, path: label + ".db" });
-    assert.ok(markup.includes("color: " + connectionColor(id)));
-    assert.doesNotMatch(markup, /<script>|<img/);
+  const color = connectionColor(id);
+  for (const [label, initials] of [["Test", "TE"], ["Renamed", "RE"], ["<SCRIPT>", "SC"]]) {
+    const markup = renderConnectionAvatar({ id, label, path: label + ".db" }, "h-8 w-8");
+    assert.equal(markup, `<span aria-hidden="true" class="connection-avatar h-8 w-8" style="color: ${color}">${initials}</span>`);
   }
 });
