@@ -6004,6 +6004,12 @@ export function clearConnectionTagFilters() {
     emitChange();
 }
 
+export function updateEditConnectionDraft({ label, path, readOnly }) {
+    if (state.modal?.kind !== 'edit-connection') return;
+    // Keep unsaved fields when tag edits redraw the form, without changing the saved connection.
+    state.modal.connection = { ...state.modal.connection, label, path, readOnly };
+}
+
 export function updateEditConnectionTagQuery(query) {
     if (state.modal?.kind !== 'edit-connection') {
         return;

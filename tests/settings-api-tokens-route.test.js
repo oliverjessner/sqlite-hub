@@ -21,7 +21,6 @@ test("settings routes create and delete tokens for the active database", async (
     lastModifiedAt: new Date().toISOString(),
     sizeBytes: 0,
     readOnly: false,
-    logoPath: null,
   };
 
   store.upsertRecentConnection(connection);
@@ -180,7 +179,6 @@ test("settings token usage falls back to API query runs when access log is missi
     lastModifiedAt: new Date().toISOString(),
     sizeBytes: 0,
     readOnly: false,
-    logoPath: null,
   };
 
   t.after(() => {

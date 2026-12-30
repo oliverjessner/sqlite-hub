@@ -27,7 +27,6 @@ function createConnection(directory, overrides = {}) {
     lastModifiedAt: null,
     sizeBytes: 0,
     readOnly: false,
-    logoPath: null,
     ...overrides,
   };
 }

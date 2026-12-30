@@ -115,12 +115,10 @@ test("legacy timestamps alone cannot establish the last opened database", (t) =>
   assert.equal(manager.listRecentConnections()[0].isLastOpened, false);
 });
 
-test("a commit failure while trimming connections preserves the active connection and its logo", (t) => {
+test("a commit failure while trimming connections preserves the active connection and its tags", (t) => {
   const store = createStore(t);
   store.patchSettings({ maxRecentConnections: 1 });
-  const logoPath = store.saveConnectionLogo("one", { mimeType: "image/png", base64: "AQID" });
-  const file = path.join(store.logoDirectory, logoPath);
-  store.upsertRecentConnection({ ...connection, logoPath });
+  store.upsertRecentConnection(connection, { tags: ["Retained"] });
   store.db.exec(`
     CREATE TABLE retained (connectionId TEXT REFERENCES recent_connections(id) DEFERRABLE INITIALLY DEFERRED);
     INSERT INTO retained VALUES ('one');
@@ -132,13 +130,13 @@ test("a commit failure while trimming connections preserves the active connectio
   assert.equal(store.getActiveConnectionId(), "one");
   assert.deepEqual(store.getOpenedConnectionIds(), ["one"]);
   assert.equal(store.getRecentConnection("two"), null);
-  assert.deepEqual(fs.readFileSync(file), Buffer.from([1, 2, 3]));
+  assert.deepEqual(store.getConnectionTags("one").map(tag => tag.name), ["Retained"]);
 
   store.db.exec("DELETE FROM retained");
   store.upsertRecentConnection(next);
   assert.equal(store.getActiveConnectionId(), "two");
   assert.deepEqual(store.getOpenedConnectionIds(), ["two"]);
-  assert.equal(fs.existsSync(file), false);
+  assert.equal(store.getRecentConnection("one"), null);
 });
 
 test("a failed query run rolls back history creation or increment, and saving preserves the previous title", (t) => {

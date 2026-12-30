@@ -20,7 +20,6 @@ function createConnection(id, label, databasePath) {
     lastModifiedAt: new Date().toISOString(),
     sizeBytes: 0,
     readOnly: false,
-    logoPath: null,
   };
 }
 

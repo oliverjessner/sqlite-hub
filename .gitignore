@@ -16,7 +16,7 @@ coverage/
 sqlite-hub-state.db
 sqlite-hub-state.db-shm
 sqlite-hub-state.db-wal
-server/data/db_logos/*
-!server/data/db_logos/.gitkeep
+server/data/*
+!server/data/.gitkeep
 .qwen
 .playwright-mcp/

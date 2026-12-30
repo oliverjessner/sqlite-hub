@@ -28,7 +28,6 @@ function createFixture(t, options = {}) {
     lastModifiedAt: new Date().toISOString(),
     sizeBytes: fs.statSync(databasePath).size,
     readOnly: Boolean(options.readOnly),
-    logoPath: null,
   };
 
   store.upsertRecentConnection(connection);

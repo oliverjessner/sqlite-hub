@@ -369,22 +369,6 @@
     box-shadow: inset 2px 0 0 var(--color-primary-container);
 }
 
-.sidebar-db-picker-card__mark {
-    align-items: center;
-    background: var(--color-surface-container-highest);
-    color: var(--color-outline-variant);
-    display: flex;
-    flex: 0 0 2rem;
-    height: 2rem;
-    justify-content: center;
-    width: 2rem;
-}
-
-.sidebar-db-picker-card.is-active .sidebar-db-picker-card__mark {
-    background: var(--color-primary-container);
-    color: var(--color-on-primary);
-}
-
 .sidebar-db-picker-card__body,
 .query-result-column-label {
     display: block;
@@ -1307,6 +1291,18 @@
     height: calc(var(--control-height) + var(--spacing-1));
     margin-top: var(--spacing-1);
     width: 100%;
+}
+
+.connection-avatar {
+    align-items: center;
+    background: color-mix(in srgb, currentColor 12%, var(--color-surface-lowest));
+    display: inline-flex;
+    flex-shrink: 0;
+    font-weight: 800;
+    justify-content: center;
+    line-height: 1;
+    overflow: hidden;
+    white-space: nowrap;
 }
 
 .connection-card {

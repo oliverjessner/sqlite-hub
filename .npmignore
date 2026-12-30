@@ -9,5 +9,3 @@ itworksbut.config.json
 server/data/*.db
 server/data/*.db-shm
 server/data/*.db-wal
-server/data/db_logos/*
-!server/data/db_logos/.gitkeep

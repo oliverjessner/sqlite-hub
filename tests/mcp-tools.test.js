@@ -40,7 +40,6 @@ function createFixture(t) {
     lastModifiedAt: "2026-06-28T10:00:00.000Z",
     sizeBytes: fs.statSync(databasePath).size,
     readOnly: false,
-    logoPath: null,
   };
 
   store.upsertRecentConnection(connection);

@@ -1,7 +1,7 @@
 import { escapeHtml, formatDateTime, truncateMiddle } from '../utils/format.js';
 import { renderStatusBadge } from './badges.js';
 import { databaseActions, renderConnectionsActionButton } from './connectionActions.js';
-import { renderConnectionLogo } from './connectionLogo.js';
+import { renderConnectionAvatar } from './connectionAvatar.js';
 import { formatStorageSize } from './databaseStorage.js';
 
 function renderRecentConnectionButton(connection) {
@@ -11,11 +11,7 @@ function renderRecentConnectionButton(connection) {
         '" type="button" title="',
         escapeHtml(connection.path),
         '">',
-        renderConnectionLogo(connection, {
-            containerClass: 'flex h-8 w-8 items-center justify-center overflow-hidden bg-surface-container-highest',
-            imageClassName: 'h-full w-full object-cover',
-            iconClassName: 'text-sm text-primary-container',
-        }),
+        renderConnectionAvatar(connection, 'h-8 w-8 text-xs'),
         '<span class="min-w-0"><span class="block truncate font-mono text-xs">',
         escapeHtml(connection.label),
         '</span><span class="block truncate text-[10px] text-on-surface-variant/45">',
@@ -51,11 +47,7 @@ function renderFeaturedDatabase(connection, active, status, loading) {
     <div data-landing-database="${active ? 'active' : 'last-opened'}"
          class="mx-auto max-w-2xl border border-outline-variant/15 bg-surface-container-low px-6 py-5 text-left">
       <div class="flex items-start gap-4">
-        ${renderConnectionLogo(connection, {
-            containerClass: 'flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden border border-outline-variant/15 bg-surface-container-highest',
-            imageClassName: 'h-full w-full object-cover',
-            iconClassName: 'text-2xl text-primary-container',
-        })}
+        ${renderConnectionAvatar(connection, 'h-14 w-14 border border-outline-variant/15 text-2xl')}
         <div class="min-w-0 flex-1">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <p class="text-[10px] font-mono uppercase tracking-[0.24em] text-primary-container/70">
