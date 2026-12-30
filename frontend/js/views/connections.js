@@ -2,24 +2,20 @@ import { renderConnectionCard } from '../components/connectionCard.js';
 import { databaseActions, renderConnectionsActionButton } from '../components/connectionActions.js';
 import { renderPageHeader } from '../components/pageHeader.js';
 import { escapeHtml } from '../utils/format.js';
-import { filterConnections, getConnectionTagCounts } from '../utils/connectionRegistry.js';
+import { filterConnections, getConnectionTagCounts, getOrderedConnections } from '../utils/connectionRegistry.js';
 
-function renderConnectionsToolbar(state, visibleCount) {
-    if (!state.connections.recent.length) {
-        return '';
-    }
-
-    const searchQuery = state.connections.searchQuery ?? '';
-    const selectedTagIds = new Set((state.connections.selectedTagIds ?? []).map(tagId => String(tagId)));
-    const selectedTags = (state.connections.tags ?? []).filter(tag => selectedTagIds.has(String(tag.id)));
-    const tagCounts = getConnectionTagCounts(state.connections.recent);
+function renderConnectionsToolbar(connections, registry, visibleCount) {
+    const searchQuery = connections.searchQuery ?? '';
+    const selectedTagIds = new Set((connections.selectedTagIds ?? []).map(tagId => String(tagId)));
+    const selectedTags = (connections.tags ?? []).filter(tag => selectedTagIds.has(String(tag.id)));
+    const tagCounts = getConnectionTagCounts(registry);
     const filterLabel =
         selectedTags.length === 0
             ? 'TAGS: ALL'
             : selectedTags.length === 1
               ? `TAGS: ${selectedTags[0].name}`
               : `TAGS: ${selectedTags.length}`;
-    const tagRows = (state.connections.tags ?? [])
+    const tagRows = (connections.tags ?? [])
         .map(tag => {
             const tagId = String(tag.id);
             const isSelected = selectedTagIds.has(tagId);
@@ -85,48 +81,44 @@ function renderConnectionsToolbar(state, visibleCount) {
   `;
 }
 
-function renderConnectionsBody(state, visibleConnections) {
-    if (state.connections.loading && !state.connections.recent.length) {
+function renderConnectionError(error) {
+    return `
+    <div role="alert" class="mb-6 border border-error/20 bg-error-container/10 px-6 py-5 text-sm text-on-surface [overflow-wrap:anywhere]">
+      <div class="font-body text-xs font-bold uppercase tracking-[0.18em] text-error">
+        ${escapeHtml(error.code)}
+      </div>
+      <div class="mt-2">${escapeHtml(error.message)}</div>
+    </div>
+  `;
+}
+
+function renderEmptyRegistry(loading, actions) {
+    if (loading) {
         return `
-      <div class="flex min-h-[280px] items-center justify-center border border-outline-variant/10 bg-surface-container-low">
+      <div role="status" class="flex min-h-[280px] items-center justify-center border border-outline-variant/10 bg-surface-container-low">
         <div class="text-center text-on-surface-variant/40">
-          <span class="material-symbols-outlined mb-3 text-4xl">progress_activity</span>
+          <span class="material-symbols-outlined mb-3 text-4xl" aria-hidden="true">progress_activity</span>
           <p class="font-mono text-[10px] uppercase tracking-[0.22em]">LOADING_CONNECTIONS</p>
         </div>
       </div>
     `;
     }
 
-    if (state.connections.error) {
-        return `
-      <div class="border border-error/20 bg-error-container/10 px-6 py-5 text-sm text-on-surface">
-        <div class="font-body text-xs font-bold uppercase tracking-[0.18em] text-error">
-          ${escapeHtml(state.connections.error.code)}
-        </div>
-        <div class="mt-2">${escapeHtml(state.connections.error.message)}</div>
-      </div>
-    `;
-    }
+    return `
+    <div class="connections-empty border border-dashed border-outline-variant/20 bg-surface-container-low px-4 py-10 text-center">
+      <span class="material-symbols-outlined mb-3 text-5xl text-on-surface-variant/25" aria-hidden="true">database_off</span>
+      <h2 class="font-body text-xl font-black uppercase tracking-tight text-primary-container">
+        No Recorded SQLite Connections
+      </h2>
+      <p class="mx-auto mt-3 max-w-xl text-sm leading-7 text-on-surface-variant/65">
+        Open an existing SQLite database, create a new one or find databases on this device.
+      </p>
+      ${actions}
+    </div>
+  `;
+}
 
-    if (!state.connections.recent.length) {
-        return `
-      <div class="border border-dashed border-outline-variant/20 bg-surface-container-low px-8 py-10 text-center">
-        <span class="material-symbols-outlined mb-3 text-5xl text-on-surface-variant/25">database_off</span>
-        <p class="font-body text-xl font-black uppercase tracking-tight text-primary-container">
-          No Recorded SQLite Connections
-        </p>
-        <p class="mx-auto mt-3 max-w-xl text-sm leading-7 text-on-surface-variant/65">
-          Open an existing SQLite database or create a new one to add your first connection.
-        </p>
-        <div class="mt-6 flex flex-wrap items-center justify-center gap-3">
-          ${renderConnectionsActionButton(databaseActions.create)}
-          ${renderConnectionsActionButton(databaseActions.open)}
-          ${renderConnectionsActionButton(databaseActions.discover)}
-        </div>
-      </div>
-    `;
-    }
-
+function renderConnectionCards(connections, visibleConnections) {
     if (!visibleConnections.length) {
         return `
       <div class="connection-filter-empty">
@@ -138,48 +130,59 @@ function renderConnectionsBody(state, visibleConnections) {
     }
 
     return `
-    <div class="grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-3">
+    <div class="connections-grid grid gap-6">
       ${visibleConnections.map(connection => renderConnectionCard({
           ...connection,
-          isNewlyImported: (state.connections.highlightedConnectionIds ?? []).includes(connection.id),
-      }, state.connections.active?.id)).join('')}
+          isActive: connection.id === connections.active?.id,
+          isNewlyImported: connections.highlightedConnectionIds?.includes(connection.id),
+      })).join('')}
+    </div>
+  `;
+}
+
+function renderConnectionActions({ active, backupLoading }) {
+    return `
+    <div class="connections-actions flex flex-wrap gap-3">
+      ${renderConnectionsActionButton(databaseActions.open)}
+      ${renderConnectionsActionButton(databaseActions.create)}
+      ${renderConnectionsActionButton(databaseActions.discover)}
+      ${active ? renderConnectionsActionButton({
+          label: backupLoading ? 'Creating Backup…' : 'Create Backup',
+          icon: 'inventory_2',
+          action: 'create-backup',
+          disabled: backupLoading,
+      }) : ''}
     </div>
   `;
 }
 
 export function renderConnectionsView(state) {
-    const visibleConnections = filterConnections(state.connections.recent, {
-        searchQuery: state.connections.searchQuery,
-        selectedTagIds: state.connections.selectedTagIds,
-    });
-    const actions = `
-    ${
-        state.connections.active
-            ? renderConnectionsActionButton({
-                  label: state.connections.backupLoading ? 'Create Backup...' : 'CreateBackup',
-                  icon: 'inventory_2',
-                  action: 'create-backup',
-                  disabled: state.connections.backupLoading,
-              })
-            : ''
+    const { connections } = state;
+    const registry = getOrderedConnections(connections.recent, connections.active, state.databaseStatus?.file);
+    const actions = renderConnectionActions(connections);
+    const showEmptyState = !registry.length && !connections.loading && !connections.error;
+    let body = connections.error ? renderConnectionError(connections.error) : '';
+    if (registry.length) {
+        const visible = filterConnections(registry, connections);
+        body += renderConnectionsToolbar(connections, registry, visible.length);
+        body += renderConnectionCards(connections, visible);
+    } else if (!connections.error) {
+        body = renderEmptyRegistry(connections.loading, actions);
     }
-    ${renderConnectionsActionButton(databaseActions.create)}
-    ${renderConnectionsActionButton(databaseActions.discover)}
-    ${renderConnectionsActionButton(databaseActions.open)}
-  `;
 
     return {
         main: `
-      <section class="view-surface relative min-h-full overflow-hidden">
+      <section class="connections-view view-surface relative min-h-full">
         <div class="data-grid-texture pointer-events-none absolute inset-0"></div>
         <div class="view-frame relative z-10">
-          ${renderPageHeader({
-              title: 'Connections',
-              subtitle: `Registry // Recent_Targets: ${String(state.connections.recent.length).padStart(2, '0')}`,
-              actions,
-          })}
-          ${renderConnectionsToolbar(state, visibleConnections.length)}
-          ${renderConnectionsBody(state, visibleConnections)}
+          <header class="connections-header">
+            ${renderPageHeader({
+                title: 'Connections',
+                subtitle: `Registry // Recent_Targets: ${String(registry.length).padStart(2, '0')}`,
+                actions: showEmptyState ? '' : actions,
+            })}
+          </header>
+          ${body}
         </div>
       </section>
     `,

@@ -42,7 +42,8 @@ test('document title combines the active database and current menu', async () =>
 
   assert.equal(resolveDocumentTitle(state({ routeName: 'discovery' })), 'Customers | Discover');
   assert.equal(resolveDocumentTitle(state()), 'Customers | Backups');
-  assert.equal(resolveDocumentTitle(state({ routeName: 'landing' })), 'Customers | Home');
+  assert.equal(resolveDocumentTitle(state({ routeName: 'connections' })), 'Customers | Connections');
+  assert.equal(resolveDocumentTitle(state({ routeName: 'connections', activeLabel: '' })), 'SQLite Hub | Connections');
 });
 
 test('data title includes the selected row name', async () => {

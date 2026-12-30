@@ -57,10 +57,6 @@ const sidebarItems = [
 ];
 
 function getActiveSidebarKey(routeName) {
-    if (routeName === 'landing') {
-        return 'connections';
-    }
-
     if (routeName === 'editorResults') {
         return 'editor';
     }

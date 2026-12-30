@@ -37,13 +37,11 @@ export function parseHash(hash = window.location.hash) {
     const segments = cleanPath.split('/').filter(Boolean);
     const decodedRouteFragment = routeFragment ? decodeRouteValue(routeFragment) : null;
 
-    if (segments.length === 0) {
-        return { name: 'landing', path: '/', params: {} };
-    }
-
     switch (segments[0]) {
         case 'discovery':
             return { name: 'discovery', path: '/discovery', params: {} };
+        case undefined:
+        case 'documents':
         case 'connections':
             return { name: 'connections', path: '/connections', params: {} };
         case 'backups':
@@ -58,8 +56,6 @@ export function parseHash(hash = window.location.hash) {
                     historyId: segments[1] ? decodeRouteValue(segments[1]) : null,
                 },
             };
-        case 'documents':
-            return { name: 'landing', path: '/', params: {} };
         case 'editor':
             if (segments[1] === 'results') {
                 return { name: 'editorResults', path: '/editor/results', params: {} };
@@ -125,27 +121,23 @@ export function parseHash(hash = window.location.hash) {
 }
 
 export function createRouter(onRouteChange) {
-    let lastMenuHash = '#/';
+    let lastMenuHash = '#/connections';
 
     function resolveRoute(hash) {
         const route = parseHash(hash);
         if (route.name !== 'logs') {
-            lastMenuHash = route.name === 'data' || route.name === 'landing' ? `#${route.path}` : hash;
+            const homeRedirect = route.name === 'connections' && !hash.startsWith('#/connections');
+            lastMenuHash = route.name === 'data' || homeRedirect ? `#${route.path}` : hash;
             if (hash !== lastMenuHash) window.history.replaceState(null, '', lastMenuHash);
         }
         return route;
     }
 
-    const handleRouteChange = () => {
-        const hash = window.location.hash || '#/';
-        return onRouteChange(resolveRoute(hash));
-    };
+    const handleRouteChange = () => onRouteChange(resolveRoute(window.location.hash));
 
     return {
         start(onStart = onRouteChange) {
             window.addEventListener('hashchange', handleRouteChange);
-            // Fill the default URL without a second history entry or hashchange.
-            if (!window.location.hash) window.history.replaceState(null, '', '#/');
             return onStart(resolveRoute(window.location.hash));
         },
         syncDataRoute(route) {
@@ -173,7 +165,7 @@ export function createRouter(onRouteChange) {
                 return;
             }
 
-            lastMenuHash = window.location.hash || '#/';
+            lastMenuHash = window.location.hash || '#/connections';
             this.navigate('/logs');
         },
     };

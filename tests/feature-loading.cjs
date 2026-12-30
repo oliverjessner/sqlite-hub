@@ -8,7 +8,7 @@ const synchronousScripts = [
   "/vendor/cytoscape-elk/dist/cytoscape-elk.js",
 ];
 
-async function landing(page, url, variant) {
+async function loadConnections(page, url, variant) {
   const source = fs.readFileSync(path.join(__dirname, "../frontend/index.html"), "utf8");
   const tags = synchronousScripts.map(src => `<script src="${src}"></script>`).join("\n");
   const body = variant === "sync" ? source.replace('<script src="js/app.js"', tags + '\n<script src="js/app.js"') : source;
@@ -38,7 +38,8 @@ async function landing(page, url, variant) {
 
   await page.addInitScript(() => window.performance.setResourceTimingBufferSize(1000));
   await page.goto(url + "/");
-  await page.locator(".landing-view").getByText(/Open a local SQLite file/).waitFor();
+  await page.locator(".connections-empty").waitFor();
+  assert.equal(page.url(), url + "/#/connections");
   await page.waitForFunction(() => window.performance.getEntriesByName("first-contentful-paint").length > 0);
   const metrics = await page.evaluate(async () => {
     await document.fonts.ready;
@@ -55,14 +56,14 @@ async function landing(page, url, variant) {
 }
 
 async function visit(page, hash, selector) {
-  // The active card can appear before the landing page finishes refreshing connections.
+  // The active card can appear before the registry finishes refreshing.
   const responses = ["active", "recent", "tags"].map(async name => {
     const response = await page.waitForResponse(`**/api/connections/${name}`);
     assert.ok(response.ok() || response.status() === 304);
     await response.finished();
   });
-  await Promise.all([...responses, page.evaluate(() => { location.hash = "#/"; })]);
-  await page.locator('[data-landing-database="active"]').waitFor();
+  await Promise.all([...responses, page.evaluate(() => { location.hash = "#/connections"; })]);
+  await page.locator(".connection-card.is-active").waitFor();
   // Keep Playwright round trips outside the timed interval.
   return page.evaluate(async ({ hash, selector }) => {
     const start = window.performance.now();
@@ -85,7 +86,7 @@ async function visit(page, hash, selector) {
 async function sampleRun(t, createBrowserSession, seed, variant) {
   const session = await createBrowserSession(t, { sampleFile: null });
   const { page, url, root, connectionManager, services } = session;
-  const { metrics, checkLoads } = await landing(page, url, variant);
+  const { metrics, checkLoads } = await loadConnections(page, url, variant);
   const sample = connectionManager.createConnection({
     filePath: path.join(root, "notes.db"),
     makeActive: false,
@@ -98,7 +99,7 @@ async function sampleRun(t, createBrowserSession, seed, variant) {
   });
   const { query, first } = await seed({ ...session, sample });
   // Open the file in the same document. No reload or fresh script cache between measurements.
-  await page.locator('.landing-view [data-modal="open-connection"]').click();
+  await page.locator('[data-modal="open-connection"]').click();
   const form = page.locator('[data-form="open-connection"]');
   await form.locator('input[name="path"]').fill(sample.path);
   await form.locator('button[type="submit"]').click();

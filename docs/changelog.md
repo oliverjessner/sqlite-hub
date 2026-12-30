@@ -1,5 +1,6 @@
 # v4.1.0
 
+- **Connections** is now the start page. Open SQLite Hub or click its logo to see the active database first, followed by recently used connections. With no saved databases, choose **Open Database**, **Create Database** or **Find Installed Databases**. Existing deep links still open their destinations.
 - Saved connections now show automatic initials in one of 12 colors. Each connection keeps its color across restarts and label changes. SQLite Hub no longer serves previously uploaded images and leaves those files untouched.
 - **Workspace → Discover** replaces the Find Installed Databases dialog. Start a local scan without an active connection, return to it as it runs, review paged matches and confirm read-only imports.
 - Discovery results scroll independently, keeping the search and import controls in view. The sidebar now ends with the database picker. Find **Overview** under **Insights** and **Backups** under **Workspace**.
@@ -9,7 +10,7 @@
 
 ### Documents removed
 
-The Markdown workspace and its API, CLI and MCP commands have been removed. Old links open Home. Markdown exports from tables and SQL results, saved query notes, row JSON and chart PNGs remain available.
+The Markdown workspace and its API, CLI and MCP commands have been removed. Old links open Connections. Markdown exports from tables and SQL results, saved query notes, row JSON and chart PNGs remain available.
 
 Existing documents and folders stay in `sqlite-hub-state.db`. New installations omit both tables. To recover older notes, close SQLite Hub and copy the app-state directory. On macOS it is `~/Library/Application Support/sqlite-hub`, on Windows `%APPDATA%\sqlite-hub` and on Linux `$XDG_STATE_HOME/sqlite-hub` or `~/.local/state/sqlite-hub`. Open the copy read-only in a SQLite viewer. Export `filename` and `content` from `database_documents` for the relevant `database_key`. If present, `folder_id` refers to `database_document_folders.id`. Keep the original app state intact.
 

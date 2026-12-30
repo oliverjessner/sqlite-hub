@@ -405,7 +405,7 @@ let sqlTabSaveTimer = null;
 
 const state = {
     ready: false,
-    route: { name: 'landing', path: '/', params: {} },
+    route: { name: 'connections', path: '/connections', params: {} },
     modal: null,
     toasts: [],
     connections: {
@@ -3319,7 +3319,7 @@ async function loadRouteData(route, options = {}) {
         return;
     }
 
-    if (route.name === 'landing' || route.name === 'connections') {
+    if (route.name === 'connections') {
         if (!options.initial) await refreshConnectionsState();
         return;
     }

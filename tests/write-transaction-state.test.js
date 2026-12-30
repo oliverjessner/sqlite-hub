@@ -76,43 +76,48 @@ test("assigning tags and changing connection details are one write, even inside 
   assert.equal(store.getConnectionTagByName("new"), null);
 });
 
-test("only opened databases qualify for resuming, including after removal and inactive edits", (t) => {
+test("recent connections keep the actual opening order after discovery, removal and inactive edits", (t) => {
   const store = createStore(t);
   const manager = new ConnectionManager({ appStateStore: store });
   const file = name => path.join(path.dirname(store.filePath), name);
-  const lastOpened = () => manager.listRecentConnections().filter(item => item.isLastOpened).map(item => item.id);
+  const recentIds = () => manager.listRecentConnections().map(item => item.id);
   const first = manager.createConnection({ filePath: file("one.db"), makeActive: false });
   const second = manager.createConnection({ filePath: file("two.db"), makeActive: false });
-  assert.ok(manager.listRecentConnections().every(item => item.isLastOpened === false));
+  assert.deepEqual(store.getOpenedConnectionIds(), []);
   try {
     manager.selectActiveConnection(first.id);
     manager.selectActiveConnection(second.id);
     manager.selectActiveConnection(first.id);
     assert.deepEqual(store.getOpenedConnectionIds(), [first.id, second.id]);
-    assert.deepEqual(lastOpened(), [first.id]);
+    const imported = manager.createConnection({ filePath: file("imported.db"), makeActive: false });
+    store.updateRecentConnection(imported.id, item => ({ ...item, lastOpenedAt: "2099-01-01T00:00:00Z" }));
+    assert.deepEqual(recentIds(), [first.id, second.id, imported.id]);
     manager.removeRecentConnection(first.id);
     assert.equal(manager.getActiveConnection(), null);
-    assert.deepEqual(lastOpened(), [second.id]);
+    assert.deepEqual(recentIds(), [second.id, imported.id]);
 
     manager.rememberConnection({ filePath: first.path, readOnly: true, makeActive: false });
-    assert.deepEqual(lastOpened(), [second.id]);
+    assert.deepEqual(recentIds(), [second.id, imported.id, first.id]);
     manager.removeRecentConnection(first.id);
     manager.updateRecentConnection(second.id, { filePath: second.path, label: "Renamed" });
-    assert.deepEqual(lastOpened(), [second.id]);
+    assert.deepEqual(recentIds(), [second.id, imported.id]);
     manager.updateRecentConnection(second.id, { filePath: first.path });
-    assert.deepEqual(lastOpened(), []);
+    assert.deepEqual(store.getOpenedConnectionIds(), []);
+    assert.deepEqual(recentIds(), [imported.id, second.id]);
   } finally {
     manager.closeCurrent();
   }
 });
 
-test("legacy timestamps alone cannot establish the last opened database", (t) => {
+test("legacy connections fall back to descending timestamps without recording an activation", (t) => {
   const store = createStore(t);
   const manager = new ConnectionManager({ appStateStore: store });
   store.upsertRecentConnection(connection);
+  store.upsertRecentConnection({ ...connection, id: "two", path: "two.db", lastOpenedAt: "2026-10-11T12:00:00.000Z" });
   store.setMetaValue("openedConnectionIds", null);
   store.setActiveConnectionId(null);
-  assert.equal(manager.listRecentConnections()[0].isLastOpened, false);
+  assert.deepEqual(manager.listRecentConnections().map(item => item.id), ["two", "one"]);
+  assert.deepEqual(store.getOpenedConnectionIds(), []);
 });
 
 test("a commit failure while trimming connections preserves the active connection and its tags", (t) => {

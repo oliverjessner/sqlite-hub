@@ -1242,6 +1242,87 @@ async function runBackupFixtureWorker(options) {
   throw new Error("Backup fixture worker failed.");
 }
 
+// Capture the start screen in a fresh registry, never by clearing a user's connections.
+async function runConnectionsFixture(options) {
+  const { chromium } = require("playwright");
+  const { createRuntime } = require("../server/bootstrap/createRuntime");
+  const { listen } = require("../server/bootstrap/listen");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "sqlite-hub-connections-"));
+  const written = [];
+  let runtime, server, browser;
+  try {
+    runtime = createRuntime({ appStateDbPath: path.join(root, "state.db") });
+    const listening = await listen(runtime.app, 0);
+    server = listening.server;
+    browser = await chromium.launch({ executablePath: findChromeExecutable(options.chromePath) });
+    const page = await browser.newPage({
+      viewport: { width: options.width, height: options.height }, locale: "en-US", timezoneId: "UTC",
+    });
+    await page.clock.setFixedTime(new Date("2026-10-28T15:40:00Z"));
+    // Keep host-specific temporary paths out of the screenshots, including the edit form.
+    const prefix = JSON.stringify(root + path.sep).slice(1, -1);
+    await page.route("**/api/**", async route => {
+      const response = await route.fetch();
+      const body = (await response.text()).replaceAll(prefix, "/data/projects/");
+      await route.fulfill({ response, body });
+    });
+    async function capture(name) {
+      const target = path.resolve(options.outDir, `connections_${name}.png`);
+      await page.mouse.move(0, 0);
+      await page.evaluate(() => document.fonts.ready);
+      await page.screenshot({ path: target, animations: "disabled", caret: "hide" });
+      written.push(target);
+      console.log(`wrote ${path.relative(process.cwd(), target)}`);
+    }
+
+    await page.goto(listening.url, { waitUntil: "networkidle" });
+    await page.locator(".connections-empty").waitFor();
+    await capture("3_empty_state");
+
+    const { connectionManager } = runtime.services;
+    for (const [id, label, name, tags, readOnly, day] of [
+      [8, "Event Log", "events.sqlite", ["Reports"], true, 19],
+      [5, "Warehouse", "warehouse.db", ["Commerce"], false, 20],
+      [2, "Inventory", "inventory.db", ["Commerce"], false, 21],
+      [4, "My Project", "my-project.db", ["Development", "Testing"], false, 22],
+      [0, "Customer Data", "customer_data.sqlite3", ["Customers"], true, 23],
+      [9, "SQLite Hub", "sqlite-hub.db", ["Development"], false, 24],
+      [7, "Analytics", "analytics.sqlite", ["Reports"], true, 26],
+      [6, "Production Database", "production.db", ["Production", "Commerce"], false, 25],
+    ]) {
+      const filePath = path.join(root, name);
+      new Database(filePath).exec("CREATE TABLE example (id INTEGER PRIMARY KEY, title TEXT)").close();
+      const modified = new Date(`2026-10-${day}T08:30:00Z`);
+      fs.utimesSync(filePath, modified, modified);
+      connectionManager.openConnection({
+        filePath, label, id: `preview_${id}`, tags, readOnly,
+        initialize: (_, connection) => { connection.lastOpenedAt = `2026-10-${day}T12:15:00Z`; },
+      });
+    }
+    await page.reload({ waitUntil: "networkidle" });
+    await page.locator(".connection-card.is-active:first-child").waitFor();
+    await capture("1");
+    for (const [selector, name] of [
+      ['[data-modal="create-connection"]', "2_create_connection_modal"],
+      ['[data-modal="open-connection"]', "4_open_connection_modal"],
+      ['.connection-card.is-active [data-action="edit-connection"]', "5_edit_connection_modal"],
+    ]) {
+      await page.locator(`#app-view ${selector}`).click();
+      const dialog = page.getByRole("dialog");
+      await dialog.waitFor();
+      await capture(name);
+      await dialog.getByRole("button", { name: "Close dialog", exact: true }).click();
+      await dialog.waitFor({ state: "detached" });
+    }
+    return written;
+  } finally {
+    await browser?.close();
+    if (server) await new Promise(resolve => server.close(resolve));
+    await runtime?.close();
+    await removeDirectoryWithRetry(root);
+  }
+}
+
 async function runScreenshots(options) {
   const serverInfo = await ensureServer(options.baseUrl, options.startServer);
   const chromePath = findChromeExecutable(options.chromePath);
@@ -1264,6 +1345,10 @@ async function runScreenshots(options) {
 
     for (const scenario of MENU_SCENARIOS) {
       try {
+        if (scenario.slug === "connections") {
+          log.written.push(...await runConnectionsFixture(options));
+          continue;
+        }
         const requiredDatabaseLabel = databaseLabelForScenario(scenario);
 
         if (activeDatabaseLabel !== requiredDatabaseLabel) {
@@ -1337,4 +1422,5 @@ module.exports = {
   BACKUP_FIXTURE_FILENAME,
   MENU_SCENARIOS,
   modalExtraName,
+  runConnectionsFixture,
 };

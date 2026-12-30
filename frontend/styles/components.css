@@ -1635,11 +1635,6 @@
     width: 48px;
 }
 
-.empty-state-shell {
-    max-width: 42rem;
-    width: 100%;
-}
-
 .query-history-panel {
     display: flex;
     flex: 0 0 clamp(20rem, 26vw, 22.5rem);

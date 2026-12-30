@@ -185,7 +185,6 @@ img {
     background: var(--color-primary-container);
 }
 
-.clipped-btn,
 .clipped-corner {
     clip-path: var(--clip-path);
 }

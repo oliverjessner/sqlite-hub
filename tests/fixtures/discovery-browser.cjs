@@ -23,7 +23,13 @@ function discoveryTests(createBrowserSession) {
       if (r.url().includes("/discovery/")) calls.push(new URL(r.url()).pathname);
     });
     await page.goto(url + "/#/");
-    await page.locator('[data-action="open-database-discovery"]').click();
+    await page.locator('.connections-empty [data-action="open-database-discovery"]').click();
+    await page.locator('[data-location-key="fixture"]').waitFor();
+    await page.goBack();
+    await page.getByText("No Recorded SQLite Connections", { exact: true }).waitFor();
+    assert.equal(page.url(), url + "/#/connections");
+    await page.locator('.connections-empty [data-action="open-database-discovery"]:focus').waitFor();
+    await page.goForward();
     await page.locator('[data-location-key="fixture"]').waitFor();
     assert.equal(await page.locator(workspace).getAttribute("aria-expanded"), "true");
     assert.equal(await page.locator(discover).getAttribute("aria-current"), "page");

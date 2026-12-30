@@ -89,3 +89,34 @@ test("connection registry tag filters use OR and combine with search by AND", as
     ["conn_trump"]
   );
 });
+
+test("pinning the active connection preserves usage order, tags and the original registry", async () => {
+  const { getOrderedConnections } = await loadRegistryModule();
+  const recent = createConnections();
+  const [first, active, imported] = recent;
+  first.lastOpenedAt = "2026-01-01";
+  imported.lastOpenedAt = "2026-02-01";
+  active.sizeBytes = 512;
+  active.lastModifiedAt = "2026-02-02";
+  const ordered = getOrderedConnections(recent, { id: active.id }, {
+    sizeBytes: 0,
+    lastModifiedAt: "2026-03-01",
+  });
+
+  assert.deepEqual(ordered, [
+    { ...active, sizeBytes: 0, lastModifiedAt: "2026-03-01" },
+    first,
+    imported,
+  ]);
+  assert.equal(active.sizeBytes, 512);
+  assert.deepEqual(recent, [first, active, imported]);
+  assert.deepEqual(getOrderedConnections(recent, null), recent);
+});
+
+test("an active file remains available when the registry has not loaded", async () => {
+  const { getOrderedConnections } = await loadRegistryModule();
+  const [active] = createConnections();
+  active.sizeBytes = 2048;
+  active.lastModifiedAt = "2026-03-01";
+  assert.deepEqual(getOrderedConnections([], active, { sizeBytes: null }), [active]);
+});
