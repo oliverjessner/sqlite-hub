@@ -1,7 +1,5 @@
-import { renderMetricCard } from "../components/metricCard.js";
 import { dataTablePath } from "../router.js";
-import { formatStorageSize, renderDatabaseSizes } from "../components/databaseStorage.js";
-import { renderPageHeader } from "../components/pageHeader.js";
+import { formatStorageSize } from "../components/databaseStorage.js";
 import { renderStatusBadge } from "../components/badges.js";
 import { escapeHtml, formatDateTime, formatNumber } from "../utils/format.js";
 
@@ -23,38 +21,35 @@ function formatCount(value) {
   return Number.isFinite(value) ? formatNumber(value) : "Unknown";
 }
 
-function renderOverviewMetrics(overview) {
-  const logical = `Logical size ${formatStorageSize(overview.estimatedSizeBytes)}`;
-  const wal = overview.sqlite?.journalMode?.toLowerCase() === "wal";
+function countLabel(value, singular, plural = `${singular}s`) {
+  return `${formatCount(value)} ${value === 1 ? singular : plural}`;
+}
 
-  const metrics = [
-    {
-      label: "Main file",
-      value: formatStorageSize(overview.file?.sizeBytes),
-      subtext: wal ? `WAL ${formatStorageSize(overview.file?.walSizeBytes)} · ${logical}` : logical,
-      accent: true,
-    },
-    {
-      label: "Tables",
-      value: formatCount(overview.counts?.tables),
-      subtext: `Views ${formatCount(overview.counts?.views)}`,
-    },
-    {
-      label: "Indexes",
-      value: formatCount(overview.counts?.indexes),
-      subtext: `Triggers ${formatCount(overview.counts?.triggers)}`,
-    },
-    {
-      label: "Journal Mode",
-      value: overview.sqlite?.journalMode?.toUpperCase() ?? "Unknown",
-      subtext: overview.sqlite?.foreignKeys == null ? "FK unknown" : overview.sqlite.foreignKeys ? "FK enabled" : "FK disabled",
-    },
-  ];
+function renderSize(kind, bytes, description) {
+  const known = Number.isFinite(bytes) && bytes >= 0;
+  const title = known ? `${description} (${formatNumber(bytes)} bytes)` : description;
+  return `<span data-db-${kind}-size data-size-bytes="${known ? bytes : ""}" title="${title}">${formatStorageSize(bytes)}</span>`;
+}
 
+function renderHeader(active, overview) {
+  const name = active?.label || overview?.file?.filename || "Database overview";
   return `
-    <div class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-      ${metrics.map((metric) => renderMetricCard(metric)).join("")}
-    </div>
+    <header class="overview-header">
+      <div class="min-w-0">
+        <h1>${escapeHtml(name)}</h1>
+        ${overview ? `
+          <ul class="overview-summary" aria-label="Database summary">
+            <li><span class="sr-only">Main file </span>${renderSize("main", overview.file?.sizeBytes, "Main file")}</li>
+            <li>${countLabel(overview.counts?.tables, "table")}</li>
+            <li>${countLabel(overview.counts?.indexes, "index", "indexes")}</li>
+            <li><span class="sr-only">Journal mode </span>${escapeHtml(overview.sqlite?.journalMode?.toUpperCase() ?? "Unknown")}</li>
+          </ul>` : ""}
+      </div>
+      <button class="signature-button" data-action="navigate" data-to="/editor" type="button">
+        <span class="material-symbols-outlined text-sm" aria-hidden="true">terminal</span>
+        <span class="text-[13px] normal-case tracking-normal">Run query</span>
+      </button>
+    </header>
   `;
 }
 
@@ -64,231 +59,110 @@ function renderTopTables(overview, connectionId) {
   );
 
   return `
-    <section class="shell-section">
-      <div class="flex items-center justify-between bg-surface-container-highest px-4 py-2">
-        <span class="text-[10px] font-bold uppercase tracking-[0.25em]">Top Tables</span>
-        <span class="material-symbols-outlined text-xs text-on-surface-variant">table_rows</span>
-      </div>
+    <section class="overview-tables">
+      <h2>Top tables</h2>
       <div class="custom-scrollbar overflow-auto">
-        <table data-top-tables aria-label="Top Tables" class="w-full text-left font-mono text-xs">
+        <table data-top-tables aria-label="Top Tables">
           <thead>
-            <tr class="border-b border-outline-variant/10 text-on-surface/40">
-              <th class="p-4 font-normal">TABLE_NAME</th>
-              <th class="p-4 font-normal">ROWS</th>
-              <th class="p-4 font-normal">INDEXES</th>
-              <th class="p-4 font-normal">ESTIMATED_SIZE</th>
+            <tr>
+              <th scope="col">Table</th>
+              <th scope="col">Rows</th>
+              <th scope="col">Indexes</th>
+              <th scope="col">Est. size</th>
             </tr>
           </thead>
           <tbody>
-            ${overview.topTablesByRowCount
-              .map(
-                (table, index) => `
-                  <tr
-                    class="${
-                      index % 2 === 0 ? "bg-surface-container" : "bg-surface-container-lowest/30"
-                    } border-b border-outline-variant/5"
-                  >
-                    <td class="p-4 text-primary-container">
-                      <a href="#${dataTablePath('browse', table.name, connectionId)}"
-                         aria-label="Open ${escapeHtml(table.name)} in Browse">${escapeHtml(table.name)}</a>
-                    </td>
-                    <td class="p-4">${formatCount(table.rowCount)}</td>
-                    <td class="p-4">${formatCount(table.indexCount)}</td>
-                    <td class="p-4">${escapeHtml(
-                      sizeMap.has(table.name) ? formatStorageSize(sizeMap.get(table.name)) : "n/a"
-                    )}</td>
-                  </tr>
-                `
-              )
-              .join("")}
+            ${overview.topTablesByRowCount.map(table => `
+              <tr>
+                <td><a href="#${dataTablePath('browse', table.name, connectionId)}"
+                       aria-label="Open ${escapeHtml(table.name)} in Browse"><code>${escapeHtml(table.name)}</code></a></td>
+                <td>${formatCount(table.rowCount)}</td>
+                <td>${formatCount(table.indexCount)}</td>
+                <td>${sizeMap.has(table.name) ? formatStorageSize(sizeMap.get(table.name)) : "n/a"}</td>
+              </tr>`).join("")}
           </tbody>
         </table>
       </div>
       ${(overview.warnings ?? []).map(warning => `
-        <p class="break-words px-4 py-2 text-xs text-on-surface-variant">${escapeHtml(warning)}</p>
+        <p class="break-words py-2 text-xs text-on-surface-variant">${escapeHtml(warning)}</p>
       `).join("")}
     </section>
   `;
 }
 
-function renderOperationalSurface(overview) {
-  const { pageSize, pageCount, freelistCount } = overview.sqlite ?? {};
-  const lines = [
-    `PATH: ${overview.file?.path ?? "n/a"}`,
-    `LAST_MODIFIED: ${overview.file?.lastModifiedAt ? formatDateTime(overview.file.lastModifiedAt) : "Unknown"}`,
-    `SQLITE_VERSION: ${overview.sqlite?.version ?? "n/a"}`,
-    `PAGE_COUNT: ${formatCount(pageCount)}`,
-    `PAGE_SIZE: ${Number.isFinite(pageSize) ? formatNumber(pageSize) + " bytes" : "Unknown"}`,
-    `FREELIST_COUNT: ${formatCount(freelistCount)}`,
-    `ENCODING: ${overview.sqlite?.encoding ?? "n/a"}`,
-    `USER_VERSION: ${overview.sqlite?.userVersion ?? "Unknown"}`,
-    `SCHEMA_VERSION: ${overview.sqlite?.schemaVersion ?? "Unknown"}`,
+function renderStorage(overview, readOnly) {
+  const { file, counts } = overview;
+  const sqlite = overview.sqlite ?? {};
+  const rows = [
+    ...(sqlite.journalMode?.toLowerCase() === "wal"
+      ? [["WAL file", renderSize("wal", file?.walSizeBytes, "Write-ahead log")]] : []),
+    ["Logical size", renderSize("logical", overview.estimatedSizeBytes, "Page count × page size, including free pages")],
+    ["Pages", formatCount(sqlite.pageCount)],
+    ["Page size", Number.isFinite(sqlite.pageSize) ? `${formatNumber(sqlite.pageSize)} bytes` : "Unknown"],
+    ["Free pages", formatCount(sqlite.freelistCount)],
+  ];
+  const details = [
+    ["Last modified", file?.lastModifiedAt ? formatDateTime(file.lastModifiedAt) : "Unknown"],
+    ["Access", readOnly == null ? "Unknown" : readOnly ? "Read only" : "Read and write"],
+    ["Foreign keys", sqlite.foreignKeys == null ? "Unknown" : sqlite.foreignKeys ? "Enabled" : "Disabled"],
+    ["Views", formatCount(counts?.views)],
+    ["Triggers", formatCount(counts?.triggers)],
+    ["Encoding", sqlite.encoding],
+    ["SQLite version", sqlite.version],
+    ["User version", sqlite.userVersion],
+    ["Schema version", sqlite.schemaVersion],
   ];
 
   return `
-    <section class="shell-section overflow-hidden">
-      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-outline-variant/10 bg-surface-container-highest px-4 py-2">
-        <span class="text-[10px] font-bold uppercase tracking-[0.25em]">Storage Telemetry</span>
-        <button class="standard-button" data-action="refresh-database-status" type="button">Refresh sizes</button>
+    <aside class="overview-storage shell-section" aria-label="Database file">
+      <div class="overview-row">
+        <h2>Storage</h2>
+        <button class="standard-button" data-action="refresh-database-status" type="button">
+          <span class="font-body text-[13px] normal-case tracking-normal">Refresh sizes</span>
+        </button>
       </div>
-      <div data-overview-storage class="space-y-2 px-4 pt-4 font-mono text-xs">
-        ${renderDatabaseSizes(overview)}
-      </div>
-      <div class="custom-scrollbar space-y-2 overflow-x-auto p-4 font-mono text-[10px] leading-relaxed">
-        ${lines
-          .map(
-            (line) => `
-              <div class="text-on-surface/40">
-                <span class="text-[#00dce1]">INFO:</span> ${escapeHtml(line)}
-              </div>
-            `
-          )
-          .join("")}
-      </div>
-      ${
-        overview.file?.path
-          ? `
-            <div class="border-t border-outline-variant/10 px-4 py-3">
-              <button
-                class="standard-button"
-                data-action="open-overview-in-finder"
-                type="button"
-              >
-                Open In Finder
-              </button>
-            </div>
-          `
-          : ""
-      }
-    </section>
+      <dl>
+        ${rows.map(([label, value]) => `<dt>${label}</dt><dd>${value}</dd>`).join("")}
+      </dl>
+      <h2>File details</h2>
+      <dl>
+        ${details.map(([label, value]) => `<dt>${label}</dt><dd>${escapeHtml(value ?? "Unknown")}</dd>`).join("")}
+      </dl>
+      ${file?.path ? `
+        <div class="overview-path">
+          <code>${escapeHtml(file.path)}</code>
+          <button class="standard-button" data-action="open-overview-in-finder" type="button">
+            <span class="font-body text-[13px] normal-case tracking-normal">Open in Finder</span>
+          </button>
+        </div>` : ""}
+    </aside>
   `;
 }
 
-function pluralize(count, singular, plural = `${singular}s`) {
-  return Number(count) === 1 ? singular : plural;
-}
-
-function getSchemaMapNarrative({ relationshipCount, fkClusters, isolatedTables, tableCount }) {
-  if (![relationshipCount, fkClusters, isolatedTables, tableCount].every(Number.isFinite)) {
-    return { title: "Schema overview", body: "Some relationship counts are unavailable." };
-  }
-  const connectedTables = Math.max(0, tableCount - isolatedTables);
-
-  if (relationshipCount === 0 || fkClusters === 0) {
-    return {
-      title: "Mostly standalone schema",
-      body:
-        "There are no meaningful foreign-key groups yet. The Structure view will read more like a list of isolated tables than a connected graph.",
-    };
-  }
-
-  if (isolatedTables === 0) {
-    return {
-      title: "Connected schema",
-      body: `Foreign keys tie the whole schema together in ${formatNumber(
-        fkClusters
-      )} ${pluralize(fkClusters, "cluster")}. Structure is useful here because dependencies and joins are visible at a glance.`,
-    };
-  }
-
-  return {
-    title: "One connected core, several islands",
-    body: `${formatNumber(connectedTables)} ${pluralize(
-      connectedTables,
-      "table"
-    )} are connected through foreign keys, while ${formatNumber(
-      isolatedTables
-    )} ${pluralize(
-      isolatedTables,
-      "table"
-    )} stand alone. Structure helps most when you want to inspect the connected core and ignore the isolated tables.`,
-  };
-}
-
-function renderSchemaMapPreview(preview) {
-  const narrative = getSchemaMapNarrative(preview);
-  const stats = [
-    { label: "FK Links", value: formatCount(preview.relationshipCount) },
-    { label: "FK Clusters", value: formatCount(preview.fkClusters) },
-    { label: "Isolated Tables", value: formatCount(preview.isolatedTables) },
+function renderRelationships({ relationshipCount, fkClusters, isolatedTables, tableCount, isolatedTableNames = [] }) {
+  const linked = Number.isFinite(tableCount) && Number.isFinite(isolatedTables)
+    ? Math.max(0, tableCount - isolatedTables) : null;
+  const summary = [
+    countLabel(linked, "linked table"),
+    countLabel(relationshipCount, "column mapping"),
+    countLabel(fkClusters, "group"),
   ];
-
   return `
-    <section class="shell-section overflow-hidden bg-[radial-gradient(circle_at_top_left,rgba(45,250,255,0.12),transparent_34%),radial-gradient(circle_at_bottom_right,rgba(252,227,0,0.12),transparent_42%),linear-gradient(135deg,#1b1b19,#101111)]">
-      <div class="flex items-center justify-between border-b border-outline-variant/10 bg-surface-container-highest/60 px-4 py-2">
-        <span class="text-[10px] font-bold uppercase tracking-[0.25em]">Schema Map</span>
-        <span class="material-symbols-outlined text-xs text-on-surface-variant">account_tree</span>
+    <section class="overview-relationships">
+      <div class="overview-row">
+        <h2>Foreign keys</h2>
+        <a class="overview-link" href="#/structure">View schema<span aria-hidden="true"> →</span></a>
       </div>
-      <div class="space-y-5 p-4">
-        <div class="flex flex-col gap-5 xl:flex-row xl:items-end xl:justify-between">
-          <div>
-            <div class="font-body text-xl font-black uppercase tracking-tight text-primary-container">
-              ${escapeHtml(narrative.title)}
-            </div>
-            <p class="mt-2 max-w-3xl text-sm leading-6 text-on-surface-variant/70">
-              ${escapeHtml(narrative.body)}
-            </p>
-          </div>
-          <div class="flex justify-start xl:justify-end">
-            <button
-              class="standard-button"
-              data-action="navigate"
-              data-to="/structure"
-              type="button"
-            >
-              <span class="material-symbols-outlined text-sm">account_tree</span>
-              Open Structure
-            </button>
-          </div>
-        </div>
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          ${stats
-            .map(
-              (stat) => `
-                <div class="border border-outline-variant/10 bg-surface-container-lowest/70 px-3 py-3">
-                  <div class="text-[9px] font-mono uppercase tracking-[0.18em] text-on-surface-variant/55">
-                    ${escapeHtml(stat.label)}
-                  </div>
-                  <div class="mt-2 font-body text-2xl font-black uppercase tracking-tight text-on-surface">
-                    ${escapeHtml(stat.value)}
-                  </div>
-                </div>
-              `
-            )
-            .join("")}
-        </div>
-        <div class="border border-outline-variant/10 bg-surface-container-lowest/70 px-4 py-4">
-          <div class="text-[10px] font-mono uppercase tracking-[0.18em] text-primary-container/70">
-            Why It Helps
-          </div>
-          <div class="mt-3 grid gap-3 md:grid-cols-3">
-            <div class="border border-outline-variant/10 bg-surface-container px-3 py-3">
-              <div class="text-[9px] font-mono uppercase tracking-[0.16em] text-on-surface-variant/55">
-                FK Links
-              </div>
-              <div class="mt-2 text-sm leading-6 text-on-surface-variant/70">
-                Shows how many actual relationships exist between tables.
-              </div>
-            </div>
-            <div class="border border-outline-variant/10 bg-surface-container px-3 py-3">
-              <div class="text-[9px] font-mono uppercase tracking-[0.16em] text-on-surface-variant/55">
-                FK Clusters
-              </div>
-              <div class="mt-2 text-sm leading-6 text-on-surface-variant/70">
-                Tells you whether the schema is one connected area or split into separate groups.
-              </div>
-            </div>
-            <div class="border border-outline-variant/10 bg-surface-container px-3 py-3">
-              <div class="text-[9px] font-mono uppercase tracking-[0.16em] text-on-surface-variant/55">
-                Isolated Tables
-              </div>
-              <div class="mt-2 text-sm leading-6 text-on-surface-variant/70">
-                Highlights how many tables have no FK links and can usually be ignored during relationship analysis.
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
+      ${linked === 0 && isolatedTables > 0 ? "" : `<p>${tableCount === 0 ? "No tables yet" : summary.join(" · ")}</p>`}
+      ${isolatedTables > 0 ? `
+        <div data-isolated-tables>
+          <span>${countLabel(isolatedTables, "table")} without links</span>
+          <ul class="custom-scrollbar" aria-label="Tables without foreign key links">
+            ${isolatedTableNames.map(name => `
+              <li><a class="overview-link" href="#/structure/${encodeURIComponent(name)}"
+                     aria-label="Open ${escapeHtml(name)} in Structure"><code>${escapeHtml(name)}</code></a></li>`).join("")}
+          </ul>
+        </div>` : ""}
     </section>
   `;
 }
@@ -299,7 +173,7 @@ function renderOverviewDetails(overview, { detailsLoading, detailsError }, conne
       <div class="shell-section flex items-center gap-2 p-4 text-sm text-on-surface-variant"
            role="status" data-overview-details-loading>
         <span class="material-symbols-outlined text-base" aria-hidden="true">progress_activity</span>
-        Loading table statistics and schema map…
+        Loading table statistics and relationships…
       </div>
     `;
   }
@@ -307,19 +181,19 @@ function renderOverviewDetails(overview, { detailsLoading, detailsError }, conne
     return `
       <div class="shell-section space-y-3 p-4">
         <p class="break-words text-sm text-error" role="alert">
-          Could not load table statistics and schema map. ${escapeHtml(detailsError.message)}
+          Could not load table statistics and relationships. ${escapeHtml(detailsError.message)}
         </p>
         <button class="standard-button" data-action="retry-overview-details" type="button">Retry statistics</button>
       </div>
     `;
   }
   return `
-    ${Array.isArray(overview.topTablesByRowCount) ? renderTopTables(overview, connectionId) : ""}
-    ${overview.schemaMap ? renderSchemaMapPreview(overview.schemaMap) : ""}
+    ${overview.schemaMap ? renderRelationships(overview.schemaMap) : ""}
+    ${overview.topTablesByRowCount?.length ? renderTopTables(overview, connectionId) : ""}
   `;
 }
 
-function renderIntegrityCard({ integrity }, { checking, checkError }, readOnly) {
+function renderIntegrityCard({ integrity }, { checking, checkError }) {
   const result = checking || checkError ? null : integrity;
   let badge = renderStatusBadge("Not checked");
   if (checking) badge = renderStatusBadge("Checking…", "primary");
@@ -328,33 +202,32 @@ function renderIntegrityCard({ integrity }, { checking, checkError }, readOnly) 
   else if (result?.ok === false) badge = renderStatusBadge("Issues found", "attention");
 
   return `
-    <section class="shell-section" data-overview-integrity tabindex="-1" aria-labelledby="overview-integrity-title">
-      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-outline-variant/10 bg-surface-container-highest px-4 py-2">
-        <h2 id="overview-integrity-title" class="text-[10px] font-bold uppercase tracking-[0.25em]">SQLite integrity_check</h2>
-        ${readOnly == null ? "" : renderStatusBadge(readOnly ? "READ_ONLY" : "READ_WRITE", readOnly ? "muted" : "primary")}
-      </div>
-      <div class="space-y-3 p-4">
-        <div class="flex flex-wrap items-center justify-between gap-3">
+    <section class="overview-integrity" data-overview-integrity tabindex="-1" aria-labelledby="overview-integrity-title">
+      <div class="overview-row">
+        <div class="flex flex-wrap items-center gap-3">
+          <h2 id="overview-integrity-title">Integrity check</h2>
           <div class="flex flex-wrap items-center gap-2 text-xs" role="status" aria-atomic="true">
             ${badge}
             ${result?.checkedAt ? `
               <span>Last checked <time datetime="${escapeHtml(result.checkedAt)}">${escapeHtml(formatDateTime(result.checkedAt))}</time></span>
             ` : ""}
           </div>
-          <button class="standard-button" data-action="run-integrity-check" type="button"
-                  aria-describedby="overview-integrity-scope" ${checking ? 'disabled aria-busy="true"' : ''}>Run integrity check</button>
         </div>
-        <p id="overview-integrity-scope" class="text-xs leading-5 text-on-surface-variant">
-          Checks the database file and its indexes for corruption. Large files can take a while.
-        </p>
-        ${!checking && checkError ? `<p class="break-words text-sm text-error" role="alert">${escapeHtml(checkError.message)}</p>` : ""}
-        ${result?.ok === false && result.messages?.length ? `
-          <ul class="custom-scrollbar max-h-44 list-disc space-y-1 overflow-auto pl-5 font-mono text-xs text-error"
-              tabindex="0" aria-label="SQLite integrity check findings">
-            ${result.messages.map(message => `<li class="whitespace-pre-wrap break-words">${escapeHtml(message)}</li>`).join("")}
-          </ul>
-        ` : ""}
+        <button class="standard-button" data-action="run-integrity-check" type="button" aria-label="Run integrity check"
+                aria-describedby="overview-integrity-scope" ${checking ? 'disabled aria-busy="true"' : ''}>
+          <span class="font-body text-[13px] normal-case tracking-normal">Run check</span>
+        </button>
       </div>
+      <p id="overview-integrity-scope" class="sr-only">
+        Checks the database file and its indexes for corruption. Large files can take a while.
+      </p>
+      ${!checking && checkError ? `<p class="break-words text-sm text-error" role="alert">${escapeHtml(checkError.message)}</p>` : ""}
+      ${result?.ok === false && result.messages?.length ? `
+        <ul class="custom-scrollbar max-h-44 list-disc space-y-1 overflow-auto pl-5 font-mono text-xs text-error"
+            tabindex="0" aria-label="SQLite integrity check findings">
+          ${result.messages.map(message => `<li class="whitespace-pre-wrap break-words">${escapeHtml(message)}</li>`).join("")}
+        </ul>
+      ` : ""}
     </section>
   `;
 }
@@ -368,62 +241,33 @@ export function renderOverviewView(state) {
     sqlite: { ...data.sqlite, ...status.sqlite },
     estimatedSizeBytes: status.estimatedSizeBytes,
   } : data;
-  const readOnly = state.connections.active?.readOnly;
+  const active = state.connections.active;
+  let content = renderMissingDatabase();
+  if (state.overview.loading && !overview) {
+    content = '<p role="status">Loading overview…</p>';
+  } else if (state.overview.error && active) {
+    content = `
+      <div class="space-y-4 p-4">
+        <p role="alert">${escapeHtml(state.overview.error.message ?? "Could not load the database overview.")}</p>
+        <button class="standard-button" data-action="refresh-view" type="button">Retry</button>
+      </div>`;
+  } else if (overview && !state.overview.error) {
+    content = `
+      <div class="overview-columns">
+        <div class="min-w-0">
+          ${renderIntegrityCard(overview, state.overview)}
+          ${renderOverviewDetails(overview, state.overview, active?.id)}
+        </div>
+        ${renderStorage(overview, active?.readOnly)}
+      </div>`;
+  }
 
   return {
     main: `
-      <section class="view-surface min-h-full bg-surface-container">
-        <div class="view-frame mx-auto max-w-7xl space-y-8">
-          ${renderPageHeader({
-            title: "DATABASE_OVERVIEW",
-            subtitle: state.connections.active
-              ? `System Registry: ${state.connections.active.label ?? "ACTIVE_SQLITE_DB"}`
-              : "System Registry: NO_ACTIVE_DATABASE",
-            actions: `
-              <button
-                class="signature-button"
-                data-action="navigate"
-                data-to="/editor"
-                type="button"
-              >
-                <span class="material-symbols-outlined text-sm">terminal</span>
-                Run Query
-              </button>
-            `,
-          })}
-
-          ${
-            state.overview.loading && !overview
-              ? `
-                <div class="flex min-h-[280px] items-center justify-center border border-outline-variant/10 bg-surface-container-low">
-                  <div class="text-center text-on-surface-variant/40">
-                    <span class="material-symbols-outlined mb-3 text-4xl">progress_activity</span>
-                    <p class="font-mono text-[10px] uppercase tracking-[0.22em]">LOADING_OVERVIEW</p>
-                  </div>
-                </div>
-              `
-              : state.overview.error
-                ? state.connections.active
-                  ? `<div class="space-y-4 p-4">
-                      <p role="alert">${escapeHtml(state.overview.error.message ?? "Could not load the database overview.")}</p>
-                      <button class="standard-button" data-action="refresh-view" type="button">Retry</button>
-                    </div>`
-                  : renderMissingDatabase()
-                : overview
-                  ? `
-                      ${renderOverviewMetrics(overview)}
-                      <div class="grid grid-cols-1 gap-6 xl:grid-cols-3">
-                        <div class="min-w-0 space-y-6 xl:col-span-2">
-                          ${renderIntegrityCard(overview, state.overview, readOnly)}
-                          ${renderOverviewDetails(overview, state.overview, state.connections.active?.id)}
-                        </div>
-                        <div class="min-w-0">
-                          ${renderOperationalSurface(overview)}
-                        </div>
-                      </div>
-                    `
-                  : renderMissingDatabase()
-          }
+      <section class="overview-view view-surface">
+        <div class="view-frame mx-auto max-w-7xl" ${overview && !state.overview.error ? "data-overview-storage" : ""}>
+          ${renderHeader(active, state.overview.error ? null : overview)}
+          ${content}
         </div>
       </section>
     `,

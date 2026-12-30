@@ -34,10 +34,13 @@ function createWorkspace(root) {
     const button = name => $(`[data-discover="${name}"]`);
     const locations = () => [...root.querySelectorAll('[data-location-key]:checked')].map(input => input.dataset.locationKey);
     const folders = [];
+    const locationPaths = new Map();
     const panel = createWrappedPanel($('[data-wrapped]'));
+    const switcher = $('.discovery-switch');
     const rows = $('[data-rows]');
     const details = $('[data-details]');
     const scope = $('#scan-scope');
+    const start = button('start');
     const confirm = $('.discovery-confirm');
     let active, lastScan, importing = false, choosing = false, lastRows, savedScroll = 0;
 
@@ -72,9 +75,12 @@ function createWorkspace(root) {
     function updateControls() {
         const { status, busy } = session.snapshot;
         const running = status === 'running';
-        const start = button('start');
-        start.textContent = running ? 'Cancel' : status === 'idle' ? 'Start scan' : 'Scan again';
-        start.disabled = busy || choosing || importing || !confirm.hidden || (!running && !(folders.length || locations().length));
+        // A custom directory can also be one of the checked app folders.
+        const count = new Set([...locations().map(key => locationPaths.get(key)), ...folders]).size;
+        const label = count ? `Scan ${count} ${count === 1 ? 'folder' : 'folders'}` : 'Scan folders';
+        start.textContent = !scope.hidden ? label
+            : running ? 'Cancel' : status === 'starting' ? 'Starting…' : 'Scan again';
+        start.disabled = busy || choosing || importing || !confirm.hidden || (!running && !count);
         start.className = running ? 'standard-button' : 'signature-button';
         button('scope').hidden = status === 'idle' || running || busy;
         $('fieldset').disabled = running || busy || choosing;
@@ -84,6 +90,9 @@ function createWorkspace(root) {
     function setScope(show) {
         scope.hidden = !show;
         button('scope').setAttribute('aria-expanded', String(show));
+        // Keep a single action in tab order, next to the choices or above the results.
+        const parent = $(show ? '.discovery-scope-actions' : '.discovery-header .discovery-actions');
+        if (start.parentElement !== parent) parent.append(start);
     }
 
     function updateFolders() {
@@ -95,13 +104,14 @@ function createWorkspace(root) {
     }
 
     async function loadLocations() {
+        const presets = $('.discovery-folders');
         button('retry').hidden = true;
         try {
             const { data } = await api.getDatabaseDiscoveryLocations();
-            render($('[data-defaults]'), renderLocations(data.filter(item => !item.optional)));
-            render($('[data-optional]'), renderLocations(data.filter(item => item.optional)));
+            for (const { key, path } of data) locationPaths.set(key, path);
+            render(presets, renderLocations(data));
         } catch {
-            $('[data-defaults]').textContent = 'Could not load the app folders.';
+            presets.textContent = 'Could not load the app folders.';
             button('retry').hidden = false;
         }
         updateControls();
@@ -177,7 +187,12 @@ function createWorkspace(root) {
         $('[data-counts]').textContent = progress
             ? `${formatNumber(wrapped.databaseCount)} found · ${formatNumber(wrapped.scannedFileCount)} files checked · ${formatNumber(progress.scannedDirectories)} folders · ${elapsed(scan)}`
             : '';
-        $('[data-mobile-summary]').textContent = wrapped && ['completed', 'running'].includes(status)
+        const hasResults = wrapped?.databaseCount > 0;
+        if (switcher.hidden === hasResults) {
+            switcher.hidden = $('.discovery-side').hidden = !hasResults;
+            syncSwitch();
+        }
+        $('[data-mobile-summary]').textContent = hasResults && ['completed', 'running'].includes(status)
             ? `${formatBytes(wrapped.totalSizeBytes)} total · ${formatNumber(wrapped.extensionlessCount)} without extension`
             : '';
         const coverage = $('[data-coverage]');
@@ -189,7 +204,7 @@ function createWorkspace(root) {
         coverage.textContent = warnings.join(' ');
         $('[data-matches]').hidden = rows.hidden = !list.items.size;
         if (reset || change !== 'progress') updateRows();
-        panel.update(wrapped || (status === 'idle' ? null : { status }));
+        panel.update(hasResults ? wrapped : null);
     }
 
     function confirmation(open) {
@@ -269,10 +284,12 @@ function createWorkspace(root) {
             case 'start':
                 if (scan.status === 'running') await session.cancel();
                 else await session.start(locations(), folders);
-                if (root.isConnected) button('start').focus({ preventScroll: true });
+                if (root.isConnected) start.focus({ preventScroll: true });
                 break;
             case 'resume': return session.resume();
-            case 'scope': return setScope(scope.hidden);
+            case 'scope':
+                setScope(scope.hidden);
+                return updateControls();
             case 'retry': return loadLocations();
             case 'add': {
                 choosing = true;

@@ -19,6 +19,38 @@ async function render({ data, ...overview } = {}) {
   }).main;
 }
 
+test("Overview leads with the active name and a single compact summary", async () => {
+  const html = await render({ data: {
+    counts: { tables: 1, indexes: 2, views: 3, triggers: 0 },
+    file: { sizeBytes: 4096, walSizeBytes: 2048, path: "/demo/<archive>.db" },
+    sqlite: { journalMode: "wal", userVersion: 0, schemaVersion: 3, pageSize: 4096 },
+  } });
+  assert.match(html, /<h1>Demo<\/h1>/);
+  assert.match(html, /overview-summary[\s\S]*?4\.0 KB[\s\S]*?1 table<\/li>[\s\S]*?2 indexes<\/li>[\s\S]*?WAL<\/li>/);
+  assert.equal(html.match(/data-db-main-size/g).length, 1);
+  assert.equal(html.match(/data-db-logical-size/g).length, 1);
+  assert.match(html, /data-to="\/editor"[\s\S]*?Run query/);
+  assert.match(html, /<dt>Access<\/dt><dd>Read only<\/dd>/);
+  assert.match(html, /<dt>User version<\/dt><dd>0<\/dd>/);
+  assert.match(html, /<dt>Page size<\/dt><dd>4,096 bytes<\/dd>/);
+  assert.match(html, /&lt;archive&gt;\.db/);
+  assert.doesNotMatch(html, /DATABASE_OVERVIEW|System Registry|Storage Telemetry|INFO:|<archive>/i);
+});
+
+test("Overview links only isolated tables to Structure and preserves identifiers", async () => {
+  const schemaMap = { tableCount: 6, relationshipCount: 4, fkClusters: 1, isolatedTables: 1,
+    isolatedTableNames: ["Stock / Q1 #1 <EU>"] };
+  const html = await render({ data: { schemaMap } });
+  assert.match(html, /5 linked tables · 4 column mappings · 1 group/);
+  assert.match(html, /1 table without links/);
+  assert.ok(html.includes('href="#/structure/' + encodeURIComponent(schemaMap.isolatedTableNames[0]) + '"'));
+  assert.match(html, /<code>Stock \/ Q1 #1 &lt;EU&gt;<\/code>/);
+  assert.doesNotMatch(html, /<EU>|islands|Why It Helps/i);
+  const linked = await render({ data: { schemaMap: { ...schemaMap, isolatedTables: 0, isolatedTableNames: [] } } });
+  assert.match(linked, /6 linked tables/);
+  assert.doesNotMatch(linked, /data-isolated-tables|without links/);
+});
+
 test("Overview shows storage and the manual check while table statistics load", async () => {
   const html = await render({ detailsLoading: true });
   assert.match(html, /data-overview-storage/);
@@ -27,11 +59,11 @@ test("Overview shows storage and the manual check while table statistics load", 
   assert.match(html, /data-db-logical-size\s+data-size-bytes="8192"/);
   assert.match(html, /data-action="refresh-database-status"/);
   assert.match(html, /role="status" data-overview-details-loading/);
-  assert.doesNotMatch(html, /data-top-tables|Mostly standalone schema|FK Clusters|retry-overview-details/);
-  assert.match(html, /data-overview-integrity[\s\S]*SQLite integrity_check/);
+  assert.doesNotMatch(html, /data-top-tables|overview-relationships|retry-overview-details/);
+  assert.match(html, /data-overview-integrity[\s\S]*<h2[^>]*>Integrity check<\/h2>/);
   assert.match(html, /status-badge--muted">Not checked</);
   assert.doesNotMatch(html, /QUICK_CHECK|status-badge--success|<time\b/);
-  assert.match(html, /data-action="run-integrity-check"[^>]*>Run integrity check</);
+  assert.match(html, /data-action="run-integrity-check"[^>]*aria-label="Run integrity check"[^>]*>\s*<span[^>]*>Run check</);
   assert.doesNotMatch(html, /data-action="run-integrity-check"[^>]*disabled/);
 });
 
@@ -50,13 +82,13 @@ test("loaded statistics distinguish unknown values from actual zeroes", async ()
     topTablesByRowCount: [{ name: "items", rowCount: null, indexCount: 0 }],
     topTablesByEstimatedSize: [{ name: "items", sizeBytes: null }],
     warnings: ["No size estimates for <items>"],
-    schemaMap: { tableCount: 1, relationshipCount: 0, fkClusters: 0, isolatedTables: 1 },
+    schemaMap: { tableCount: 1, relationshipCount: 0, fkClusters: 0, isolatedTables: 1, isolatedTableNames: ["items"] },
   } });
-  assert.match(html, /USER_VERSION: Unknown/);
-  assert.match(html, /SCHEMA_VERSION: Unknown/);
+  assert.match(html, /<dt>User version<\/dt><dd>Unknown<\/dd>/);
+  assert.match(html, /<dt>Schema version<\/dt><dd>Unknown<\/dd>/);
   assert.match(html, /No size estimates for &lt;items&gt;/);
   assert.match(html, /data-top-tables[\s\S]*?<td[^>]*>Unknown<\/td>\s*<td[^>]*>0<\/td>\s*<td[^>]*>Unknown<\/td>/);
-  assert.match(html, /Mostly standalone schema/);
+  assert.match(html, /1 table without links[\s\S]*href="#\/structure\/items"/);
   assert.doesNotMatch(html, /data-overview-details-loading|retry-overview-details/);
 });
 
@@ -77,7 +109,7 @@ test("a new check suppresses stale success and can be retried after an error", a
   const data = { integrity: { ok: true, checkedAt: "2026-03-12T09:52:11.000Z", messages: ["ok"] } };
   const running = await render({ data, checking: true });
   assert.match(running, /role="status"[^>]*>\s*<span[^>]*>Checking…/);
-  assert.match(running, /data-action="run-integrity-check"[^>]*disabled[^>]*>Run integrity check</);
+  assert.match(running, /data-action="run-integrity-check"[^>]*disabled[^>]*>\s*<span[^>]*>Run check</);
   assert.doesNotMatch(running, /status-badge--success|Passed/);
   const failed = await render({ data, checkError: { message: "Database <locked>" } });
   assert.match(failed, /Check failed/);

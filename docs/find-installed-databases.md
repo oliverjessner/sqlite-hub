@@ -1,8 +1,8 @@
 # Find Installed Databases and SQLite Wrapped
 
-On **Connections**, choose **Find Installed Databases**, then **Start scan**. The same workspace opens from **Workspace → Discover** or `#/discovery`. You can start with an empty registry. Opening the page only loads the available locations.
+On **Connections**, choose **Find Installed Databases**. The same workspace opens from **Workspace → Discover** or `#/discovery`. You can start with an empty registry. Opening the page only loads the available locations.
 
-**SQLite Wrapped** summarizes the folders you chose at the time of the scan. Use it to answer questions like “How many SQLite files in my app folders have no extension?” The scan covers only those folders and the entries your account can read.
+**SQLite Wrapped** appears when the scan finds its first SQLite file. Use it to answer questions like “How many SQLite files in my app folders have no extension?” The scan covers only the selected folders and the entries your account can read.
 
 ![SQLite Wrapped poster from a synthetic scan of 3,137 SQLite files. Nearly 1 in 4 had no file extension.](images/sqlite-wrapped.png)
 
@@ -10,7 +10,9 @@ On **Connections**, choose **Find Installed Databases**, then **Start scan**. Th
 
 ## Choose the scope
 
-The standard folders are preselected. Clear a checkbox to exclude a location. Expand **More locations** to add optional folders or up to eight custom directories using the local picker. For a custom-only scan, deselect all the presets. **Locations** lets you change the next scan after a run. **Scan again** replaces the current snapshot and selection.
+**App folders** lists all presets for your operating system. Only the standard folders are preselected. Check or clear a box to change the selection, or choose **Add custom folder** to include up to eight other folders. For a custom-only scan, deselect all the presets.
+
+The scan button shows the number of selected folders, for example **Scan 3 folders**. Choose at least one folder to enable it. After a scan, use **Locations** to change the selection or **Scan again** to repeat the search. A new scan replaces the current results and file selection.
 
 | OS | Standard locations | Additional presets |
 | --- | --- | --- |

@@ -17,9 +17,9 @@ export function renderDiscoveryView() {
     return {
         panel: '',
         main: `
-        <section class="discovery" aria-label="Find Installed Databases">
+        <section class="discovery" aria-labelledby="discovery-title">
             <div class="discovery-layout">
-                <div class="discovery-switch" role="group" aria-label="Discovery view">
+                <div class="discovery-switch" role="group" aria-label="Discovery view" hidden>
                     ${['results', 'wrapped', 'details'].map(name => `
                         <button class="standard-button panel-toggle-button" type="button" data-pane="${name}"
                             aria-pressed="${name === 'results'}" ${name === 'details' ? 'disabled' : ''}>${name[0].toUpperCase() + name.slice(1)}</button>`).join('')}
@@ -27,26 +27,24 @@ export function renderDiscoveryView() {
                 <div class="discovery-results">
                     <div class="discovery-controls custom-scrollbar">
                         <header class="discovery-header">
-                            <div>
-                                <p class="discovery-kicker">Workspace // Discover</p>
-                                <h1 tabindex="-1">Find Installed Databases</h1>
-                            </div>
+                            <h1 id="discovery-title" tabindex="-1">Find SQLite databases</h1>
                             <div class="discovery-actions">
                                 <button type="button" class="standard-button" data-discover="scope" aria-expanded="true" aria-controls="scan-scope" hidden>Locations</button>
-                                <button type="button" class="signature-button" data-discover="start" disabled>Start scan</button>
                             </div>
                         </header>
                         <div class="discovery-scope" id="scan-scope">
-                            <p>Scan selected folders locally for SQLite files, including those without an extension. Nothing is imported until you confirm.</p>
+                            <p>Scan local folders. Nothing is imported until you confirm.</p>
                             <fieldset>
                                 <legend>App folders</legend>
-                                <div class="discovery-folders" data-defaults>Loading locations…</div>
-                                <details>
-                                    <summary>More locations</summary>
-                                    <div class="discovery-folders" data-optional></div>
-                                    <div data-custom></div>
-                                    <button class="standard-button" type="button" data-discover="add">Add custom directory</button>
-                                </details>
+                                <div class="discovery-folders">Loading locations…</div>
+                                <div data-custom></div>
+                                <div class="discovery-actions discovery-scope-actions">
+                                    <button class="standard-button" type="button" data-discover="add">
+                                        <span class="material-symbols-outlined" aria-hidden="true">add</span>
+                                        Add custom folder
+                                    </button>
+                                    <button type="button" class="signature-button" data-discover="start" disabled>Scan folders</button>
+                                </div>
                             </fieldset>
                             <button type="button" class="standard-button" data-discover="retry" hidden>Retry locations</button>
                         </div>
@@ -103,7 +101,7 @@ export function renderDiscoveryView() {
                         <button type="button" class="standard-button" data-discover="next">Next</button>
                     </div>
                 </div>
-                <aside class="discovery-side" aria-label="Scan summary and selected file">
+                <aside class="discovery-side" aria-label="Scan summary and selected file" hidden>
                     <div class="custom-scrollbar" data-wrapped></div>
                     <div class="custom-scrollbar" data-details hidden></div>
                 </aside>
