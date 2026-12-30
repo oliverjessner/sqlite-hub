@@ -32,22 +32,15 @@ test("sidebar renders the primary navigation in the requested group order", asyn
   );
 });
 
-test("Overview and Backups shortcuts require an active database and preserve the group links", async () => {
+test("Overview and Backups stay in the navigation and the sidebar footer only contains the database picker", async () => {
   const { renderSidebar } = await loadSidebarModule();
   const saved = { id: "local", label: "Research", readOnly: true };
   const render = (name, active) => renderSidebar({ route: { name }, connections: { active, recent: [saved] } });
-  assert.doesNotMatch(render("editor", null), /sidebar-database-shortcuts/);
-  for (const route of ["overview", "backups", "editor"]) {
-    const [navigation, footer] = render(route, saved).split('<div class="sidebar-footer">');
-    const shortcuts = footer.split("</details>")[1];
-    assert.match(shortcuts, /aria-label="Active database shortcuts"/);
-    assert.doesNotMatch(shortcuts, /select-connection|data-connection-id/);
-    const links = [...shortcuts.matchAll(/<a [^>]+>([^<]+)<\/a>/g)];
-    assert.deepEqual(links.map(match => match[1]), ["Overview", "Backups"]);
-    for (const [markup, label] of links) {
-      const key = label.toLowerCase();
-      assert.ok(markup.includes(`href="#/${key}"`));
-      assert.equal(markup.includes('aria-current="page"'), route === key);
+  for (const active of [null, saved]) {
+    const [navigation, footer] = render("editor", active).split('<div class="sidebar-footer">');
+    assert.match(footer, /<details class="sidebar-db-picker">/);
+    assert.doesNotMatch(footer, /href="#\/(overview|backups)"/);
+    for (const key of ["overview", "backups"]) {
       assert.match(navigation, new RegExp(`class="sidebar-sublink[^"]*"\\s+href="#/${key}"`));
     }
   }

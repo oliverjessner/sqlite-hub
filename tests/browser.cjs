@@ -448,10 +448,11 @@ test("Overview shows storage before statistics and remembers manual integrity ch
   }, { times: 1 });
   let overviewId;
   try {
+    await page.locator('nav button[data-group="insights"]').click();
     const [base, details] = await Promise.all([
       waitForOverview(),
       page.waitForRequest(r => r.method() === "GET" && new URL(r.url()).pathname === detailsPath),
-      page.locator('.sidebar-footer a[href="#/overview"]').click(),
+      page.locator('nav .sidebar-sublink[href="#/overview"]').click(),
     ]);
     overviewId = base.overviewId;
     assert.ok(overviewId);
@@ -590,7 +591,7 @@ test("cancelling Table Advisor returns to the schema without a late result", asy
   assert.equal(await page.locator("[data-advisor-progress], [data-advisor-last-analysis] time").count(), 0);
 });
 
-test("database shortcuts keep the connection and Top Tables opens Browse by mouse or keyboard", async t => {
+test("sidebar navigation keeps the connection and Top Tables opens Browse by mouse or keyboard", async t => {
   const { page, editor, connectionManager, sample } = await openEditor(t);
   const name = "sales #2 / EU & UK";
   connectionManager.getActiveDatabase().exec(`
@@ -603,7 +604,7 @@ test("database shortcuts keep the connection and Top Tables opens Browse by mous
     const { pathname } = new URL(request.url());
     if (request.method() === "POST" && /^\/api\/connections\/(select-active|open)$/.test(pathname)) switches.push(pathname);
   });
-  const overview = page.locator('.sidebar-footer a[href="#/overview"]');
+  const overview = page.locator('nav .sidebar-sublink[href="#/overview"]');
   const row = page.locator("[data-top-tables] tbody tr").filter({ hasText: name });
   const records = page.locator('[data-action="select-data-row"]');
   async function checkBrowse() {
@@ -613,13 +614,16 @@ test("database shortcuts keep the connection and Top Tables opens Browse by mous
   }
 
   await editor.waitFor();
-  const backups = page.locator('.sidebar-footer a[href="#/backups"]');
+  assert.equal(await page.locator('.sidebar-footer a').count(), 0);
+  await page.locator('nav button[data-group="workspace"]').click();
+  const backups = page.locator('nav .sidebar-sublink[href="#/backups"]');
   await backups.focus();
   await page.keyboard.press("Enter");
   await page.waitForURL("**/#/backups");
   await page.locator('[data-action="refresh-backups"]').waitFor();
   assert.ok(await backups.evaluate(link => link === document.activeElement));
   assert.equal(await backups.getAttribute("aria-current"), "page");
+  await page.locator('nav button[data-group="insights"]').click();
   await overview.click();
   await page.waitForURL("**/#/overview");
   await row.waitFor();

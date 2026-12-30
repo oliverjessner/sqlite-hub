@@ -247,13 +247,6 @@
     position: relative;
 }
 
-.sidebar-database-shortcuts {
-    display: grid;
-    gap: var(--spacing-2);
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    margin-top: var(--spacing-2);
-}
-
 .sidebar-footer-card {
     align-items: center;
     background: var(--color-surface-lowest);
