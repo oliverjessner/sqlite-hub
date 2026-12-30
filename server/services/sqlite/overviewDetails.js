@@ -1,6 +1,6 @@
 const { quoteIdentifier } = require("../../utils/identifier");
 
-function getSchemaMap(db, tables, indexCount) {
+function getSchemaMap(db, tables, indexCount, includeIsolatedTableNames) {
   const adjacency = new Map(tables.map(({ name }) => [name, new Set()]));
   const foreignKeys = db.prepare(`SELECT "table" FROM pragma_foreign_key_list(?, 'main')`).pluck();
   let relationshipCount = 0;
@@ -14,16 +14,17 @@ function getSchemaMap(db, tables, indexCount) {
     }
   }
 
-  let fkClusters = 0;
-  let isolatedTables = 0;
+  const schemaMap = { tableCount: tables.length, indexCount, relationshipCount, fkClusters: 0, isolatedTables: 0 };
+  if (includeIsolatedTableNames) schemaMap.isolatedTableNames = [];
   const visited = new Set();
   for (const [name, neighbors] of adjacency) {
     if (!neighbors.size) {
-      isolatedTables += 1;
+      schemaMap.isolatedTables += 1;
+      schemaMap.isolatedTableNames?.push(name);
       continue;
     }
     if (visited.has(name)) continue;
-    fkClusters += 1;
+    schemaMap.fkClusters += 1;
     const stack = [name];
     visited.add(name);
     while (stack.length) {
@@ -34,7 +35,7 @@ function getSchemaMap(db, tables, indexCount) {
       }
     }
   }
-  return { tableCount: tables.length, indexCount, relationshipCount, fkClusters, isolatedTables };
+  return schemaMap;
 }
 
 function countRows(db, name) {
@@ -46,14 +47,14 @@ function countRows(db, name) {
   }
 }
 
-function getOverviewDetails(db) {
+function getOverviewDetails(db, { includeIsolatedTableNames = false } = {}) {
   const entries = db.prepare(`
     SELECT type, name FROM main.sqlite_schema
     WHERE type IN ('table', 'index') AND name NOT LIKE 'sqlite_%'
     ORDER BY name
   `).all();
   const tables = entries.filter(entry => entry.type === "table");
-  const schemaMap = getSchemaMap(db, tables, entries.length - tables.length);
+  const schemaMap = getSchemaMap(db, tables, entries.length - tables.length, includeIsolatedTableNames);
 
   // Unlike the schema total, each table's count includes automatic constraint indexes.
   const countIndexes = db.prepare("SELECT COUNT(*) FROM pragma_index_list(?, 'main')").pluck();

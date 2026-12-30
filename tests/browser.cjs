@@ -426,7 +426,7 @@ test("Overview shows storage before statistics and remembers manual integrity ch
     },
   });
   const status = page.locator("[data-overview-integrity]");
-  const run = page.locator('[data-action="run-integrity-check"]').filter({ hasText: /Run integrity check/i });
+  const run = page.getByRole("button", { name: "Run integrity check" });
   const notes = page.locator("[data-top-tables] tbody tr").filter({ hasText: "notes" });
   const count = notes.getByRole("cell", { name: "3", exact: true });
   async function waitForOverview() {
@@ -495,6 +495,39 @@ test("Overview shows storage before statistics and remembers manual integrity ch
   await status.getByText(/^Not checked$/i).waitFor();
   assert.equal(await status.locator("time").count(), 0);
   assert.equal(checks, 1);
+});
+
+test("Overview fits long database names on mobile and links isolated tables to Structure by keyboard", async t => {
+  const { page, url, root, connectionManager } = await createBrowserSession(t);
+  connectionManager.getActiveDatabase().exec("CREATE TABLE edits (note_id INTEGER REFERENCES notes(id))");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(url + "/#/overview");
+  const overview = page.locator(".overview-view");
+  const isolated = overview.locator("[data-isolated-tables]");
+  await overview.locator("[data-top-tables] tbody tr").filter({ hasText: "edits" }).waitFor();
+  assert.equal(await isolated.count(), 0);
+
+  const label = "QuarterlyReportsForInternationalCustomerAccountsAndRegionalSales_2026.sqlite";
+  const table = "Zürich / R&D #1? <archive>";
+  connectionManager.createConnection({
+    filePath: path.join(root, "reports.sqlite"), label,
+    initialize: db => db.exec(`CREATE TABLE sales (id INTEGER PRIMARY KEY); CREATE TABLE "${table}" (amount INTEGER)`),
+  });
+  await page.reload();
+  const link = isolated.locator("a").filter({ hasText: table });
+  await link.waitFor();
+  assert.equal(await isolated.locator("a").count(), 2);
+  assert.equal((await overview.locator("h1").textContent()).trim(), label);
+  assert.ok(await overview.evaluate(view => [view, view.querySelector("h1")].every(el =>
+    el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1)));
+
+  const hash = "#/structure/" + encodeURIComponent(table);
+  assert.equal(await link.getAttribute("href"), hash);
+  assert.equal(await link.evaluate(el => el.tabIndex), 0);
+  await link.focus();
+  await page.keyboard.press("Enter");
+  await page.locator("[data-structure-graph-inspector] .structure-graph__title").filter({ hasText: table }).waitFor({ state: "attached" });
+  assert.equal(new URL(page.url()).hash, hash);
 });
 
 const advisorPath = "/api/data/notes/advisor";

@@ -19,6 +19,202 @@
     padding: var(--spacing-8);
 }
 
+.overview-view {
+    --overview-rule: 1px solid rgb(var(--rgb-on-surface) / 0.13);
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+}
+
+.overview-header,
+.overview-row,
+.overview-summary,
+[data-isolated-tables],
+[data-isolated-tables] ul {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.overview-header,
+.overview-row {
+    justify-content: space-between;
+}
+
+.overview-header {
+    padding-bottom: 24px;
+    border-bottom: var(--overview-rule);
+    margin-bottom: 24px;
+}
+
+.overview-header h1 {
+    font-size: clamp(26px, 3vw, 40px);
+    line-height: 1.12;
+    font-weight: 700;
+    letter-spacing: -0.035em;
+    overflow-wrap: anywhere;
+}
+
+.overview-summary {
+    color: var(--color-on-surface-variant);
+    font-size: 16px;
+    margin-top: 10px;
+    row-gap: 4px;
+}
+
+.overview-summary li + li::before {
+    content: '·';
+    margin-right: 12px;
+}
+
+.overview-columns {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(316px, 31%);
+    align-items: start;
+    gap: 32px;
+}
+
+.overview-view h2 {
+    font-weight: 650;
+    font-size: 17px;
+    letter-spacing: -0.015em;
+}
+
+.overview-integrity {
+    --font-size-micro: 12px;
+}
+
+.overview-integrity,
+.overview-relationships {
+    padding-bottom: 20px;
+    margin-bottom: 20px;
+    border-bottom: var(--overview-rule);
+}
+
+.overview-relationships p {
+    margin-top: 6px;
+    color: var(--color-on-surface-variant);
+}
+
+[data-isolated-tables] {
+    margin-top: 12px;
+    gap: 4px 16px;
+}
+
+[data-isolated-tables] ul {
+    align-items: baseline;
+    gap: 6px 16px;
+    overflow: auto;
+    max-height: 9rem;
+    padding: 4px;
+    margin: -4px;
+}
+
+.overview-link,
+[data-top-tables] a {
+    color: var(--color-primary-container);
+    text-underline-offset: 3px;
+    text-decoration: underline;
+}
+
+.overview-link:hover,
+[data-top-tables] tr:hover a {
+    color: var(--color-on-surface);
+}
+
+.overview-view code {
+    font: 13px/1.5 var(--font-family-mono);
+    overflow-wrap: anywhere;
+}
+
+[data-top-tables] {
+    width: 100%;
+    margin-top: 8px;
+    font-size: 13px;
+    text-align: right;
+}
+
+[data-top-tables] :is(th, td) {
+    padding: 10px 8px;
+    border-bottom: var(--overview-rule);
+    white-space: nowrap;
+}
+
+[data-top-tables] th {
+    font-weight: 500;
+    color: var(--color-on-surface-variant);
+}
+
+[data-top-tables] :is(th, td):first-child {
+    text-align: left;
+    white-space: normal;
+    width: 50%;
+    max-width: 0;
+}
+
+.overview-storage {
+    padding: 16px 20px;
+    min-width: 0;
+}
+
+.overview-storage dl {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 10px 12px;
+    font-size: 13px;
+    margin: 16px 0;
+}
+
+.overview-storage dt {
+    color: var(--color-on-surface-variant);
+}
+
+.overview-storage dd {
+    overflow-wrap: anywhere;
+    text-align: right;
+}
+
+.overview-storage > h2,
+.overview-path {
+    border-top: var(--overview-rule);
+    padding-top: 16px;
+}
+
+.overview-path code {
+    display: block;
+    margin-bottom: 12px;
+}
+
+@media (max-width: 1151px) {
+    .overview-columns {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 24px;
+    }
+}
+
+@media (max-width: 639px) {
+    .overview-view .view-frame {
+        padding: 20px 16px;
+    }
+
+    .overview-summary {
+        font-size: 14px;
+        column-gap: 8px;
+    }
+
+    .overview-summary li + li::before {
+        margin-right: 8px;
+    }
+
+    [data-top-tables] :is(th, td) {
+        padding: 10px 4px;
+    }
+
+    [data-top-tables] :is(th, td):first-child {
+        min-width: 110px;
+    }
+}
+
 [data-top-tables] tbody tr {
     position: relative;
 }
@@ -26,11 +222,6 @@
 [data-top-tables] tbody tr:hover,
 [data-top-tables] tbody tr:focus-within {
     background: var(--color-surface-highest);
-}
-
-[data-top-tables] a {
-    text-decoration: underline;
-    text-underline-offset: 3px;
 }
 
 /* Give the entire row the same native link and a single keyboard stop. */

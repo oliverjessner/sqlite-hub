@@ -11,7 +11,9 @@ function read({ filePath, fileId, operation }) {
       throw new ConflictError("The database file changed. Reopen it before continuing.");
     }
     // Keep all table statistics on one committed snapshot, separate from the editor.
-    if (operation === "details") return db.transaction(() => getOverviewDetails(db))();
+    if (operation === "details") {
+      return db.transaction(() => getOverviewDetails(db, { includeIsolatedTableNames: true }))();
+    }
     if (operation === "integrity") return checkIntegrity(db);
     throw new Error("Unsupported overview operation.");
   } finally {

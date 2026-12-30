@@ -71,8 +71,19 @@ test("overview GETs skip checks and load table statistics only on request", asyn
   const details = await api(`overview/details?overviewId=${overviewId}`);
   assert.equal(details.overviewId, overviewId);
   assert.equal(details.schemaMap.tableCount, 1);
+  assert.deepEqual(details.schemaMap.isolatedTableNames, ["notes"]);
   assert.deepEqual(details.topTablesByRowCount, [{ name: "notes", rowCount: 2, indexCount: 1 }]);
   assert.equal((await api("overview")).integrity, null);
+});
+
+test("isolated table names stay in the details worker response and out of the MCP overview", async t => {
+  const { api, overviewService, connectionManager } = await fixture(t);
+  const { overviewId } = await api("overview");
+  assert.equal(Object.hasOwn(overviewService.getOverview().schemaMap, "isolatedTableNames"), false);
+  connectionManager.getActiveDatabase().exec("CREATE TABLE tags (note_id REFERENCES notes(id))");
+  const { schemaMap } = await api(`overview/details?overviewId=${overviewId}`);
+  assert.equal(schemaMap.isolatedTables, 0);
+  assert.deepEqual(schemaMap.isolatedTableNames, []);
 });
 
 test("overview ignores watch notifications before and after the integrity reply", async t => {

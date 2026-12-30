@@ -25,6 +25,10 @@ test("overview counts composite mappings, clusters and both kinds of index witho
   assert.deepEqual(details.schemaMap, {
     tableCount: 4, indexCount: 1, relationshipCount: 3, fkClusters: 2, isolatedTables: 1,
   });
+  const reads = statements.splice(0);
+  const named = getOverviewDetails(db, { includeIsolatedTableNames: true });
+  assert.deepEqual(named.schemaMap, { ...details.schemaMap, isolatedTableNames: ["orphan"] });
+  assert.deepEqual(statements, reads, "The list should reuse the existing schema analysis");
   assert.deepEqual(details.topTablesByRowCount, [
     { name: 'p"arent', rowCount: 3, indexCount: 1 },
     { name: "child", rowCount: 2, indexCount: 2 },
@@ -47,9 +51,11 @@ test("overview limits the rankings while counting all tables and retaining alpha
   t.after(() => db.close());
   for (let n = 11; n >= 0; n--) db.exec(`CREATE TABLE t${n} (data BLOB)`);
   db.exec("INSERT INTO t9 VALUES (zeroblob(65536))");
-  const details = getOverviewDetails(db);
+  const details = getOverviewDetails(db, { includeIsolatedTableNames: true });
   assert.equal(details.schemaMap.tableCount, 12);
   assert.equal(details.schemaMap.isolatedTables, 12);
+  assert.deepEqual(details.schemaMap.isolatedTableNames,
+    ["t0", "t1", "t10", "t11", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "t9"]);
   assert.deepEqual(details.topTablesByRowCount.map(row => row.name),
     ["t9", "t0", "t1", "t10", "t11", "t2", "t3", "t4", "t5", "t6"]);
   if (!details.warnings.length) {
