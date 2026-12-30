@@ -18,11 +18,40 @@ function isCount(value) {
   return Number.isSafeInteger(value) && value >= 0;
 }
 
+const fractions = [[1, 10], [1, 5], [1, 4], [1, 3], [1, 2], [2, 3], [3, 4], [4, 5], [9, 10]];
+const percent = new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 1 });
+
+export function extensionDiscovery(total, without) {
+  if (!total) return "";
+  if (total === 1) return without ? "It had no file extension." : "It had a file extension.";
+  if (!without) return "All of them had a file extension.";
+  if (without === total) return "None of them had a file extension.";
+
+  const share = without / total;
+  const ending = " had no file extension.";
+  for (const [part, whole] of fractions) {
+    const exact = total % whole === 0 && without === total / whole * part;
+    const difference = share - part / whole;
+    // Keep small samples literal and approximate only within half a percentage point.
+    if (!exact && (total < 20 || Math.abs(difference) > 0.005 + Number.EPSILON)) continue;
+    const fraction = whole === 2 ? "half of them" : `${part} in ${whole}`;
+    if (exact) return (whole === 2 ? "Half of them" : fraction) + ending;
+    // Use "About" for tiny differences such as 33.33% vs one third.
+    const prefix = difference < -0.0005 ? "Nearly " : "About ";
+    return prefix + fraction + ending;
+  }
+  if (total < 20) return `${without} out of ${total}${ending}`;
+  // Avoid rounding a nonempty group to 0% or 100%.
+  if (share < 0.001) return formatNumber(without) + ending;
+  if (share > 0.999) return `All but ${formatNumber(total - without)}${ending}`;
+  return percent.format(share) + ending;
+}
+
 // Only known labels and validated numbers can reach the share surface.
 export function wrappedSummary(result) {
   if (result?.schemaVersion !== 1 || !platforms.has(result.platform) || !profiles.has(result.profile)) return null;
   const { databaseCount, totalSizeBytes, largestDatabaseBytes, extensionlessCount,
-    estimatedAppCount, scannedFileCount, inaccessibleCount } = result;
+    estimatedAppCount = null, scannedFileCount, inaccessibleCount } = result;
   if (![databaseCount, totalSizeBytes, largestDatabaseBytes, extensionlessCount,
     scannedFileCount, inaccessibleCount].every(isCount) || extensionlessCount > databaseCount ||
     (estimatedAppCount !== null && !isCount(estimatedAppCount))) return null;
@@ -36,7 +65,9 @@ export function wrappedSummary(result) {
   const files = databaseCount === 1 ? "SQLite file" : "SQLite files";
   const coverage = inaccessibleCount
     ? `${formatNumber(inaccessibleCount)} unreadable ${inaccessibleCount === 1 ? "entry" : "entries"}` : "";
-  const stats = [["Total size", formatBytes(totalSizeBytes)], ["Largest file", formatBytes(largestDatabaseBytes)]];
+  const total = formatBytes(totalSizeBytes);
+  const largest = formatBytes(largestDatabaseBytes);
+  const stats = [["Total size", total], ["Largest file", largest]];
   if (estimatedAppCount !== null) stats.push(["Estimated apps", formatNumber(estimatedAppCount)]);
 
   const extension = databaseCount === 0 ? ""
@@ -46,65 +77,67 @@ export function wrappedSummary(result) {
   const text = result.status === "completed"
     ? `SQLite Hub found ${count} ${files} ${scope}.${extension}${limitation} How many are on yours?` : null;
 
+  const share = databaseCount ? extensionlessCount / databaseCount : null;
+  const location = coverage ? "found in a partial scan" : !databaseCount ? "found in this scan"
+    : result.profile === "default" ? "on my machine" : "in the folders I scanned";
+  const sizes = !databaseCount ? "" : databaseCount === 1 ? `It was ${total}.`
+    : `${total} in total. The largest one was ${largest}.`;
   return {
     count, files, stats, coverage, text, os, profile: profiles.get(result.profile),
     withExtension: formatNumber(databaseCount - extensionlessCount), without,
-    share: databaseCount ? extensionlessCount / databaseCount : null,
+    share,
+    card: text ? {
+      count, share, caption: `${files} ${location}.`, sizes, discovery: extensionDiscovery(databaseCount, extensionlessCount),
+    } : null,
     scanned: `${formatNumber(scannedFileCount)} ${scannedFileCount === 1 ? "file" : "files"} scanned`,
   };
 }
 
-// Keep the preview and exported PNG identical. All graphics use local canvas primitives.
+// Preview, clipboard and download all use this one local canvas.
 function drawCard(canvas, view) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return false;
-  const yellow = "#fce300", cyan = "#00dce1", white = "#f6f5f2", gray = "#c2bfbb";
-  const ink = "#131313";
-  const mono = "ui-monospace, 'SFMono-Regular', Consolas, monospace";
-  function label(text, x, y, width, size, color, weight = 700, align = "left", family = "system-ui, sans-serif") {
-    ctx.fillStyle = color;
-    ctx.textAlign = align;
-    ctx.font = `${weight} ${size}px ${family}`;
-    const measured = ctx.measureText(text).width;
-    if (measured > width) ctx.font = `${weight} ${Math.floor(size * width / measured)}px ${family}`;
-    ctx.fillText(text, x, y);
-  }
+  const styles = getComputedStyle(canvas);
+  const body = styles.getPropertyValue("--font-family-body").trim() || "system-ui, sans-serif";
+  const mono = styles.getPropertyValue("--font-family-mono").trim() || "ui-monospace, monospace";
+  const yellow = "#FCE300", white = "#F6F5F2", gray = "#B5B5B5";
+  const left = 56, width = canvas.width - 2 * left;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
 
-  ctx.fillStyle = ink;
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.fillStyle = "#36352b";
-  for (let x = 56; x <= 640; x += 16) {
-    for (let y = 138; y < 332; y += 16) ctx.fillRect(x, y, 2, 2);
-  }
-  ctx.fillStyle = yellow;
-  ctx.fill(new Path2D("M63 40 H112 L87 65 H104 L58 108 L70 77 H51 Z"));
-  label("SQLite Wrapped", 128, 88, 514, 53, white, 850);
-
-  label(view.count, 47, 300, 584, 220, yellow, 900);
-  label(`${view.files} found`, 56, 363, 570, 42, white, 750);
-  const three = view.stats.length === 3;
-  view.stats.forEach(([name, value], i) => {
-    const y = three ? 192 + i * 81 : 213 + i * 96;
-    if (i > 0) {
-      ctx.fillStyle = "#40403e";
-      ctx.fillRect(672, y - (three ? 54 : 62), 472, 2);
+  function line(text, baseline, size, weight, color, { family = body, tracking = 0, top = 0, bottom = canvas.height } = {}) {
+    if (!text) return;
+    // Fit the painted glyphs, including the comma, without stretching or squeezing the type.
+    let metrics;
+    while (true) {
+      ctx.font = `${weight} ${size}px ${family}`;
+      ctx.letterSpacing = `${tracking * size}px`;
+      metrics = ctx.measureText(text);
+      const inkWidth = metrics.actualBoundingBoxLeft + metrics.actualBoundingBoxRight;
+      const inkHeight = metrics.actualBoundingBoxAscent + metrics.actualBoundingBoxDescent;
+      const scale = Math.min(width / inkWidth, (bottom - top) / inkHeight);
+      if (scale >= 1 || size <= 1) break;
+      size = Math.max(1, Math.floor(size * scale));
     }
-    label(name, 672, y, 222, 29, gray, 500);
-    label(value, 1144, y, 228, 44, white, 800, "right");
-  });
+    const y = Math.max(top + metrics.actualBoundingBoxAscent, Math.min(baseline, bottom - metrics.actualBoundingBoxDescent));
+    ctx.fillStyle = color;
+    ctx.fillText(text, left + metrics.actualBoundingBoxLeft, y);
+  }
 
-  // Label both ends so the comparison also works without color.
-  ctx.fillStyle = view.share === null ? "#383837" : cyan;
-  ctx.fillRect(56, 414, 1088, 30);
-  ctx.fillStyle = yellow;
-  if (view.share !== null) ctx.fillRect(56, 414, 1088 * view.share, 30);
-  label(`${view.without} without extension`, 56, 497, 528, 36, yellow);
-  label(`${view.withExtension} with extension`, 1144, 497, 528, 36, cyan, 700, "right");
-
-  ctx.fillStyle = "#40403e";
-  ctx.fillRect(56, 537, 1088, 2);
-  label("SQLite Hub  /  oliverjessner.at/sqlite-hub", 56, 594, 614, 24, gray, 600, "left", mono);
-  if (!view.coverage) label(view.scanned, 1144, 594, 452, 25, gray, 600, "right");
+  ctx.fillStyle = "#131313";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  line("My SQLite Wrapped", 70, 32, 550, white);
+  line(view.count, 275, 234, 900, yellow, { tracking: -0.04, top: 94, bottom: 295 });
+  line(view.caption, 345, 46, 550, white);
+  line(view.sizes, 397, 30, 400, gray);
+  line(view.discovery, 480, 38, 600, white);
+  if (view.share !== null) {
+    ctx.fillStyle = "#383838";
+    ctx.fillRect(left, 505, width, 14);
+    ctx.fillStyle = yellow;
+    ctx.fillRect(left, 505, width * view.share, 14);
+  }
+  line("SQLite Hub  /  oliverjessner.at/sqlite-hub", 590, 22, 400, gray, { family: mono });
   return true;
 }
 
@@ -243,7 +276,7 @@ export function createWrappedPanel(container) {
     find(".sqlite-wrapped__coverage").textContent = view.coverage ? `Limited coverage · ${view.coverage}` : "";
     note.textContent = running ? "The shareable card will be ready when the scan finishes." : "";
     if (text) {
-      const available = drawCard(canvas, view);
+      const available = drawCard(canvas, view.card);
       canvas.hidden = !available;
       find('[data-wrapped-action="copy-image"]').hidden = !available;
       find('[data-wrapped-action="save-png"]').hidden = !available;

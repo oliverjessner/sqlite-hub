@@ -4,7 +4,7 @@ On **Connections**, choose **Find Installed Databases**, then **Start scan**. Th
 
 **SQLite Wrapped** summarizes the folders you chose at the time of the scan. Use it to answer questions like “How many SQLite files in my app folders have no extension?” The scan covers only those folders and the entries your account can read.
 
-![A synthetic SQLite Wrapped card showing 147 files, 58 without an extension](images/sqlite-wrapped.png)
+![SQLite Wrapped poster from a synthetic scan of 3,137 SQLite files. Nearly 1 in 4 had no file extension.](images/sqlite-wrapped.png)
 
 *Example exported with SQLite Hub using synthetic data.*
 
@@ -26,7 +26,7 @@ Windows uses the account's AppData variables. Linux respects XDG configuration, 
 
 - The live counters show detected SQLite files, regular files checked, directories visited and elapsed time. The scanner does not know the final number of files in advance.
 - Leave Discover and return in the same tab to resume viewing a scan. The server continues while the view is away. Reloading the page loses the tab's reference. Sessions expire 30 minutes after starting, including completed sessions. **Resume updates** reconnects to the same job after a network interruption.
-- **Cancel** stops a scan. Cancelled and failed scans can have partial results. If a completed scan missed entries, Discover and the copied text explain the limited coverage. The PNG omits this notice, the operating system and the folder selection. No matches means zero detected files in the covered area.
+- **Cancel** stops a scan. Cancelled and failed scans can have partial results. If a completed scan missed entries, Discover and the copied text explain the limited coverage. The PNG describes it as a partial scan. For custom or mixed scans it refers to the folders you scanned without naming them. No matches means zero detected files in the covered area.
 - Scroll the results independently of the search and import controls above them. Each page shows up to 40 matches. Changing pages or filters returns the list to the top.
 - On narrow screens, switch between **Results**, **Wrapped** and **Details**. Search by file, app or path. Open **Sort & Filters** to sort by date, size, app, database name or path in either direction. Filter by folder, write access, WAL presence, modification within seven days and size.
 - **Show already connected** reveals disabled rows. **Select all** includes importable matches on every filtered page. Changing a filter preserves your previous selections. **Clear selection** clears all pages.
@@ -40,13 +40,15 @@ All interfaces use the same local discovery service and the [version 1 JSON fiel
 - Each normalized main-file path contributes once to `databaseCount`, even under overlapping roots. Comparison uses canonical paths and ignores case on macOS and Windows. Symbolic links and files ending in `-wal`, `-shm` or `-journal` are excluded from matches.
 - `totalSizeBytes` and `largestDatabaseBytes` use the main files' byte lengths, excluding sidecars. Both are zero for an empty result. The interface formats sizes in powers of 1024.
 - `extensionlessCount` uses the basename. A leading dot alone does not introduce an extension and an empty suffix after a trailing dot does not count as one.
-- `estimatedAppCount` deduplicates known application mappings and recognizable app identifiers in macOS Containers or Flatpak directories. Plain labels, shared group folders, custom paths and unknown mappings do not contribute. The count can miss apps. If no reliable mapping exists the value is `null` and the graphic omits it.
+- `estimatedAppCount` deduplicates known application mappings and recognizable app identifiers in macOS Containers or Flatpak directories. Plain labels, shared group folders, custom paths and unknown mappings do not contribute. The count can miss apps. The app shows the estimate when available. If no reliable mapping exists the value is `null`.
 - `scannedFileCount` includes regular files encountered, even sidecars and rejected candidates. `inaccessibleCount` counts entries the scanner could not check, including unreadable or missing locations. One inaccessible directory can hide many files.
 - Detection counts connected databases **before** filtering the private list. Searching, selecting, importing or inspecting a schema does not change the snapshot.
 
 ## Share only the summary
 
-After completion, **Copy image** and **Save PNG** use the same locally rendered 1200 × 630 canvas. **Copy text** copies a short caption with your results. If the browser denies clipboard access, the corresponding image or text downloads instead. Review what you choose to share. SQLite Hub does not upload, post or send telemetry for Wrapped.
+After completion, **Copy image** and **Save PNG** use the same locally rendered 1200 × 630 preview. The yellow part of the bar shows the exact share of SQLite files without an extension, even when the sentence above it uses an approximation. The PNG omits the operating system, app estimate and number of files checked.
+
+**Copy text** copies a short caption including the platform and scan scope. If the browser denies clipboard access, the corresponding image or text downloads instead. Review what you choose to share. SQLite Hub does not upload, post or send telemetry for Wrapped.
 
 The public summary includes only the schema version, status, platform, scope and aggregate figures. Paths, filenames, app identifiers, connection details, table names and errors stay out of the card and caption. The private view itself can contain sensitive data. Use the export buttons to share. Search terms and results stay out of browser storage and navigation links.
 
