@@ -244,23 +244,6 @@ Compare the source and target row counts before saving. Turn off **Fill** to cre
 
 CSV, TSV, and JSON file imports use separate type inference and can also fill a new table. Every change produces a copyable live SQL preview that can be hidden or shown before the schema operation is applied.
 
-### Media Tagging
-
-[![SQLite Hub Media Tagging setup](./frontend/assets/mockups/media_tagging_setup_1.webp)](./frontend/assets/mockups/media_tagging_setup_1.webp)
-
-Start with **Media Source**. Select a table with paths to images, videos or audio files inside the database folder. Choose the path column and the flag that records whether each row has been tagged. The setup checklist shows any remaining steps. Expand **Technical details** for validation messages.
-
-Review the SQL before creating the tag and join tables. The default join table links `media_assets(id)` to `media_tags(id)`. Both IDs must be unique. For another source or key, adapt the preview in the SQL Editor. You can customize the two queue queries, reset them to their defaults and save the configuration for this database.
-
-<p>
-  <a href="./frontend/assets/mockups/media_tagging_setup_2_create_media_tagging_tag_table_modal.webp"><img src="./frontend/assets/mockups/media_tagging_setup_2_create_media_tagging_tag_table_modal.webp" alt="SQLite Hub create media tagging tag table modal" width="49%"></a>
-  <a href="./frontend/assets/mockups/media_tagging_setup_3_create_media_tagging_mapping_table_modal.webp"><img src="./frontend/assets/mockups/media_tagging_setup_3_create_media_tagging_mapping_table_modal.webp" alt="SQLite Hub create media tagging mapping table modal" width="49%"></a>
-</p>
-
-The queue supports tag search, tag creation/removal, parent tags, copying tags from the previous item, applying selected tags, skipping items, resetting skipped items, rotating visual media, hiding/showing media details, and opening the current row in Data or Structure. `Shift + Enter` applies the selected tags and advances to the next item.
-
-[![SQLite Hub tagging queue](./frontend/assets/mockups/media_tagging_queue_1.webp)](./frontend/assets/mockups/media_tagging_queue_1.webp)
-
 ### Settings
 
 [![SQLite Hub settings](./frontend/assets/mockups/settings_1.webp)](./frontend/assets/mockups/settings_1.webp)

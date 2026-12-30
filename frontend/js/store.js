@@ -26,7 +26,6 @@ import {
     suggestQueryChartType,
     validateQueryChartConfig,
 } from './lib/queryCharts.js';
-import { MEDIA_TAGGING_DEFAULT_MAPPING_TABLE, MEDIA_TAGGING_DEFAULT_TAG_TABLE } from './lib/mediaTaggingDefaults.js';
 import { buildTextExportFilename } from './utils/exportFilenames.js';
 import { trackResultNumbers, trackEditedNumbers } from './utils/tableDuplicate.js';
 import { downloadTextFile } from './utils/download.js';
@@ -75,7 +74,6 @@ const UI_PREFERENCE_STORAGE_KEYS = {
     chartsHeightPreset: 'sqlite_hub_charts_height_preset',
     tableDesignerTablesVisible: 'sqlite_hub_table_designer_tables_visible',
     tableDesignerSqlPreviewVisible: 'sqlite_hub_table_designer_sql_preview_visible',
-    mediaTaggingViewerVisible: 'sqlite_hub_media_tagging_viewer_visible',
 };
 const QUERY_HISTORY_PAGE_SIZE = 30;
 const QUERY_HISTORY_RUN_LIMIT = 8;
@@ -133,7 +131,6 @@ let queryHistorySearchTimer = null;
 let desktopHistoryVisible = readStoredBoolean(UI_PREFERENCE_STORAGE_KEYS.sqlEditorHistoryVisible, true);
 let chartsLoadVersion = 0;
 let chartsDetailLoadVersion = 0;
-let mediaTaggingPreviewVersion = 0;
 // Keep inactive drafts (including imported rows) out of getState()'s structured clones.
 const designerWorkspaces = new Map();
 let activeDesignerDraft = null;
@@ -596,43 +593,6 @@ const state = {
         detailLoading: false,
         error: null,
     },
-    mediaTagging: {
-        loading: false,
-        previewLoading: false,
-        saving: false,
-        creatingTag: false,
-        removingTagKey: null,
-        applying: false,
-        error: null,
-        persistedConfig: null,
-        persistedAt: null,
-        connection: null,
-        draft: null,
-        suggestedConfig: null,
-        schemaTables: [],
-        tagTableColumns: [],
-        mediaTableColumns: [],
-        pathCandidates: [],
-        booleanCandidates: [],
-        defaultQueries: {
-            untaggedQuery: '',
-            taggedQuery: '',
-        },
-        mappingCandidates: [],
-        mappingSelection: {
-            selectedTableName: '',
-            autoDetected: false,
-        },
-        tags: [],
-        workflow: null,
-        issues: [],
-        dismissedIssueKeys: [],
-        selectedTagKeys: [],
-        workflowMediaDetailsVisible: readStoredBoolean(UI_PREFERENCE_STORAGE_KEYS.mediaTaggingViewerVisible, true),
-        workflowMediaRotationDegrees: 0,
-        skippedMediaKeys: [],
-        tagFormValues: {},
-    },
 };
 
 function emitChange(change) {
@@ -643,75 +603,6 @@ function emitChange(change) {
 
 function clone(value) {
     return structuredClone(value);
-}
-
-function createEmptyMediaTaggingDraft() {
-    return {
-        tagTable: MEDIA_TAGGING_DEFAULT_TAG_TABLE,
-        mediaTable: '',
-        pathColumn: '',
-        taggedColumn: '',
-        untaggedQuery: '',
-        taggedQuery: '',
-        mappingTable: MEDIA_TAGGING_DEFAULT_MAPPING_TABLE,
-    };
-}
-
-function normalizeMediaTaggingDraft(draft = {}) {
-    return {
-        tagTable: MEDIA_TAGGING_DEFAULT_TAG_TABLE,
-        mediaTable: String(draft.mediaTable ?? '').trim(),
-        pathColumn: String(draft.pathColumn ?? '').trim(),
-        taggedColumn: String(draft.taggedColumn ?? '').trim(),
-        untaggedQuery: String(draft.untaggedQuery ?? ''),
-        taggedQuery: String(draft.taggedQuery ?? ''),
-        mappingTable: MEDIA_TAGGING_DEFAULT_MAPPING_TABLE,
-    };
-}
-
-function areMediaTaggingDraftsEqual(left, right) {
-    return JSON.stringify(normalizeMediaTaggingDraft(left)) === JSON.stringify(normalizeMediaTaggingDraft(right));
-}
-
-function getMediaTaggingCoreSignature(draft = {}) {
-    const normalized = normalizeMediaTaggingDraft(draft);
-
-    return JSON.stringify({
-        tagTable: normalized.tagTable,
-        mediaTable: normalized.mediaTable,
-        pathColumn: normalized.pathColumn,
-        taggedColumn: normalized.taggedColumn,
-        untaggedQuery: normalized.untaggedQuery,
-        taggedQuery: normalized.taggedQuery,
-        mappingTable: normalized.mappingTable,
-    });
-}
-
-function buildMediaTaggingTagFormValues(columns = [], previousValues = {}) {
-    return Object.fromEntries(
-        columns.map(column => {
-            const previousValue = previousValues?.[column.name];
-
-            if (previousValue !== undefined) {
-                return [column.name, previousValue];
-            }
-
-            if (column.uiRole === 'parent-toggle') {
-                return [column.name, false];
-            }
-
-            if (column.inputKind === 'checkbox') {
-                return [column.name, false];
-            }
-
-            return [column.name, ''];
-        }),
-    );
-}
-
-function intersectMediaTaggingKeys(candidateKeys = [], allowedKeys = []) {
-    const allowedSet = new Set(allowedKeys);
-    return candidateKeys.filter(key => allowedSet.has(key));
 }
 
 function normalizeError(error) {
@@ -728,14 +619,6 @@ function normalizeError(error) {
         diagnostics: error.diagnostics ?? null,
         warnings: error.warnings ?? [],
     };
-}
-
-function getMediaTaggingIssueKey(issue = {}) {
-    return `issue:${String(issue.scope ?? '').trim()}:${String(issue.code ?? '').trim()}:${String(issue.message ?? '').trim()}`;
-}
-
-function getMediaTaggingRouteErrorKey(error = {}) {
-    return `route:${String(error.code ?? '').trim()}:${String(error.message ?? '').trim()}`;
 }
 
 function createEmptyBackupDiffState() {
@@ -761,22 +644,6 @@ function resetBackupDiff() {
         state.backups.operationLoading = false;
     }
     state.backups.diff = createEmptyBackupDiffState();
-}
-
-function syncDismissedMediaTaggingIssues() {
-    const availableKeys = new Set();
-
-    if (state.mediaTagging.error) {
-        availableKeys.add(getMediaTaggingRouteErrorKey(state.mediaTagging.error));
-    }
-
-    for (const issue of state.mediaTagging.issues ?? []) {
-        availableKeys.add(getMediaTaggingIssueKey(issue));
-    }
-
-    state.mediaTagging.dismissedIssueKeys = (state.mediaTagging.dismissedIssueKeys ?? []).filter(key =>
-        availableKeys.has(key),
-    );
 }
 
 function setActiveQueryHistoryItem(historyId) {
@@ -811,38 +678,11 @@ function requiresActiveDatabase(routeName) {
         'structure',
         'tableDesigner',
         'tableAdvisor',
-        'mediaTaggingSetup',
-        'mediaTaggingQueue',
     ].includes(routeName);
-}
-
-function isMediaTaggingRouteName(routeName) {
-    return routeName === 'mediaTaggingSetup' || routeName === 'mediaTaggingQueue';
 }
 
 function getConnectionIdentity(connection) {
     return connection?.id ?? connection?.path ?? null;
-}
-
-function hasLoadedMediaTaggingForActiveConnection() {
-    const activeConnectionId = getConnectionIdentity(state.connections.active);
-
-    return (
-        Boolean(activeConnectionId) &&
-        getConnectionIdentity(state.mediaTagging.connection) === activeConnectionId &&
-        !state.mediaTagging.loading &&
-        (state.mediaTagging.draft !== null || state.mediaTagging.suggestedConfig !== null)
-    );
-}
-
-function normalizeMediaTaggingRotationDegrees(value) {
-    const numericValue = Number(value);
-
-    if (!Number.isFinite(numericValue)) {
-        return 0;
-    }
-
-    return (((Math.round(numericValue / 90) * 90) % 360) + 360) % 360;
 }
 
 function normalizeDataPageSize(value, fallback = 50) {
@@ -1412,7 +1252,6 @@ function clearRouteSlices() {
     state.tableAdvisor.error = null;
     state.tableAdvisor.analysisError = null;
     state.structure.error = null;
-    state.mediaTagging.error = null;
 }
 
 function setMissingDatabaseState() {
@@ -1476,44 +1315,8 @@ function setMissingDatabaseState() {
     state.tableAdvisor.error = error;
     state.tableAdvisor.analysisError = null;
 
-    state.mediaTagging.loading = false;
-    state.mediaTagging.previewLoading = false;
-    state.mediaTagging.saving = false;
-    state.mediaTagging.creatingTag = false;
-    state.mediaTagging.removingTagKey = null;
-    state.mediaTagging.applying = false;
-    state.mediaTagging.connection = state.connections.active;
-    state.mediaTagging.persistedConfig = null;
-    state.mediaTagging.persistedAt = null;
-    state.mediaTagging.draft = createEmptyMediaTaggingDraft();
-    state.mediaTagging.suggestedConfig = null;
-    state.mediaTagging.schemaTables = [];
-    state.mediaTagging.tagTableColumns = [];
-    state.mediaTagging.mediaTableColumns = [];
-    state.mediaTagging.pathCandidates = [];
-    state.mediaTagging.booleanCandidates = [];
-    state.mediaTagging.defaultQueries = {
-        untaggedQuery: '',
-        taggedQuery: '',
-    };
-    state.mediaTagging.mappingCandidates = [];
-    state.mediaTagging.mappingSelection = {
-        selectedTableName: '',
-        autoDetected: false,
-    };
-    state.mediaTagging.tags = [];
-    state.mediaTagging.workflow = null;
-    state.mediaTagging.issues = [];
-    state.mediaTagging.dismissedIssueKeys = [];
-    state.mediaTagging.selectedTagKeys = [];
-    state.mediaTagging.workflowMediaRotationDegrees = 0;
-    state.mediaTagging.skippedMediaKeys = [];
-    state.mediaTagging.tagFormValues = {};
-    state.mediaTagging.error = error;
-
     resetChartsState();
     state.charts.error = error;
-
 
     resetQueryHistoryState({ preserveSearch: false });
 }
@@ -1572,10 +1375,6 @@ function syncRouteContext() {
 
     if (route.name !== 'logs' && (state.logs.loading || state.logs.loadingMore)) {
         state.logs = createLogsState(state.logs.filters);
-    }
-
-    if (route.name !== 'mediaTaggingSetup' && route.name !== 'mediaTaggingQueue') {
-        state.mediaTagging.selectedTagKeys = [];
     }
 }
 
@@ -3046,167 +2845,6 @@ async function loadTableDesigner(version, route) {
     }
 }
 
-function applyMediaTaggingResponse(data, options = {}) {
-    const nextDraft = normalizeMediaTaggingDraft(data?.config ?? createEmptyMediaTaggingDraft());
-    const previousDraft = normalizeMediaTaggingDraft(state.mediaTagging.draft ?? createEmptyMediaTaggingDraft());
-    const previousCurrentKey = state.mediaTagging.workflow?.currentItem?.key ?? null;
-    const nextCurrentKey = data?.workflow?.currentItem?.key ?? null;
-    const coreChanged = getMediaTaggingCoreSignature(previousDraft) !== getMediaTaggingCoreSignature(nextDraft);
-    const allowedTagKeys = (data?.tags ?? []).filter(tag => !tag.isParentTag).map(tag => tag.key);
-    const preferredExistingKeys = Array.isArray(data?.workflow?.currentItem?.existingTagKeys)
-        ? data.workflow.currentItem.existingTagKeys
-        : [];
-
-    state.mediaTagging.connection = data?.connection ?? state.connections.active ?? null;
-    state.mediaTagging.persistedConfig = data?.persistedConfig ?? null;
-    state.mediaTagging.persistedAt = data?.persistedAt ?? null;
-    state.mediaTagging.draft = nextDraft;
-    state.mediaTagging.suggestedConfig = normalizeMediaTaggingDraft(
-        data?.suggestedConfig ?? createEmptyMediaTaggingDraft(),
-    );
-    state.mediaTagging.schemaTables = data?.schemaTables ?? [];
-    state.mediaTagging.tagTableColumns = data?.tagTableColumns ?? [];
-    state.mediaTagging.mediaTableColumns = data?.mediaTableColumns ?? [];
-    state.mediaTagging.pathCandidates = data?.pathCandidates ?? [];
-    state.mediaTagging.booleanCandidates = data?.booleanCandidates ?? [];
-    state.mediaTagging.defaultQueries = data?.defaultQueries ?? {
-        untaggedQuery: '',
-        taggedQuery: '',
-    };
-    state.mediaTagging.mappingCandidates = data?.mappingCandidates ?? [];
-    state.mediaTagging.mappingSelection = data?.mappingSelection ?? {
-        selectedTableName: '',
-        autoDetected: false,
-    };
-    state.mediaTagging.tags = data?.tags ?? [];
-    state.mediaTagging.workflow = data?.workflow ?? null;
-    if (previousCurrentKey !== nextCurrentKey) {
-        state.mediaTagging.workflowMediaRotationDegrees = 0;
-    }
-    state.mediaTagging.issues = data?.issues ?? [];
-    state.mediaTagging.error = null;
-    syncDismissedMediaTaggingIssues();
-
-    if (coreChanged) {
-        state.mediaTagging.skippedMediaKeys = [];
-    } else if (Array.isArray(options.skippedMediaKeys)) {
-        state.mediaTagging.skippedMediaKeys = [...options.skippedMediaKeys];
-    }
-
-    const keepSelectedTags =
-        !coreChanged && previousCurrentKey === nextCurrentKey && options.keepSelectedTags !== false;
-    state.mediaTagging.selectedTagKeys = keepSelectedTags
-        ? intersectMediaTaggingKeys(state.mediaTagging.selectedTagKeys, allowedTagKeys)
-        : intersectMediaTaggingKeys(preferredExistingKeys, allowedTagKeys);
-
-    state.mediaTagging.tagFormValues =
-        options.resetTagForm === true
-            ? buildMediaTaggingTagFormValues(state.mediaTagging.tagTableColumns)
-            : buildMediaTaggingTagFormValues(
-                  state.mediaTagging.tagTableColumns,
-                  coreChanged ? {} : state.mediaTagging.tagFormValues,
-              );
-}
-
-async function loadMediaTagging(version) {
-    state.mediaTagging.loading = true;
-    state.mediaTagging.error = null;
-    emitChange();
-
-    try {
-        const response = await api.getMediaTaggingState();
-
-        if (version !== routeLoadVersion) {
-            return;
-        }
-
-        applyMediaTaggingResponse(response.data ?? null, {
-            resetTagForm: false,
-            keepSelectedTags: false,
-        });
-    } catch (error) {
-        if (version !== routeLoadVersion) {
-            return;
-        }
-
-        state.mediaTagging.error = normalizeError(error);
-        state.mediaTagging.connection = state.connections.active ?? null;
-        state.mediaTagging.persistedConfig = null;
-        state.mediaTagging.persistedAt = null;
-        state.mediaTagging.draft = createEmptyMediaTaggingDraft();
-        state.mediaTagging.suggestedConfig = createEmptyMediaTaggingDraft();
-        state.mediaTagging.schemaTables = [];
-        state.mediaTagging.tagTableColumns = [];
-        state.mediaTagging.mediaTableColumns = [];
-        state.mediaTagging.pathCandidates = [];
-        state.mediaTagging.booleanCandidates = [];
-        state.mediaTagging.defaultQueries = {
-            untaggedQuery: '',
-            taggedQuery: '',
-        };
-        state.mediaTagging.mappingCandidates = [];
-        state.mediaTagging.mappingSelection = {
-            selectedTableName: '',
-            autoDetected: false,
-        };
-        state.mediaTagging.tags = [];
-        state.mediaTagging.workflow = null;
-        state.mediaTagging.issues = [];
-        state.mediaTagging.dismissedIssueKeys = [];
-        state.mediaTagging.selectedTagKeys = [];
-        state.mediaTagging.workflowMediaRotationDegrees = 0;
-        state.mediaTagging.skippedMediaKeys = [];
-        state.mediaTagging.tagFormValues = {};
-        state.mediaTagging.removingTagKey = null;
-        syncDismissedMediaTaggingIssues();
-    } finally {
-        if (version === routeLoadVersion) {
-            state.mediaTagging.loading = false;
-            emitChange();
-        }
-    }
-}
-
-async function previewMediaTaggingDraft(options = {}) {
-    const requestVersion = ++mediaTaggingPreviewVersion;
-
-    state.mediaTagging.previewLoading = true;
-    state.mediaTagging.error = null;
-    emitChange();
-
-    try {
-        const response = await api.previewMediaTaggingConfig({
-            config: state.mediaTagging.draft ?? createEmptyMediaTaggingDraft(),
-            skippedMediaKeys: options.resetSkippedMediaKeys === true ? [] : state.mediaTagging.skippedMediaKeys,
-        });
-
-        if (requestVersion !== mediaTaggingPreviewVersion) {
-            return null;
-        }
-
-        applyMediaTaggingResponse(response.data ?? null, {
-            resetTagForm: Boolean(options.resetTagForm),
-            keepSelectedTags: options.keepSelectedTags !== false,
-            skippedMediaKeys: options.resetSkippedMediaKeys === true ? [] : state.mediaTagging.skippedMediaKeys,
-        });
-        return response.data ?? null;
-    } catch (error) {
-        if (requestVersion !== mediaTaggingPreviewVersion) {
-            return null;
-        }
-
-        state.mediaTagging.error = normalizeError(error);
-        syncDismissedMediaTaggingIssues();
-        emitChange();
-        return null;
-    } finally {
-        if (requestVersion === mediaTaggingPreviewVersion) {
-            state.mediaTagging.previewLoading = false;
-            emitChange();
-        }
-    }
-}
-
 function invalidateDatabaseCaches(options = {}) {
     stopBrowseRequest();
     resetTableAdvisor();
@@ -3252,54 +2890,13 @@ function invalidateDatabaseCaches(options = {}) {
     state.structure.detail = null;
     state.structure.tablesVisible = readStoredBoolean(UI_PREFERENCE_STORAGE_KEYS.structureTablesVisible, true);
     state.structure.tableSearchQuery = '';
-    // Discard older previews. Creating a setup table already returned an updated media view.
-    mediaTaggingPreviewVersion++;
-    state.mediaTagging.previewLoading = false;
-    if (options.preserveMediaTaggingState) return;
-    state.mediaTagging.loading = false;
-    state.mediaTagging.saving = false;
-    state.mediaTagging.creatingTag = false;
-    state.mediaTagging.removingTagKey = null;
-    state.mediaTagging.applying = false;
-    state.mediaTagging.error = null;
-    state.mediaTagging.persistedConfig = null;
-    state.mediaTagging.persistedAt = null;
-    state.mediaTagging.connection = null;
-    state.mediaTagging.draft = createEmptyMediaTaggingDraft();
-    state.mediaTagging.suggestedConfig = null;
-    state.mediaTagging.schemaTables = [];
-    state.mediaTagging.tagTableColumns = [];
-    state.mediaTagging.mediaTableColumns = [];
-    state.mediaTagging.pathCandidates = [];
-    state.mediaTagging.booleanCandidates = [];
-    state.mediaTagging.defaultQueries = {
-        untaggedQuery: '',
-        taggedQuery: '',
-    };
-    state.mediaTagging.mappingCandidates = [];
-    state.mediaTagging.mappingSelection = {
-        selectedTableName: '',
-        autoDetected: false,
-    };
-    state.mediaTagging.tags = [];
-    state.mediaTagging.workflow = null;
-    state.mediaTagging.issues = [];
-    state.mediaTagging.dismissedIssueKeys = [];
-    state.mediaTagging.selectedTagKeys = [];
-    state.mediaTagging.workflowMediaDetailsVisible = readStoredBoolean(
-        UI_PREFERENCE_STORAGE_KEYS.mediaTaggingViewerVisible,
-        true,
-    );
-    state.mediaTagging.workflowMediaRotationDegrees = 0;
-    state.mediaTagging.skippedMediaKeys = [];
-    state.mediaTagging.tagFormValues = {};
 }
 
 async function loadRouteData(route, options = {}) {
     stopBrowseRequest();
     // The response stream owns the analysis. Navigation and refresh release its reader.
     if (advisorController) stopAdvisorRequest();
-    // Even a cached view or a switch prompt supersedes any pending table selection.
+    // A database switch prompt also supersedes any pending table selection.
     const version = ++routeLoadVersion;
     clearRouteSlices();
 
@@ -3312,10 +2909,6 @@ async function loadRouteData(route, options = {}) {
     if (requiresActiveDatabase(route.name) && !state.connections.active) {
         setMissingDatabaseState();
         emitChange();
-        return;
-    }
-
-    if (!options.force && isMediaTaggingRouteName(route.name) && hasLoadedMediaTaggingForActiveConnection()) {
         return;
     }
 
@@ -3352,10 +2945,6 @@ async function loadRouteData(route, options = {}) {
             return;
         case 'tableAdvisor':
             await loadTableAdvisor(version, route);
-            return;
-        case 'mediaTaggingSetup':
-        case 'mediaTaggingQueue':
-            await loadMediaTagging(version);
             return;
         case 'settings':
             if (!options.initial) await refreshSettingsState();
@@ -6482,396 +6071,6 @@ export async function saveCurrentTableDesignerDraft() {
     }
 }
 
-export function updateCurrentMediaTaggingField(field, value) {
-    const nextDraft = normalizeMediaTaggingDraft(state.mediaTagging.draft ?? createEmptyMediaTaggingDraft());
-    const normalizedField = String(field ?? '').trim();
-
-    if (!normalizedField || !Object.prototype.hasOwnProperty.call(nextDraft, normalizedField)) {
-        return;
-    }
-
-    nextDraft[normalizedField] =
-        normalizedField === 'untaggedQuery' || normalizedField === 'taggedQuery'
-            ? String(value ?? '')
-            : String(value ?? '').trim();
-
-    if (['tagTable', 'mediaTable', 'pathColumn', 'taggedColumn', 'mappingTable'].includes(normalizedField)) {
-        state.mediaTagging.skippedMediaKeys = [];
-    }
-
-    if (normalizedField === 'mediaTable') {
-        const table = state.mediaTagging.schemaTables.find(candidate => candidate.name === nextDraft.mediaTable);
-        nextDraft.pathColumn = table?.pathCandidates?.length === 1 ? table.pathCandidates[0] : '';
-        nextDraft.taggedColumn = table?.booleanCandidates?.length === 1 ? table.booleanCandidates[0] : '';
-    }
-
-    if (['mediaTable', 'pathColumn', 'taggedColumn'].includes(normalizedField)) {
-        nextDraft.untaggedQuery = '';
-        nextDraft.taggedQuery = '';
-        state.mediaTagging.selectedTagKeys = [];
-    }
-
-    if (normalizedField === 'tagTable') {
-        state.mediaTagging.selectedTagKeys = [];
-        state.mediaTagging.tagFormValues = {};
-    }
-
-    if (normalizedField === 'mappingTable') {
-        state.mediaTagging.selectedTagKeys = [];
-    }
-
-    state.mediaTagging.draft = nextDraft;
-    state.mediaTagging.error = null;
-    emitChange();
-}
-
-export function updateCurrentMediaTaggingTagFormField(field, value) {
-    const normalizedField = String(field ?? '').trim();
-
-    if (!normalizedField) {
-        return;
-    }
-
-    const nextValues = {
-        ...state.mediaTagging.tagFormValues,
-        [normalizedField]: value,
-    };
-
-    if (normalizedField === 'isParentTag' && value) {
-        nextValues.parentTagId = '';
-    }
-
-    state.mediaTagging.tagFormValues = nextValues;
-    state.mediaTagging.error = null;
-    emitChange();
-}
-
-export function toggleCurrentMediaTagSelection(tagKey, value, options = {}) {
-    const normalizedKey = String(tagKey ?? '');
-
-    if (!normalizedKey) {
-        return;
-    }
-
-    const selectedSet = new Set(state.mediaTagging.selectedTagKeys);
-
-    if (value) {
-        selectedSet.add(normalizedKey);
-    } else {
-        selectedSet.delete(normalizedKey);
-    }
-
-    state.mediaTagging.selectedTagKeys = Array.from(selectedSet);
-
-    if (options.notify !== false) {
-        emitChange();
-    }
-}
-
-export function setMediaTaggingWorkflowMediaDetailsVisible(value, options = {}) {
-    const nextValue = Boolean(value);
-
-    if (state.mediaTagging.workflowMediaDetailsVisible === nextValue) {
-        return;
-    }
-
-    state.mediaTagging.workflowMediaDetailsVisible = nextValue;
-    storeBoolean(UI_PREFERENCE_STORAGE_KEYS.mediaTaggingViewerVisible, nextValue);
-
-    if (options.notify !== false) {
-        emitChange();
-    }
-}
-
-export function setMediaTaggingWorkflowMediaRotationDegrees(value, options = {}) {
-    const nextValue = normalizeMediaTaggingRotationDegrees(value);
-
-    if (state.mediaTagging.workflowMediaRotationDegrees === nextValue) {
-        return;
-    }
-
-    state.mediaTagging.workflowMediaRotationDegrees = nextValue;
-
-    if (options.notify !== false) {
-        emitChange();
-    }
-}
-
-export async function refreshMediaTaggingPreview() {
-    return previewMediaTaggingDraft({
-        keepSelectedTags: true,
-    });
-}
-
-export async function resetMediaTaggingQueriesToDefault() {
-    state.mediaTagging.draft = {
-        ...normalizeMediaTaggingDraft(state.mediaTagging.draft ?? createEmptyMediaTaggingDraft()),
-        untaggedQuery: '',
-        taggedQuery: '',
-    };
-    emitChange();
-
-    return previewMediaTaggingDraft({
-        keepSelectedTags: false,
-    });
-}
-
-export async function saveCurrentMediaTaggingConfig() {
-    state.mediaTagging.saving = true;
-    state.mediaTagging.error = null;
-    emitChange();
-
-    try {
-        const response = await api.saveMediaTaggingConfig({
-            config: state.mediaTagging.draft ?? createEmptyMediaTaggingDraft(),
-            skippedMediaKeys: state.mediaTagging.skippedMediaKeys,
-        });
-
-        applyMediaTaggingResponse(response.data ?? null, {
-            keepSelectedTags: true,
-            skippedMediaKeys: state.mediaTagging.skippedMediaKeys,
-        });
-        pushToast(response.message || 'Media tagging configuration saved.', 'success');
-        return response.data ?? null;
-    } catch (error) {
-        state.mediaTagging.error = normalizeError(error);
-        syncDismissedMediaTaggingIssues();
-        emitChange();
-        return null;
-    } finally {
-        state.mediaTagging.saving = false;
-        emitChange();
-    }
-}
-
-export async function submitCreateMediaTaggingTagTable() {
-    if (state.modal?.kind !== 'create-media-tagging-tag-table') {
-        return null;
-    }
-
-    startModalSubmission();
-
-    try {
-        const response = await api.createMediaTaggingTagTable({
-            config: state.mediaTagging.draft ?? createEmptyMediaTaggingDraft(),
-            skippedMediaKeys: state.mediaTagging.skippedMediaKeys,
-        });
-        scheduleDatabaseStatusRefresh();
-
-        applyMediaTaggingResponse(response.data ?? null, {
-            keepSelectedTags: true,
-            skippedMediaKeys: state.mediaTagging.skippedMediaKeys,
-        });
-        invalidateDatabaseCaches({ preserveMediaTaggingState: true });
-        closeModalInternal();
-        pushToast(response.message || 'Tag table created.', 'success');
-        emitChange();
-        return response.data ?? null;
-    } catch (error) {
-        withModalError(error);
-        return null;
-    }
-}
-
-export async function submitCreateMediaTaggingMappingTable() {
-    if (state.modal?.kind !== 'create-media-tagging-mapping-table' || state.mediaTagging.mappingSelection?.defaultSqlWarning) {
-        return null;
-    }
-
-    startModalSubmission();
-
-    try {
-        const response = await api.createMediaTaggingMappingTable({
-            config: state.mediaTagging.draft ?? createEmptyMediaTaggingDraft(),
-            skippedMediaKeys: state.mediaTagging.skippedMediaKeys,
-        });
-        scheduleDatabaseStatusRefresh();
-
-        applyMediaTaggingResponse(response.data ?? null, {
-            keepSelectedTags: true,
-            skippedMediaKeys: state.mediaTagging.skippedMediaKeys,
-        });
-        invalidateDatabaseCaches({ preserveMediaTaggingState: true });
-        closeModalInternal();
-        pushToast(response.message || 'Mapping table created.', 'success');
-        emitChange();
-        return response.data ?? null;
-    } catch (error) {
-        withModalError(error);
-        return null;
-    }
-}
-
-export async function createCurrentMediaTag() {
-    state.mediaTagging.creatingTag = true;
-    state.mediaTagging.error = null;
-    emitChange();
-
-    try {
-        const response = await api.createMediaTag({
-            config: state.mediaTagging.draft ?? createEmptyMediaTaggingDraft(),
-            values: state.mediaTagging.tagFormValues ?? {},
-            skippedMediaKeys: state.mediaTagging.skippedMediaKeys,
-        });
-        scheduleDatabaseStatusRefresh();
-
-        applyMediaTaggingResponse(response.data ?? null, {
-            resetTagForm: true,
-            keepSelectedTags: true,
-            skippedMediaKeys: state.mediaTagging.skippedMediaKeys,
-        });
-        pushToast(response.message || 'Tag created.', 'success');
-        return response.data ?? null;
-    } catch (error) {
-        state.mediaTagging.error = normalizeError(error);
-        syncDismissedMediaTaggingIssues();
-        emitChange();
-        return null;
-    } finally {
-        state.mediaTagging.creatingTag = false;
-        emitChange();
-    }
-}
-
-export async function removeCurrentMediaTag(tagKey) {
-    const normalizedTagKey = String(tagKey ?? '');
-
-    if (!normalizedTagKey) {
-        return null;
-    }
-
-    state.mediaTagging.removingTagKey = normalizedTagKey;
-    state.mediaTagging.error = null;
-    emitChange();
-
-    try {
-        const response = await api.deleteMediaTag({
-            config: state.mediaTagging.draft ?? createEmptyMediaTaggingDraft(),
-            tagKey: normalizedTagKey,
-            skippedMediaKeys: state.mediaTagging.skippedMediaKeys,
-        });
-        scheduleDatabaseStatusRefresh();
-
-        applyMediaTaggingResponse(response.data ?? null, {
-            keepSelectedTags: true,
-            skippedMediaKeys: state.mediaTagging.skippedMediaKeys,
-        });
-        pushToast(response.message || 'Tag removed.', 'success');
-        return response.data ?? null;
-    } catch (error) {
-        state.mediaTagging.error = normalizeError(error);
-        syncDismissedMediaTaggingIssues();
-        emitChange();
-        return null;
-    } finally {
-        if (state.mediaTagging.removingTagKey === normalizedTagKey) {
-            state.mediaTagging.removingTagKey = null;
-        }
-        emitChange();
-    }
-}
-
-export async function skipCurrentMediaTaggingItem() {
-    const currentItem = state.mediaTagging.workflow?.currentItem ?? null;
-
-    if (!currentItem) {
-        return null;
-    }
-
-    state.mediaTagging.applying = true;
-    state.mediaTagging.error = null;
-    emitChange();
-
-    try {
-        const response = await api.skipMediaTagging({
-            config: state.mediaTagging.draft ?? createEmptyMediaTaggingDraft(),
-            skippedMediaKeys: state.mediaTagging.skippedMediaKeys,
-            currentItemKey: currentItem.key,
-        });
-
-        state.mediaTagging.selectedTagKeys = [];
-        applyMediaTaggingResponse(response.data ?? null, {
-            keepSelectedTags: false,
-            skippedMediaKeys: state.mediaTagging.skippedMediaKeys,
-        });
-        pushToast(response.message || 'Media item skipped and marked tagged.', 'success');
-        return response.data ?? null;
-    } catch (error) {
-        state.mediaTagging.error = normalizeError(error);
-        syncDismissedMediaTaggingIssues();
-        emitChange();
-        return null;
-    } finally {
-        state.mediaTagging.applying = false;
-        emitChange();
-    }
-}
-
-export async function resetSkippedMediaTaggingItems() {
-    state.mediaTagging.skippedMediaKeys = [];
-    state.mediaTagging.selectedTagKeys = [];
-    emitChange();
-
-    return previewMediaTaggingDraft({
-        keepSelectedTags: false,
-        resetSkippedMediaKeys: true,
-    });
-}
-
-export async function applyCurrentMediaTaggingSelection() {
-    const currentItem = state.mediaTagging.workflow?.currentItem ?? null;
-
-    if (!currentItem) {
-        pushToast('No current media item is loaded.', 'alert');
-        return null;
-    }
-
-    state.mediaTagging.applying = true;
-    state.mediaTagging.error = null;
-    emitChange();
-
-    try {
-        const response = await api.applyMediaTagging({
-            config: state.mediaTagging.draft ?? createEmptyMediaTaggingDraft(),
-            skippedMediaKeys: state.mediaTagging.skippedMediaKeys,
-            currentItemKey: currentItem.key,
-            selectedTagKeys: state.mediaTagging.selectedTagKeys,
-            markTagged: true,
-        });
-        scheduleDatabaseStatusRefresh();
-
-        applyMediaTaggingResponse(response.data ?? null, {
-            keepSelectedTags: false,
-            skippedMediaKeys: state.mediaTagging.skippedMediaKeys,
-        });
-        pushToast(response.message || 'Media item tagged.', 'success');
-        return response.data ?? null;
-    } catch (error) {
-        state.mediaTagging.error = normalizeError(error);
-        syncDismissedMediaTaggingIssues();
-        emitChange();
-        return null;
-    } finally {
-        state.mediaTagging.applying = false;
-        emitChange();
-    }
-}
-
-export function dismissMediaTaggingIssue(issueKey) {
-    const normalizedKey = String(issueKey ?? '').trim();
-
-    if (!normalizedKey) {
-        return;
-    }
-
-    if ((state.mediaTagging.dismissedIssueKeys ?? []).includes(normalizedKey)) {
-        return;
-    }
-
-    state.mediaTagging.dismissedIssueKeys = [...(state.mediaTagging.dismissedIssueKeys ?? []), normalizedKey];
-    emitChange();
-}
-
 function resetDataPanels(mode) {
     const browser = state.dataBrowser;
     if (mode !== browser.mode) browser.newSheetRow = null;
@@ -7071,24 +6270,6 @@ export function selectDataRow(index, options = {}) {
     if (options.notify !== false) {
         emitChange();
     }
-}
-
-export function openDataRowByIdentity(tableName, identity) {
-    const normalizedTableName = String(tableName ?? '').trim();
-
-    if (!normalizedTableName || !identity) {
-        return false;
-    }
-
-    state.dataBrowser.mode = 'browse';
-    state.dataBrowser.editingCell = null;
-    state.dataBrowser.pendingOpenRow = {
-        tableName: normalizedTableName,
-        identity,
-    };
-    clearDataBrowserRowSelectionState();
-    state.dataBrowser.saveError = null;
-    return true;
 }
 
 export function preserveCurrentDataRowSelectionForReload() {

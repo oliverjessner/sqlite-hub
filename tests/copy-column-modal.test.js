@@ -219,9 +219,6 @@ test("generate data modal renders schema mappings and preview controls", async (
     editor: {
       result: null,
     },
-    mediaTagging: {
-      config: null,
-    },
     tableDesigner: {
       draft: null,
     },

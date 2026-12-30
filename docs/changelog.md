@@ -18,7 +18,6 @@ Existing documents and folders stay in `sqlite-hub-state.db`. New installations 
 # v4.0.0
 
 - In the **SQL Editor**, use **+** or **Editor → New tab** to start a blank query. Close a tab with **×**. Use **Editor → Reopen closed tab** to recover the last closed draft until you reload or switch databases.
-- **Media Tagging** starts with **Media Source**. A checklist shows the remaining steps as you create each table and keeps your source selected. Expand **Technical details** for diagnostics. If the default join table would link to the wrong source or a non-unique key, you can still preview its SQL.
 - The safety dialog shows the age and creation date of the last verified backup for the active database. Before restoring, choose **Preview changes** to see which tables and rows would be added, changed or removed. Return to the confirmation dialog to decide whether to proceed.
 - **Charts** shows the source query and last run time on each card. When SQLite Hub limits the result, a yellow **Partial data** notice also appears in PNG downloads and linked charts in **Documents**.
 - **Table Advisor** shows **Issue severity** by each finding and **Change risk** with the recommendation. Full analyses explain how each finding affects the **Table health score**.
@@ -67,7 +66,7 @@ Existing documents and folders stay in `sqlite-hub-state.db`. New installations 
 - Preserved earlier editor work on failed commits, rejected unfinished CLI and API transactions, checked SQL dump savepoints and foreign keys, and blocked writes through chart and query exports.
 - Added automated Chromium, app-state migration and packaged npm installation tests to CI.
 - Unified API, CLI and MCP error reporting. The SQL editor now shows the failing statement number, a troubleshooting hint when available and a request ID.
-- Added automatic rollback for failed SQL batches, imports, table edits, media tagging and app-state updates. Existing editor transactions use savepoints to preserve earlier work.
+- Added automatic rollback for failed SQL batches, imports, table edits and app-state updates. Existing editor transactions use savepoints to preserve earlier work.
 - Moved SQL editor queries, chart queries, exports and HTTP API queries to a background worker so you can keep using the app during long queries.
 - Updated Cytoscape, ELK, Marked, Material Symbols, Helmet and Express Rate Limit.
 - Updated the MCP SDK's transitive `cross-spawn` dependency to 7.1.2 to address three Windows command and argument injection advisories.
@@ -244,14 +243,8 @@ Existing documents and folders stay in `sqlite-hub-state.db`. New installations 
 - Stored the data row size in localStorage.
 - Saved charts.
 
-# v0.9.1
-
-- Tagging queue improvements.
-- Rotate right and rotate left.
-
 # v0.9.0
 
-- Tagging view.
 - Filtered Create, Update, and Delete queries out of the chart section.
 
 # v0.8.8

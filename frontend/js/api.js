@@ -547,66 +547,6 @@ export function validateTableDesignerCheck(payload) {
   });
 }
 
-export function getMediaTaggingState() {
-  return request("/api/media-tagging");
-}
-
-export function previewMediaTaggingConfig(payload) {
-  return request("/api/media-tagging/preview", {
-    method: "POST",
-    body: payload,
-  });
-}
-
-export function saveMediaTaggingConfig(payload) {
-  return request("/api/media-tagging/config", {
-    method: "POST",
-    body: payload,
-  });
-}
-
-export function createMediaTaggingTagTable(payload) {
-  return request("/api/media-tagging/tag-table/create", {
-    method: "POST",
-    body: payload,
-  });
-}
-
-export function createMediaTaggingMappingTable(payload) {
-  return request("/api/media-tagging/mapping-table/create", {
-    method: "POST",
-    body: payload,
-  });
-}
-
-export function createMediaTag(payload) {
-  return request("/api/media-tagging/tags", {
-    method: "POST",
-    body: payload,
-  });
-}
-
-export function deleteMediaTag(payload) {
-  return request("/api/media-tagging/tags/delete", {
-    method: "POST",
-    body: payload,
-  });
-}
-
-export function applyMediaTagging(payload) {
-  return request("/api/media-tagging/apply", {
-    method: "POST",
-    body: payload,
-  });
-}
-
-export function skipMediaTagging(payload) {
-  return request("/api/media-tagging/skip", {
-    method: "POST",
-    body: payload,
-  });
-}
-
 export function getDataTables() {
   return request("/api/data");
 }

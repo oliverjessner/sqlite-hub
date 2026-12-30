@@ -5,7 +5,6 @@ const { createDataRouter } = require("./data");
 const { createExportRouter } = require("./export");
 const { createExternalApiRouter } = require("./externalApi");
 const { createLogsRouter } = require("./logs");
-const { createMediaTaggingRouter } = require("./mediaTagging");
 const { createOverviewRouter } = require("./overview");
 const { createSettingsRouter } = require("./settings");
 const { createSqlRouter } = require("./sql");
@@ -34,7 +33,6 @@ function registerApiRoutes(app, services) {
   app.use("/api/structure", createStructureRouter(services));
   app.use("/api/data", createDataRouter(services));
   app.use("/api/table-designer", createTableDesignerRouter(services));
-  app.use("/api/media-tagging", createMediaTaggingRouter(services));
   app.use("/api/settings", createSettingsRouter({
     appStateStore,
     connectionManager,

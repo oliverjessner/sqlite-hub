@@ -68,7 +68,6 @@ test("Clear Recent confirmation explains the permanent database deletion", async
     connections: { recent: [] },
     charts: { result: null, detail: null },
     editor: { result: null },
-    mediaTagging: { config: null },
     tableDesigner: { draft: null },
   });
 

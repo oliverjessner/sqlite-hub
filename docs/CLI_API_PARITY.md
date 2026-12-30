@@ -39,7 +39,6 @@ These UI features currently have no public CLI or `/api/v1` equivalent:
 - Connections: open/create databases, edit labels/paths/icons/read-only mode, remove registry entries.
 - MCP note: `add_database` can now register an existing SQLite file or create a new empty database, but this remains unavailable through the public CLI and `/api/v1`.
 - Row editing and table data mutation through the Data Browser.
-- Media Tagging setup and queue actions.
 - Overview Finder action.
 
 ## Recommended Parity Order

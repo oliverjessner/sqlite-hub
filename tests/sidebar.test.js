@@ -26,9 +26,10 @@ test("sidebar renders the primary navigation in the requested group order", asyn
   });
 
   assert.doesNotMatch(markup, />\s*Data\s*</);
+  assert.doesNotMatch(markup, /media[-_]?tagging|tagging_queue/i);
   assert.match(
     markup,
-    /Connections[\s\S]*SQL_Editor[\s\S]*Tables[\s\S]*SCHEMA[\s\S]*Insights[\s\S]*Workspace[\s\S]*MEDIA_TAGGING[\s\S]*Settings/,
+    /Connections[\s\S]*SQL_Editor[\s\S]*Tables[\s\S]*SCHEMA[\s\S]*Insights[\s\S]*Workspace[\s\S]*Settings/,
   );
 });
 
@@ -50,7 +51,7 @@ test("each sidebar group has a separate disclosure button and a matching panel",
   const { renderSidebar } = await loadSidebarModule();
   const markup = renderSidebar({ route: { name: "backups" }, connections: { active: null, recent: [] } });
   const groups = [...markup.matchAll(/<div class="sidebar-group">([\s\S]*?)<div class="sidebar-sublinks"([^>]*)>/g)];
-  assert.equal(groups.length, 5);
+  assert.equal(groups.length, 4);
   for (const [, header, panel] of groups) {
     const key = header.match(/<a [^>]+data-group="(\w+)"/)[1];
     const expanded = key === "workspace";
@@ -130,9 +131,9 @@ test("the sidebar keeps the last page in this tab when storage is disabled", asy
   });
   const { renderSidebar } = await loadSidebarModule();
   const connections = { active: null, recent: [] };
-  renderSidebar({ route: { name: "mediaTaggingQueue" }, connections });
+  renderSidebar({ route: { name: "discovery" }, connections });
   const markup = renderSidebar({ route: { name: "editor" }, connections });
-  assert.match(markup, /href="#\/media-tagging\/queue" data-group="mediaTagging"/);
+  assert.match(markup, /href="#\/discovery" data-group="workspace"/);
 });
 
 test("sidebar expands insights and workspace children in their requested order", async () => {
