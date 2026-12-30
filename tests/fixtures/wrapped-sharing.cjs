@@ -10,6 +10,7 @@ async function checkWrappedSharing(page) {
   await canvas.waitFor({ state: "visible" });
   assert.equal(await panel.locator("[data-wrapped-count]").textContent(), "3");
   assert.doesNotMatch(await panel.innerText(), /estimated apps|limited coverage/i);
+  assert.equal(await panel.locator("details, .sqlite-wrapped__note:visible").count(), 0);
   const preview = await canvas.evaluate(el => el.toDataURL("image/png"));
   const bytes = Buffer.from(preview.split(",")[1], "base64");
   assert.equal(bytes.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
@@ -63,10 +64,6 @@ async function checkWrappedSharing(page) {
     const text = await page.evaluate(() => navigator.clipboard.text);
     const device = { darwin: "Mac", win32: "Windows PC", linux: "Linux computer" }[process.platform] ?? "computer";
     assert.equal(text, `SQLite Hub found 3 SQLite files in my ${device}’s app folders. 1 had no file extension. How many are on yours?`);
-
-    await panel.locator("summary").click();
-    assert.equal(await panel.locator("[data-wrapped-text]").innerText(), text);
-    await panel.locator("summary").click();
 
     assert.deepEqual(await download("save-png", "sqlite-wrapped.png"), bytes);
     await message("PNG download started.");

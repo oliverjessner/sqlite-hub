@@ -27,7 +27,8 @@ Windows uses the account's AppData variables. Linux respects XDG configuration, 
 - The live counters show detected SQLite files, regular files checked, directories visited and elapsed time. The scanner does not know the final number of files in advance.
 - Leave Discover and return in the same tab to resume viewing a scan. The server continues while the view is away. Reloading the page loses the tab's reference. Sessions expire 30 minutes after starting, including completed sessions. **Resume updates** reconnects to the same job after a network interruption.
 - **Cancel** stops a scan. Cancelled and failed scans can have partial results. A completed scan with unreadable or missing entries shows **Limited coverage**, including on exports. No matches means zero detected files in the covered area.
-- On narrow screens, switch between **Results**, **Wrapped** and **Details**. Search by file, app or path. Filter by folder, write access, WAL presence, modification within seven days and size. Sort by date, size, app, database name or path in either direction. Pages show up to 40 matches.
+- Scroll the results independently of the search and import controls above them. Each page shows up to 40 matches. Changing pages or filters returns the list to the top.
+- On narrow screens, switch between **Results**, **Wrapped** and **Details**. Search by file, app or path. Open **Sort & Filters** to sort by date, size, app, database name or path in either direction. Filter by folder, write access, WAL presence, modification within seven days and size.
 - **Show already connected** reveals disabled rows. **Select all** includes importable matches on every filtered page. Changing a filter preserves your previous selections. **Clear selection** clears all pages.
 - **Details** shows private metadata, the path and file-manager actions. **Preview schema read-only** explicitly opens a read-only SQLite connection with query-only mode and a short timeout to list up to twelve table names and the total user-table count. Busy or damaged files may have no preview.
 - Choose **Import** and confirm **Import read-only** to register selected files in place. SQLite Hub rechecks each file, skips duplicates and leaves the active database unchanged. Successful additions appear in Connections. If some fail, those files stay selected for review.
@@ -45,7 +46,7 @@ All interfaces use the same local discovery service and the [version 1 JSON fiel
 
 ## Share only the summary
 
-After completion, **Copy image** and **Save PNG** use the same locally rendered 1200 × 630 canvas. **Preview text** shows the caption for **Copy text**. If the browser denies clipboard access, the corresponding image or text downloads instead. Review what you choose to share. SQLite Hub does not upload, post or send telemetry for Wrapped.
+After completion, **Copy image** and **Save PNG** use the same locally rendered 1200 × 630 canvas. **Copy text** copies a short caption with your results. If the browser denies clipboard access, the corresponding image or text downloads instead. Review what you choose to share. SQLite Hub does not upload, post or send telemetry for Wrapped.
 
 The public summary includes only the schema version, status, platform, scope and aggregate figures. Paths, filenames, app identifiers, connection details, table names and errors stay out of the card and caption. The private view itself can contain sensitive data. Use the export buttons to share. Search terms and results stay out of browser storage and navigation links.
 

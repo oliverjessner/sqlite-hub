@@ -35,7 +35,7 @@ function createWorkspace(root) {
     const locations = () => [...root.querySelectorAll('[data-location-key]:checked')].map(input => input.dataset.locationKey);
     const folders = [];
     const panel = createWrappedPanel($('[data-wrapped]'));
-    const left = $('.discovery-results');
+    const rows = $('[data-rows]');
     const details = $('[data-details]');
     const scope = $('#scan-scope');
     const confirm = $('.discovery-confirm');
@@ -128,10 +128,9 @@ function createWorkspace(root) {
             source.value = list.filters.sourceDirectory;
         }
         $('[data-visible]').textContent = `${formatNumber(list.visible.length)} visible of ${formatNumber(wrapped?.databaseCount)} found`;
-        const rows = $('[data-rows]');
         const html = renderRows(list);
         if (lastRows !== html) {
-            const focused = rows.contains(document.activeElement) ? document.activeElement : null;
+            const focused = rows.contains(document.activeElement) && document.activeElement !== rows ? document.activeElement : null;
             const id = focused?.closest('[data-row]')?.dataset.row;
             lastRows = html;
             render(rows, html);
@@ -151,7 +150,7 @@ function createWorkspace(root) {
     function resetView(scan) {
         confirm.hidden = true;
         $('.discovery-import').hidden = false;
-        $('[data-rows]').inert = false;
+        rows.inert = false;
         $('[data-notice]').textContent = '';
         for (const input of root.querySelectorAll('[data-filter]')) {
             const value = scan.list.filters[input.dataset.filter];
@@ -161,7 +160,7 @@ function createWorkspace(root) {
         chooseFile(null);
         pane('results');
         setScope(['idle', 'expired'].includes(scan.status));
-        left.scrollTop = 0;
+        rows.scrollTop = 0;
     }
 
     function update(change) {
@@ -188,7 +187,7 @@ function createWorkspace(root) {
         if (scan.more) warnings.push('Loading remaining matches…');
         coverage.hidden = !warnings.length;
         coverage.textContent = warnings.join(' ');
-        $('[data-matches]').hidden = !list.items.size;
+        $('[data-matches]').hidden = rows.hidden = !list.items.size;
         if (reset || change !== 'progress') updateRows();
         panel.update(wrapped || (status === 'idle' ? null : { status }));
     }
@@ -197,7 +196,7 @@ function createWorkspace(root) {
         const count = session.snapshot.list.selected.size;
         confirm.hidden = !open;
         $('.discovery-import').hidden = open;
-        $('[data-rows]').inert = open;
+        rows.inert = open;
         $('[data-confirm-count]').textContent = `Add ${formatNumber(count)} selected ${count === 1 ? 'file' : 'files'} to Connections as read-only?`;
         updateControls();
         (open ? button('back') : button('import')).focus();
@@ -310,8 +309,8 @@ function createWorkspace(root) {
             case 'next':
                 list.page += action === 'next' ? 1 : -1;
                 updateRows();
-                $('[data-rows]').querySelector('button')?.focus();
-                $('[data-rows]').scrollIntoView({ block: 'start' });
+                rows.scrollTop = 0;
+                rows.querySelector('button')?.focus({ preventScroll: true });
                 break;
             case 'details': return chooseFile(list.items.get(control.closest('[data-row]').dataset.row), true);
             case 'import': return confirmation(true);
@@ -348,6 +347,7 @@ function createWorkspace(root) {
         if (target.dataset.filter) {
             list.filters[target.dataset.filter] = target.type === 'checkbox' ? target.checked : target.value;
             filterResults(list);
+            rows.scrollTop = 0;
             updateRows();
         }
     });
@@ -370,12 +370,12 @@ function createWorkspace(root) {
             if (!view.contains(root)) view.replaceChildren(root);
             const detach = session.mount(update);
             layout.observe(root);
-            left.scrollTop = savedScroll;
-            const target = left.getClientRects().length ? $('h1') : $('button[aria-pressed="true"]');
+            rows.scrollTop = savedScroll;
+            const target = $('h1').getClientRects().length ? $('h1') : $('button[aria-pressed="true"]');
             target?.focus({ preventScroll: true });
             return () => {
                 layout.disconnect();
-                savedScroll = left.scrollTop;
+                savedScroll = rows.scrollTop;
                 detach();
             };
         },
