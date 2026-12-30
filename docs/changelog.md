@@ -1,7 +1,8 @@
 # v4.1.0
 
 - **Connections** is now the start page. Open SQLite Hub or click its logo to see the active database first, followed by recently used connections. With no saved databases, choose **Open Database**, **Create Database** or **Find Installed Databases**. Existing deep links still open their destinations.
-- Saved connections now show automatic initials in one of 12 colors. Each connection keeps its color across restarts and label changes. SQLite Hub no longer serves previously uploaded images and leaves those files untouched.
+- Compact connection cards show a colored database icon, filename, size, tags and when the file was last opened. Click a card to switch databases or open the active database's **Overview**. The three-dot menu contains **Edit**, **Copy path** and **Remove from list**.
+- The sidebar and edit dialog show automatic initials in one of 12 colors. Each connection keeps its color across restarts and label changes. SQLite Hub no longer serves previously uploaded images and leaves those files untouched.
 - **Workspace → Discover** replaces the Find Installed Databases dialog. Start a local scan without an active connection, return to it as it runs, review paged matches and confirm read-only imports.
 - Discovery results scroll independently, keeping the search and import controls in view. The sidebar now ends with the database picker. Find **Overview** under **Insights** and **Backups** under **Workspace**.
 - **SQLite Wrapped** summarizes the selected folders, including connected and extensionless files. Share the completed snapshot as a locally rendered PNG or caption without disclosing names or paths.

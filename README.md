@@ -50,7 +50,7 @@ SQLite Hub keeps that workflow sharp:
 
 - browse tables with filters and row editing or switch to a spreadsheet-like Sheets view
 - open existing databases or create new SQLite files with a native save dialog
-- manage recent connections with labels, color-coded initials, tag filters and read-only mode
+- manage recent connections with labels, color-coded database icons, tag filters and read-only mode
 - discover installed SQLite databases in standard macOS, Windows, and Linux application-data locations
 - inspect database health, storage metrics, and schema connectivity from one overview
 - filter, sort, page through, and export table data
@@ -328,9 +328,13 @@ On first use, choose **Open Database** for an existing file, **Create Database**
 
 [![SQLite Hub connections](./frontend/assets/mockups/connections_1.webp)](./frontend/assets/mockups/connections_1.webp)
 
-The active database appears first, followed by the most recently used databases. Files added through Discover stay below previously opened files until you open them. Each card shows file size, modification time, last-opened time and access mode. Select **Edit** to change the path, label, tags or read-only setting. Search by label, path or tag and filter by tag. Removing a connection leaves the database file in place.
+The active database appears first, followed by the most recently used databases. Files added through Discover stay below previously opened files until you open them. Select a card to activate its database or select the active card to open **Overview**.
 
-SQLite Hub shows up to two initials from the label or filename. For example, `customer_data.sqlite3` becomes **CD** and `Analytics.db` becomes **AN**. The connection ID determines the color, so renaming a connection changes its initials and keeps its color. The same initials appear in the sidebar and in Quick Picks.
+Each card shows the filename, file size, tags, last opening time and a lock for read-only access. Hover over the path or focus its copy button to see the full path. Search covers the full path, label and tags. You can also filter by tag.
+
+Open the three-dot menu to **Edit** the path, label, tags or read-only setting, **Copy path** or **Remove from list**. Removing a connection leaves the database file in place.
+
+The database icon keeps its color when you rename a connection. The sidebar, Quick Picks and the edit dialog show up to two initials from the label or filename. For example, `customer_data.sqlite3` becomes **CD** and `Analytics.db` becomes **AN**.
 
 [![Edit a saved connection with automatic initials, a label and tags](./frontend/assets/mockups/connections_5_edit_connection_modal.webp)](./frontend/assets/mockups/connections_5_edit_connection_modal.webp)
 

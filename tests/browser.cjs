@@ -14,7 +14,7 @@ test.before(async () => {
 });
 test.after(() => browser?.close());
 
-async function createBrowserSession(t, { withSecondConnection = false, sampleFile = "sample.db" } = {}) {
+async function createBrowserSession(t, { withSecondConnection = false, sampleFile = "sample.db", hasTouch = false } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "sqlite-hub-browser-"));
   const errors = [];
   let runtime, server, page;
@@ -44,7 +44,7 @@ async function createBrowserSession(t, { withSecondConnection = false, sampleFil
   });
   const listening = await listen(runtime.app, 0);
   server = listening.server;
-  page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  page = await browser.newPage({ viewport: { width: 1440, height: 900 }, hasTouch });
   page.on("pageerror", error => errors.push(error.message));
   async function changePort() {
     const previous = server;
@@ -2247,10 +2247,12 @@ test("the logo opens Connections with the active file first and accessible actio
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator('.top-nav-brand[href="#/connections"]').click();
   const active = page.locator(".connection-card.is-active");
-  await active.getByTitle(sample.path, { exact: true }).waitFor();
+  await active.locator(".connection-card__copy").focus();
+  await active.getByRole("tooltip").waitFor();
+  assert.equal(await active.getByRole("tooltip").textContent(), sample.path);
   assert.equal(new URL(page.url()).hash, "#/connections");
   assert.deepEqual(await connectionCardIds(page), [sample.id, other.id]);
-  assert.match(await active.innerText(), /read[\s\/_&-]+write/i);
+  assert.doesNotMatch(await active.innerText(), /read[\s\/_&-]+(?:write|only)/i);
   await checkMobileConnectionActions(page, ".connections-header");
 
   const modal = page.locator("#modal-root");
@@ -2303,17 +2305,17 @@ test("the root hash lists last used files before discovered files and reopens in
   assert.equal(page.url(), url + "/#/connections");
   assert.equal(await page.locator(".connection-card.is-active").count(), 0);
   assert.deepEqual(await connectionCardIds(page), [sample.id, previous.id, other.id]);
-  assert.match(await recent.innerText(), /read[ _-]only/i);
+  assert.deepEqual((await recent.innerText()).match(/read[ _-]only/gi), ["Read only"]);
   await Promise.all([
     waitForSuccessfulPost(page, "/api/connections/select-active"),
-    recent.getByRole("button", { name: "Set Active" }).click(),
+    recent.getByRole("button", { name: "Set Active" }).press("Space"),
   ]);
   await waitForNotesOverview(page);
   assert.equal(connectionManager.getActiveConnection().id, sample.id);
   assert.equal(connectionManager.getActiveDatabase().readonly, true);
 });
 
-test("connection avatars follow label edits, tags and filters without changing color", async t => {
+test("connection cards use database icons while sidebar and dialog initials follow edits and filters", async t => {
   const { page, url, root, sample, other } = await createBrowserSession(t, {
     sampleFile: "customer_data.sqlite3", withSecondConnection: true,
   });
@@ -2324,9 +2326,20 @@ test("connection avatars follow label edits, tags and filters without changing c
 
   await page.goto(url + "/#/connections");
   const card = page.locator(".connection-card.is-active");
-  const avatar = card.locator(".connection-avatar");
-  await avatar.waitFor();
-  const color = await avatar.evaluate(node => getComputedStyle(node).color);
+  const sidebar = page.locator(".sidebar-footer-card");
+  const icon = card.locator(".connection-card__icon");
+  const inactive = page.locator(".connection-card:not(.is-active) .connection-card__icon");
+  const readColor = locator => locator.evaluate(node => getComputedStyle(node).color);
+  const color = await readColor(sidebar.locator(".connection-avatar"));
+  const activeColor = await readColor(icon);
+  const inactiveColor = await readColor(inactive);
+  assert.notEqual(inactiveColor, await readColor(card.locator(".connection-card__active")));
+  assert.equal(await page.locator(".connection-card .connection-avatar").count(), 0);
+  async function checkCard(label) {
+    assert.equal(await card.locator(".connection-card__name").innerText(), label);
+    assert.equal(await readColor(icon), activeColor);
+    assert.equal((await icon.textContent()).trim(), "database");
+  }
   async function checkAvatar(parent, letters, size) {
     const mark = parent.locator(".connection-avatar");
     await mark.filter({ hasText: letters }).waitFor();
@@ -2335,12 +2348,14 @@ test("connection avatars follow label edits, tags and filters without changing c
     ]), [letters, color, size, size]);
   }
 
-  await checkAvatar(card, "CD", 40);
-  await checkAvatar(page.locator(".sidebar-footer-card"), "CD", 32);
-  await page.locator(".sidebar-footer-card").click();
+  await checkCard(sample.label);
+  await checkAvatar(sidebar, "CD", 32);
+  await sidebar.click();
   await checkAvatar(page.locator(`.sidebar-db-picker-card[data-connection-id="${sample.id}"]`), "CD", 32);
-  await page.locator(".sidebar-footer-card").click();
-  await card.locator('[data-action="edit-connection"]').click();
+  assert.equal(await page.locator(`.sidebar-db-picker-card[data-connection-id="${other.id}"] .connection-avatar`).textContent(), "OT");
+  await sidebar.click();
+  await card.locator(".connection-card__menu-toggle").click();
+  await page.locator('.connection-card__menu:visible [data-action="edit-connection"]').click();
   const form = page.locator('[data-form="edit-connection"]');
   await checkAvatar(form, "CD", 64);
   assert.equal(await form.locator('input[type="file"], img').count(), 0);
@@ -2361,22 +2376,24 @@ test("connection avatars follow label edits, tags and filters without changing c
   const { data } = await response.json();
   assert.equal("logoUrl" in data || "logoPath" in data, false);
   await card.locator(".connection-user-tag").filter({ hasText: "Research" }).waitFor();
-  await checkAvatar(card, "PD", 40);
+  await checkCard("Production Database");
+  await checkAvatar(sidebar, "PD", 32);
   await page.locator(".connection-tag-filter summary").click();
   await page.locator('[data-bind="connection-tag-filter"]').check();
   await page.locator(".connection-card:not(.is-active)").waitFor({ state: "detached" });
-  await checkAvatar(card, "PD", 40);
+  await checkCard("Production Database");
 
   await page.reload();
-  await checkAvatar(card, "PD", 40);
+  await checkCard("Production Database");
   assert.deepEqual(await connectionCardIds(page), [sample.id, other.id]);
   const search = page.locator("[data-connections-search-input]");
   await search.fill("other.db");
   assert.deepEqual(await connectionCardIds(page), [other.id]);
-  assert.equal(await page.locator(".connection-card .connection-avatar").textContent(), "OT");
+  assert.equal(await readColor(inactive), inactiveColor);
+  assert.equal((await inactive.textContent()).trim(), "database");
   await search.fill("research");
   assert.deepEqual(await connectionCardIds(page), [sample.id]);
-  await checkAvatar(card, "PD", 40);
+  await checkCard("Production Database");
 });
 
 test("Open Database contains keyboard focus and restores the Connections trigger on Cancel and Escape", async t => {
@@ -2513,6 +2530,37 @@ test("Generate Data previews rows on a read-only database without allowing inser
   assert.deepEqual(committedTitles(other), ["Other database"]);
 });
 
+require("./fixtures/connection-cards.cjs").connectionCardTests(createBrowserSession, waitForNotesOverview);
+
+test("the active connection card keeps an open transaction in Overview and guards removal", async t => {
+  const session = await openEditor(t);
+  const { page, sample, queryWorker, connectionManager } = session;
+  const transactionId = await beginTransaction(session);
+  const connections = page.locator('nav a[href="#/connections"]');
+  const active = page.locator(".connection-card.is-active");
+  const writes = [];
+  page.on("request", request => {
+    const { pathname } = new URL(request.url());
+    if (request.method() !== "GET" && pathname.startsWith("/api/connections/")) writes.push(pathname);
+  });
+  await connections.click();
+  await active.locator(".connection-card__icon").click();
+  await waitForNotesOverview(page);
+  assert.equal(queryWorker.transactionId, transactionId);
+  await connections.click();
+  await active.locator(".connection-card__menu-toggle").click();
+  await page.locator('.connection-card__menu:visible [data-action="remove-connection"]').click();
+  await page.locator("[data-transaction-switch]").filter({ hasText: "closing this connection" }).waitFor();
+  await page.keyboard.press("Escape");
+  await active.locator(".connection-card__menu-toggle:focus").waitFor();
+  assert.deepEqual(writes, []);
+  assert.equal(connectionManager.getActiveConnection().id, sample.id);
+  assert.equal(queryWorker.transactionId, transactionId);
+  assert.deepEqual(committedTitles(sample), []);
+  await page.locator('nav a[href="#/editor"]').click();
+  await resolveTransaction(session, "rollback");
+});
+
 for (const resolution of ["commit", "rollback"]) {
   test(`switching databases can be cancelled, then completed with ${resolution} on the original file`, async t => {
     const session = await openEditor(t, { withSecondConnection: true });
@@ -2527,7 +2575,8 @@ for (const resolution of ["commit", "rollback"]) {
       const { pathname } = new URL(request.url());
       if (request.method() === "POST" && expectedPosts.includes(pathname)) posts.push(pathname);
     });
-    await switchDatabase.click();
+    if (resolution === "commit") await switchDatabase.click();
+    else await page.locator(".connection-card:not(.is-active) .connection-card__icon").click();
     await resolve.waitFor();
     await page.locator('[data-transaction-switch] [data-action="close-modal"]').click();
     await resolve.waitFor({ state: "detached" });
@@ -2537,14 +2586,14 @@ for (const resolution of ["commit", "rollback"]) {
     assert.equal(queryWorker.transactionId, transactionId);
     assert.deepEqual(committedTitles(sample), []);
 
-    await switchDatabase.click();
+    await switchDatabase.press("Enter");
     await resolve.waitFor();
     assert.deepEqual(posts, []);
     await Promise.all([
       ...expectedPosts.map(pathname => waitForSuccessfulPost(page, pathname)),
       resolve.click(),
     ]);
-    await page.waitForURL("**/#/overview");
+    await waitForNotesOverview(page);
     await page.locator("#status-bar .status-bar-text").filter({ hasText: other.label }).waitFor();
     assert.deepEqual(posts, expectedPosts);
     assert.equal(connectionManager.getActiveConnection().id, other.id);

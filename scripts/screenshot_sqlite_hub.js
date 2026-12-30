@@ -1302,11 +1302,12 @@ async function runConnectionsFixture(options) {
     await page.reload({ waitUntil: "networkidle" });
     await page.locator(".connection-card.is-active:first-child").waitFor();
     await capture("1");
-    for (const [selector, name] of [
+    for (const [selector, name, menuToggle] of [
       ['[data-modal="create-connection"]', "2_create_connection_modal"],
       ['[data-modal="open-connection"]', "4_open_connection_modal"],
-      ['.connection-card.is-active [data-action="edit-connection"]', "5_edit_connection_modal"],
+      ['.connection-card.is-active [data-action="edit-connection"]', "5_edit_connection_modal", ".connection-card.is-active .connection-card__menu-toggle"],
     ]) {
+      if (menuToggle) await page.locator(menuToggle).click();
       await page.locator(`#app-view ${selector}`).click();
       const dialog = page.getByRole("dialog");
       await dialog.waitFor();

@@ -50,14 +50,14 @@ test("the active file appears once with live measurements, backup and overview a
   checkActions(main);
   assert.match(main, /connections-header[^]*connections-actions[^]*<\/header>/);
   assert.deepEqual(cardIds(main), ["one", "two"]);
-  assert.match(main, /connection-card clipped-corner is-active/);
+  assert.match(main, /class="connection-card is-active"/);
   assert.match(main, /R&amp;D &lt;archive&gt;/);
   assert.match(main, /\/local\/&lt;archive&gt;\/a&amp;b.db/);
   assert.match(main, /Read only/);
   assert.match(main, /2.0 KB/);
   assert.match(main, /data-action="create-backup"[^>]*disabled/);
-  assert.match(main, />Open Overview<\/button>/);
-  assert.match(main, />Set Active<\/button>/);
+  assert.match(main, />\s*Open Overview\s+<span[^>]*>arrow_right_alt</);
+  assert.match(main, />\s*Set Active\s+<span[^>]*>arrow_right_alt</);
   assert.doesNotMatch(main, /<archive>|512 B/);
 });
 
