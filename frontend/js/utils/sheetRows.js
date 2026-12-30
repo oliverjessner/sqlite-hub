@@ -10,10 +10,11 @@ export function sheetRowActions({ dataBrowser: browser, connections }) {
     const busy = !table || browser.selectedTable !== table.name || browser.loading || browser.tableLoading ||
         browser.savingCell || browser.sheetInsertingRow || browser.sheetOpeningRow || browser.sheetSchemaChanging ||
         browser.deleting || browser.selectedRow;
-    const insertReason = active?.readOnly || table?.readOnly || table?.isShadow
-        ? 'This database or table is read-only.'
-        : table?.defaultInsertBlockedReason;
-    return { identity, busy: Boolean(busy), insertReason };
+    const readOnly = active?.readOnly || table?.readOnly || table?.isShadow;
+    const insertReason = readOnly ? 'This database or table is read-only.'
+        : table?.defaultInsertRequiresValues ? null : table?.defaultInsertBlockedReason;
+    const insertDisabled = Boolean(busy || table?.defaultInsertRequiresValues || insertReason);
+    return { identity, busy: Boolean(busy), insertDisabled, insertReason };
 }
 
 export function sheetPageStart(index) {

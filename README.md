@@ -114,7 +114,7 @@ Browse is the focused database view for scanning rows, filtering and sorting col
 
 Sheets provides a spreadsheet-like view at `#/sheets`. It keeps column headers and row numbers visible and lets you edit writable cells directly. Locks indicate editing restrictions and links mark foreign keys. Each column has a settings menu for sorting, inserting a column to either side, renaming and deleting. Drag column borders to resize them. Widths are saved per database and table.
 
-Choose **Add row** in the Sheets header to insert a row using SQLite defaults without scrolling to the end. **Show new row** opens the latest addition in the Row Editor, even if it falls outside the current filter. The header explains known restrictions such as a required column without a default. SQLite checks constraints and triggers when you insert the row.
+Choose **Add row** in the Sheets header to insert a row using SQLite defaults without scrolling to the end. **Show new row** opens the latest addition in the Row Editor, even if it falls outside the current filter. **Add row** is disabled when a required column has no usable default. SQLite checks constraints and triggers when you insert the row.
 
 For more than 100 matching rows, drag the scrollbar to jump directly to a distant row. Sheets renders the visible rows with a small buffer and caches up to five pages of 100 rows. It reloads older pages on demand and keeps the active cell and its draft even when you scroll away. Browser Find searches only the rows currently on the page. Use a Browse filter to search the entire table before opening Sheets.
 

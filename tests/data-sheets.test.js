@@ -1515,6 +1515,7 @@ test('switching tables or routes drops the new-row shortcut and a late lookup ca
 
 for (const { reason, tableName, readOnly, shadow } of [
   { reason: 'read-only connection', tableName: 'other_items', readOnly: true },
+  { reason: 'read-only connection with a required column', tableName: 'items', readOnly: true },
   { reason: 'shadow table', tableName: 'docs_content', shadow: true },
   { reason: 'required column without a default', tableName: 'items' },
 ]) {
@@ -1532,10 +1533,13 @@ for (const { reason, tableName, readOnly, shadow } of [
     const { main } = renderDataView(state);
     const add = sheetHeaderAction(main, 'insert-data-sheet-row');
     assert.match(add, /\sdisabled[\s=>]/);
-    assert.match(add, /aria-describedby="sheet-insert-reason"/);
-    assert.match(main, tableName === 'items'
-      ? /id="sheet-insert-reason"[^>]*>[^<]*\bname\b/i
-      : /id="sheet-insert-reason"[^>]*>[^<]*read-only/i);
+    if (readOnly || shadow) {
+      assert.match(add, /aria-describedby="sheet-insert-reason"/);
+      assert.match(main, /id="sheet-insert-reason"[^>]*>[^<]*read-only/i);
+    } else {
+      assert.equal(state.dataBrowser.table.defaultInsertRequiresValues, true);
+      assert.doesNotMatch(main, /sheet-insert-reason/);
+    }
     const count = requests.length;
     assert.equal(await store.insertDataSheetRow(), false);
     assert.equal(requests.slice(count).some(request => request.method === 'POST'), false);

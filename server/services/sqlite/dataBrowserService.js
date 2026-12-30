@@ -120,16 +120,16 @@ function assertDataTableWritable(tableDetail) {
 
 // Schema-only preflight for Sheets. SQLite still checks expressions, constraints
 // and triggers when the user requests the actual insert.
-function defaultInsertBlockedReason(table) {
-  if (table.isShadow) return "Shadow tables are read-only in Data.";
-  if (table.isVirtual) return "Sheets cannot add default rows to virtual tables.";
-  if (table.notSafelyUpdatable) return "Sheets needs a stable identifier for the new row.";
+function defaultInsertBlock(table) {
+  if (table.isShadow) return { reason: "Shadow tables are read-only in Data." };
+  if (table.isVirtual) return { reason: "Sheets cannot add default rows to virtual tables." };
+  if (table.notSafelyUpdatable) return { reason: "Sheets needs a stable identifier for the new row." };
 
   const identity = table.identityStrategy;
   if (identity.type === "rowid") {
     // Both the SELECT and RETURNING clauses use rowid AS __rowid__, *.
     const masked = table.columns.find(({ name }) => name.toLowerCase() === "rowid" || name === "__rowid__");
-    if (masked) return `Column "${masked.name}" hides the row identifier used by Sheets.`;
+    if (masked) return { reason: `Column "${masked.name}" hides the row identifier used by Sheets.` };
   }
 
   // An INTEGER PRIMARY KEY that aliases rowid has no separate primary index.
@@ -144,7 +144,7 @@ function defaultInsertBlockedReason(table) {
   if (!missing.length) return null;
   const names = missing.slice(0, 3).map(column => `"${column.name}"`).join(", ");
   const more = missing.length > 3 ? ` and ${missing.length - 3} more` : "";
-  return `A default row would leave ${names}${more} NULL. Sheets needs values for required and primary key columns.`;
+  return { reason: `Missing required values for ${names}${more}.`, requiresValues: true };
 }
 
 function normalizeNewColumnName(tableDetail, name, currentName) {
@@ -228,6 +228,7 @@ function getTableData(db, tableName, options = {}, onPage = null) {
     };
   });
 
+  const insertBlock = defaultInsertBlock(tableDetail);
   const page = {
     name: tableDetail.name,
     type: tableDetail.type,
@@ -235,7 +236,8 @@ function getTableData(db, tableName, options = {}, onPage = null) {
     isVirtual: Boolean(tableDetail.isVirtual),
     isShadow: Boolean(tableDetail.isShadow),
     readOnly: Boolean(tableDetail.isShadow),
-    defaultInsertBlockedReason: defaultInsertBlockedReason(tableDetail),
+    defaultInsertBlockedReason: insertBlock?.reason ?? null,
+    defaultInsertRequiresValues: Boolean(insertBlock?.requiresValues),
     rowCount: null,
     totalRowCount: null,
     limit,

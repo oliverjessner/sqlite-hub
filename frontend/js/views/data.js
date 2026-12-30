@@ -231,11 +231,11 @@ function renderBrowseActions(state, table) {
 function renderSheetRowActions(state) {
     const browser = state.dataBrowser;
     if (!browser.table) return '';
-    const { identity, busy, insertReason } = sheetRowActions(state);
+    const { identity, busy, insertDisabled, insertReason } = sheetRowActions(state);
     return `
       <div class="sheet-row-actions">
         <button class="standard-button" data-action="insert-data-sheet-row" type="button"
-                ${busy || insertReason ? 'disabled' : ''}
+                ${insertDisabled ? 'disabled' : ''}
                 ${insertReason ? 'aria-describedby="sheet-insert-reason"' : ''}>
           <span class="material-symbols-outlined" aria-hidden="true">add</span>
           ${browser.sheetInsertingRow ? 'Adding row…' : 'Add row'}

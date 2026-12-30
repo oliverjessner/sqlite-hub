@@ -7524,8 +7524,8 @@ export async function insertDataSheetRow() {
     const table = browser.table;
     const version = routeLoadVersion;
     const connectionId = state.connections.active?.id;
-    const { busy, insertReason } = sheetRowActions(state);
-    if (!table || !connectionId || busy || insertReason || !activeSheet(table, connectionId, version) ||
+    const { insertDisabled } = sheetRowActions(state);
+    if (!table || !connectionId || insertDisabled || !activeSheet(table, connectionId, version) ||
         hasPendingSheetEdit()) return false;
     stopSheetRequest();
     browser.editingCell = null;
