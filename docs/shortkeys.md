@@ -1,9 +1,3 @@
-# Meddia Tagging
-
-## tagging queue
-
-`shift + enter` triggers tagged & next
-
 # SQL Editor
 
 `shift + enter` triggers execute

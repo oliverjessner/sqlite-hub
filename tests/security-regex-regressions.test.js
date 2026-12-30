@@ -19,7 +19,7 @@ test("bearer token parsing handles long invalid input without a regular expressi
   assert.equal(readBearerToken(`Bearer${"x".repeat(200_000)}`), "");
 });
 
-test("media queries remove trailing semicolons without a regular expression", () => {
+test("SQL text cleanup removes trailing semicolons without a regular expression", () => {
   assert.equal(stripTrailingSemicolons("  SELECT 1;;;  "), "SELECT 1");
   assert.equal(
     stripTrailingSemicolons(`SELECT 1${";".repeat(200_000)}  `),

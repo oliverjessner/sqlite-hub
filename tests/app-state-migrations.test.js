@@ -154,7 +154,35 @@ test("a late JSON import failure rolls back settings and earlier connections but
   assert.equal(fs.readFileSync(json, "utf8"), invalid);
 });
 
-test("in-place migration preserves saved query runs and backfills media settings across restarts", t => {
+test("new registries start and reopen without media tables", t => {
+  const { open } = fixture(t);
+  const check = store => {
+    assert.deepEqual(store.db.prepare("SELECT name FROM sqlite_master WHERE name GLOB 'media_*'").all(), []);
+  };
+  open(check);
+  open(check);
+});
+
+test("existing column-based media settings remain untouched across restarts", t => {
+  const { state, open } = fixture(t);
+  seed(state, `
+    CREATE TABLE media_tagging_config (
+      database_key TEXT PRIMARY KEY, tag_table TEXT NOT NULL DEFAULT '', media_table TEXT NOT NULL DEFAULT '',
+      path_column TEXT NOT NULL DEFAULT '', tagged_column TEXT NOT NULL DEFAULT '', untagged_query TEXT NOT NULL DEFAULT '',
+      tagged_query TEXT NOT NULL DEFAULT '', mapping_table TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL
+    );
+    INSERT INTO media_tagging_config VALUES ('photos', 'tags', 'photos', 'path', 'done', '', '', 'links', '2025-01-03');
+  `);
+  const check = store => {
+    assert.deepEqual(store.db.prepare("SELECT * FROM media_tagging_config").raw().all(), [
+      ["photos", "tags", "photos", "path", "done", "", "", "links", "2025-01-03"],
+    ]);
+  };
+  open(check);
+  open(check);
+});
+
+test("in-place migration preserves saved query runs and leaves legacy JSON settings untouched", t => {
   const { state, open } = fixture(t);
   seed(state, `
     CREATE TABLE query_history (
@@ -175,16 +203,17 @@ test("in-place migration preserves saved query runs and backfills media settings
     CREATE TABLE media_tagging_config (database_key TEXT PRIMARY KEY, config_json TEXT NOT NULL, updated_at TEXT NOT NULL);
     INSERT INTO media_tagging_config VALUES ('photos', '{"mediaTable":"photos","tagTable":"tags"}', '2025-01-03');
   `);
+  const checkLegacySettings = store => {
+    assert.deepEqual(store.db.prepare("SELECT * FROM media_tagging_config").all(), [
+      { database_key: "photos", config_json: '{"mediaTable":"photos","tagTable":"tags"}', updated_at: "2025-01-03" },
+    ]);
+  };
   open(store => {
     const query = store.getQueryHistoryItemById(7, "photos");
     assert.equal(query.title, "Saved");
     assert.equal(query.isSaved, true);
     assert.equal(query.lastRun.executedBy, "user");
-    const { config, updatedAt } = store.getMediaTaggingConfig("photos");
-    assert.equal(config.mediaTable, "photos");
-    assert.equal(config.tagTable, "tags");
-    assert.equal(updatedAt, "2025-01-03");
-    store.setMediaTaggingConfig("photos", { ...config, tagTable: "labels" });
+    checkLegacySettings(store);
     const historyId = store.recordQueryExecution({
       databaseKey: "photos", rawSql: "SELECT 1", executedBy: "mcp", executedAt: "2025-01-04", status: "success",
     });
@@ -196,7 +225,7 @@ test("in-place migration preserves saved query runs and backfills media settings
     assert.ok(store.db.pragma("index_list(query_runs)").some(index => index.name === "idx_query_runs_activity"));
     const logs = store.listActivityLogs({ databaseKey: "photos", kind: "query" });
     assert.deepEqual(logs.items.map(item => item.occurredAt), ["2025-01-04", "2025-01-03"]);
-    assert.equal(store.getMediaTaggingConfig("photos").config.tagTable, "labels");
+    checkLegacySettings(store);
     assert.deepEqual(store.db.pragma("foreign_key_check"), []);
   });
 });

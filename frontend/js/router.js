@@ -106,11 +106,6 @@ export function parseHash(hash = window.location.hash) {
                     tableName: segments[1] ? decodeRouteValue(segments[1]) : null,
                 },
             };
-        case 'media-tagging':
-            if (segments[1] === 'queue') {
-                return { name: 'mediaTaggingQueue', path: '/media-tagging/queue', params: {} };
-            }
-            return { name: 'mediaTaggingSetup', path: '/media-tagging', params: {} };
         case 'settings':
             return { name: 'settings', path: '/settings', params: {} };
         case 'logs':

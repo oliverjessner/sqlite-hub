@@ -12,8 +12,6 @@ const ROUTE_TITLE_SEGMENTS = {
     editorResults: 'SQL Editor',
     charts: 'Charts',
     tableDesigner: 'Table Designer',
-    mediaTaggingSetup: 'Media Tagging',
-    mediaTaggingQueue: 'Tagging Queue',
     settings: 'Settings',
     logs: 'Logs',
     notFound: 'Not Found',

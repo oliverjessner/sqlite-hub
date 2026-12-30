@@ -480,11 +480,11 @@ test('Browse ignores a cancelled preview and never applies a review to a differe
 
 test('Browse applies the reviewed values only once for a targeted row outside the visible page', async t => {
   const { store, db, requests, setGate } = await fixture(t);
+  const { parseHash } = await import(moduleUrl('router.js'));
   const identity = store.getState().dataBrowser.table.rows[1].__identity;
   await store.setDataSearchColumn('name');
   await store.setDataSearchQuery('Alpha');
-  store.openDataRowByIdentity('items', identity);
-  await store.refreshCurrentRoute();
+  await store.setRoute(parseHash('#/data/items#2'));
   const { dataBrowser } = store.getState();
   assert.equal(dataBrowser.selectedRowIndex, null);
   assert.equal(dataBrowser.selectedRow.name, 'Beta');
@@ -1288,32 +1288,26 @@ test('a mismatch blocks same-name mode changes and refreshes, even if the linked
   assert.equal(store.getState().dataBrowser.table.name, 'items');
 });
 
-test('a late table list cannot overwrite a cached destination or bind old tables to a new database', async t => {
+test('a late table list cannot overwrite Discover or bind old tables to a new database', async t => {
   const { store, requests } = await fixture(t);
   const { parseHash } = await import(moduleUrl('router.js'));
   const fetchFixture = global.fetch;
   let gate = Promise.withResolvers();
   const respond = data => Response.json({ success: true, data });
-  let mediaLoads = 0;
   global.fetch = async (url, options) => {
-    if (url === '/api/media-tagging') {
-      mediaLoads++;
-      return respond({});
-    }
     if (url === '/api/data') await gate.promise;
     if (url === '/api/connections/select-active' || url === '/api/connections/active') {
       return respond({ id: 'other' });
     }
     return fetchFixture(url, options);
   };
-  await store.setRoute(parseHash('#/media-tagging'));
+  await store.setRoute(parseHash('#/discovery'));
   const before = requests.length;
   const loading = store.setRoute(parseHash('#/browse'));
-  await store.setRoute(parseHash('#/media-tagging'));
-  assert.equal(mediaLoads, 1);
+  await store.setRoute(parseHash('#/discovery'));
   gate.resolve();
   await loading;
-  assert.equal(store.getState().route.name, 'mediaTaggingSetup');
+  assert.equal(store.getState().route.name, 'discovery');
   assert.deepEqual(requests.slice(before).map(r => r.url), ['/api/data']);
 
   gate = Promise.withResolvers();

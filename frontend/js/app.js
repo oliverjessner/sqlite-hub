@@ -32,7 +32,7 @@ import {
 } from './components/queryChartRenderer.js';
 import { renderToasts } from './components/toast.js';
 import { renderTopNav } from './components/topNav.js';
-import { createRouter, dataConnectionMismatch, dataTablePath } from './router.js';
+import { createRouter, dataConnectionMismatch } from './router.js';
 import {
     analyzeTableData,
     cancelTableAnalysis,
@@ -50,7 +50,6 @@ import {
     clearConnectionTagFilters,
     closeModal,
     checkSettingsAppVersion,
-    dismissMediaTaggingIssue,
     dismissToast,
     executeCurrentQuery,
     duplicateCurrentDataTableAsTable,
@@ -85,7 +84,6 @@ import {
     openDataExportModal,
     openGenerateDataModal,
     openQueryExportModal,
-    openDataRowByIdentity,
     openEditConnectionModal,
     openCreateQueryChartModal,
     openCopyColumnModal,
@@ -99,15 +97,9 @@ import {
     resolveEditorTransaction,
     refreshLogs,
     refreshBackups,
-    refreshMediaTaggingPreview,
     removeConnection,
-    removeCurrentMediaTag,
-    resetMediaTaggingQueriesToDefault,
-    resetSkippedMediaTaggingItems,
     runQueryHistoryItem,
-    skipCurrentMediaTaggingItem,
     saveCurrentQueryChartDraft,
-    saveCurrentMediaTaggingConfig,
     selectDataRow,
     selectEditorRow,
     selectConnection,
@@ -158,8 +150,6 @@ import {
     setQueryExportSource,
     submitDeleteChartConfirmation,
     submitDeleteBackupConfirmation,
-    submitCreateMediaTaggingTagTable,
-    submitCreateMediaTaggingMappingTable,
     submitDeleteQueryHistoryConfirmation,
     submitDeleteSettingsApiTokenConfirmation,
     submitClearQueryHistoryConfirmation,
@@ -202,24 +192,18 @@ import {
     hasUnsavedTableDrafts,
     toggleChartsResultsPanel,
     toggleChartsSqlPanel,
-    setMediaTaggingWorkflowMediaDetailsVisible,
-    setMediaTaggingWorkflowMediaRotationDegrees,
     queueTableDesignerImport,
     showToast,
     storeCopyColumnPreferences,
     submitCreateConnection,
-    createCurrentMediaTag,
     submitDeleteRowConfirmation,
     submitEditConnection,
     submitImportSql,
     submitOpenConnection,
     subscribe,
-    toggleCurrentMediaTagSelection,
     toggleConnectionTagFilter,
     toggleQueryHistorySavedState,
     addEditConnectionTag,
-    updateCurrentMediaTaggingField,
-    updateCurrentMediaTaggingTagFormField,
     updateCopyColumnModalFormatField,
     updateCurrentQueryChartDraftConfigField,
     updateCurrentQueryChartDraftField,
@@ -233,7 +217,6 @@ import {
     updateEditConnectionTagQuery,
     removeEditConnectionTag,
     addCurrentTableDesignerColumn,
-    applyCurrentMediaTaggingSelection,
     removeCurrentTableDesignerColumn,
 } from './store.js';
 import { renderChartsDetail, renderChartsView } from './views/charts.js';
@@ -243,7 +226,6 @@ import { browsePagination, buildDataSidebarSignature, renderDataRowEditorPanel, 
 import { describeTableCount } from './components/tableScope.js';
 import { renderEditorView } from './views/editor.js';
 import { renderLogsView, renderLogTable } from './views/logs.js';
-import { renderMediaTaggingView } from './views/mediaTagging.js';
 import { renderOverviewView } from './views/overview.js';
 import { renderSettingsView } from './views/settings.js';
 import { renderStructureView } from './views/structure.js';
@@ -325,7 +307,6 @@ let lastRenderedLockedRoute = false;
 let pendingNewTableDesignerAutofocus = false;
 let pendingQueryEditorFocus = false;
 let editorSelectionBeforeHistory = null;
-let pendingMediaTaggingTagSearchFocus = false;
 
 const TABLE_DESIGNER_IMPORT_FORMATS = {
     csv: {
@@ -398,137 +379,6 @@ function syncQueryEditorScroll(textarea) {
     if (gutterNode instanceof HTMLElement) {
         gutterNode.style.transform = `translateY(${-textarea.scrollTop}px)`;
     }
-}
-
-function syncMediaTagSelectionUi(input, checked) {
-    if (!(input instanceof HTMLInputElement)) {
-        return;
-    }
-
-    const tagOption = input.closest('.media-tagging-tag-option');
-    input.checked = Boolean(checked);
-    tagOption?.classList.toggle('is-selected', Boolean(checked));
-    syncMediaTaggingApplyButtonUi(input);
-}
-
-function syncMediaTaggingApplyButtonUi(node) {
-    if (!(node instanceof HTMLElement)) {
-        return false;
-    }
-
-    const tagPanel = node.closest('.media-tagging-tag-panel');
-
-    if (!(tagPanel instanceof HTMLElement)) {
-        return false;
-    }
-
-    const applyButton = tagPanel.querySelector('[data-action="apply-media-tagging"]');
-
-    if (!(applyButton instanceof HTMLButtonElement)) {
-        return false;
-    }
-
-    const selectedCount = tagPanel.querySelectorAll('.media-tagging-tag-option__checkbox:checked').length;
-    const canApply = applyButton.dataset.canApply === 'true';
-    applyButton.textContent = `${selectedCount} tagged & next`;
-    applyButton.disabled = !canApply || selectedCount < 1;
-    return true;
-}
-
-function syncMediaTaggingCurrentMediaUi(button, detailsVisible) {
-    if (!(button instanceof HTMLButtonElement)) {
-        return false;
-    }
-
-    const preview = button.closest('.media-tagging-preview');
-
-    if (!(preview instanceof HTMLElement)) {
-        return false;
-    }
-
-    const nextVisible = Boolean(detailsVisible);
-    const expandedLabel = button.dataset.expandedLabel || 'Hide Viewer';
-    const collapsedLabel = button.dataset.collapsedLabel || 'Show Viewer';
-    preview.classList.toggle('media-tagging-preview--meta-hidden', !nextVisible);
-    button.classList.toggle('is-active', !nextVisible);
-    button.dataset.nextValue = nextVisible ? 'false' : 'true';
-    button.setAttribute('aria-expanded', nextVisible ? 'true' : 'false');
-    button.setAttribute('aria-pressed', nextVisible ? 'false' : 'true');
-
-    const icon = document.createElement('span');
-
-    icon.className = 'material-symbols-outlined';
-    icon.textContent = nextVisible ? 'visibility_off' : 'visibility';
-    button.replaceChildren(icon, document.createTextNode(` ${nextVisible ? expandedLabel : collapsedLabel}`));
-
-    return true;
-}
-
-function normalizeMediaTaggingRotationDegrees(value) {
-    const numericValue = Number(value);
-
-    if (!Number.isFinite(numericValue)) {
-        return 0;
-    }
-
-    return (((Math.round(numericValue / 90) * 90) % 360) + 360) % 360;
-}
-
-function syncMediaTaggingMediaRotationUi(node, rotationDegrees) {
-    if (!(node instanceof HTMLElement)) {
-        return false;
-    }
-
-    const preview = node.closest('.media-tagging-preview');
-    const target = preview?.querySelector('[data-media-tagging-rotation-target]');
-
-    if (!(preview instanceof HTMLElement) || !(target instanceof HTMLElement)) {
-        return false;
-    }
-
-    const normalizedRotation = normalizeMediaTaggingRotationDegrees(rotationDegrees);
-
-    target.style.setProperty('--media-tagging-preview-rotation', `${normalizedRotation}deg`);
-    target.dataset.rotationDegrees = String(normalizedRotation);
-    target.classList.toggle('is-rotated-quarter', normalizedRotation === 90 || normalizedRotation === 270);
-
-    const resetButton = preview.querySelector(
-        '[data-action="rotate-media-tagging-current-media"][data-rotation-command="reset"]',
-    );
-
-    if (resetButton instanceof HTMLButtonElement) {
-        resetButton.disabled = normalizedRotation === 0;
-    }
-
-    return true;
-}
-
-function syncMediaTaggingTagSearchUi(input) {
-    if (!(input instanceof HTMLInputElement)) {
-        return false;
-    }
-
-    const tagPanel = input.closest('.media-tagging-tag-panel');
-
-    if (!(tagPanel instanceof HTMLElement)) {
-        return false;
-    }
-
-    const normalizedQuery = input.value.trim().toLowerCase();
-    const tagOptions = tagPanel.querySelectorAll('.media-tagging-tag-option');
-
-    for (const tagOption of tagOptions) {
-        if (!(tagOption instanceof HTMLElement)) {
-            continue;
-        }
-
-        const searchText = String(tagOption.dataset.tagSearchText ?? '')
-            .trim()
-            .toLowerCase();
-        tagOption.hidden = Boolean(normalizedQuery) && !searchText.includes(normalizedQuery);
-    }
-
-    return true;
 }
 
 function syncTableDesignerReferenceColumnOptions(sourceNode, state) {
@@ -1335,10 +1185,6 @@ function resolveView(state) {
             return renderTableDesignerView(state);
         case 'tableAdvisor':
             return renderTableAdvisorView(state);
-        case 'mediaTaggingSetup':
-            return renderMediaTaggingView(state, { subView: 'setup' });
-        case 'mediaTaggingQueue':
-            return renderMediaTaggingView(state, { subView: 'queue' });
         case 'settings':
             return renderSettingsView(state);
         case 'logs':
@@ -1520,26 +1366,10 @@ function restoreEditorFocusAfterHistory() {
     editorSelectionBeforeHistory = null;
 }
 
-function focusMediaTaggingTagSearchInput() {
-    const input = document.querySelector('[data-bind="media-tagging-tag-search"]');
-
-    if (!(input instanceof HTMLInputElement)) {
-        return false;
-    }
-
-    input.focus({ preventScroll: true });
-    input.setSelectionRange(input.value.length, input.value.length);
-    return true;
-}
-
 function restoreWorkspaceFocus(state, focusedInput) {
     if (pendingQueryEditorFocus && (state.route.name === 'editor' || state.route.name === 'editorResults')) {
         if (focusQueryEditorInput()) {
             pendingQueryEditorFocus = false;
-        }
-    } else if (pendingMediaTaggingTagSearchFocus && state.route.name === 'mediaTaggingQueue') {
-        if (focusMediaTaggingTagSearchInput()) {
-            pendingMediaTaggingTagSearchFocus = false;
         }
     } else if (
         pendingNewTableDesignerAutofocus &&
@@ -1589,17 +1419,6 @@ function updateSidebar(markup) {
         const activeToggle = nav.querySelector('.sidebar-group-row .sidebar-link.is-active + button');
         if (activeToggle) toggleSidebarGroup(activeToggle, true);
     }
-}
-
-async function applyMediaTaggingAndFocusSearch() {
-    pendingMediaTaggingTagSearchFocus = true;
-    const result = await applyCurrentMediaTaggingSelection();
-
-    if (!result) {
-        pendingMediaTaggingTagSearchFocus = false;
-    }
-
-    return result;
 }
 
 function normalizeTableDesignerImportFormat(value) {
@@ -1690,7 +1509,6 @@ function renderApp(state, change) {
         'structure',
         'tableDesigner',
         'tableAdvisor',
-        'mediaTaggingQueue',
     ].includes(state.route.name);
     const panelOpen = Boolean(panel);
     const topNavChanged = topNavMarkup !== lastRenderedTopNavMarkup;
@@ -2925,26 +2743,6 @@ async function handleAction(actionNode) {
         case 'backup-safety-cancel':
             await submitBackupSafetyChoice('cancel');
             return;
-        case 'copy-media-tags': {
-            const tags = getState().mediaTagging.tags ?? [];
-            const formattedTags = tags
-                .map(tag => `${String(tag.label ?? '').trim()}${tag.isParentTag ? ' (parent)' : ''}`)
-                .filter(Boolean)
-                .join(', ');
-
-            if (!formattedTags) {
-                showToast('No tags available to copy.', 'alert');
-                return;
-            }
-
-            try {
-                await navigator.clipboard.writeText(formattedTags);
-                showToast('Tags copied.', 'success');
-            } catch (error) {
-                showToast('Tags could not be copied.', 'alert');
-            }
-            return;
-        }
         case 'open-overview-in-finder':
             await openOverviewInFinder();
             return;
@@ -3309,79 +3107,6 @@ async function handleAction(actionNode) {
                 actionNode.dataset.nextValue ? actionNode.dataset.nextValue === 'true' : undefined,
             );
             return;
-        case 'refresh-media-tagging-preview':
-            await refreshMediaTaggingPreview();
-            return;
-        case 'dismiss-media-tagging-issue':
-            dismissMediaTaggingIssue(actionNode.dataset.issueKey);
-            return;
-        case 'reset-media-tagging-queries':
-            await resetMediaTaggingQueriesToDefault();
-            return;
-        case 'save-media-tagging':
-            await saveCurrentMediaTaggingConfig();
-            return;
-        case 'create-media-tag':
-            await createCurrentMediaTag();
-            // Refocus the name field after creating a tag
-            const nameInput = document.querySelector('[data-bind="media-tagging-tag-form-field"][data-field="name"]');
-            if (nameInput instanceof HTMLInputElement) {
-                nameInput.focus();
-            }
-            return;
-        case 'remove-media-tag':
-            await removeCurrentMediaTag(actionNode.dataset.tagKey);
-            return;
-        case 'skip-media-tagging-item':
-            await skipCurrentMediaTaggingItem();
-            return;
-        case 'reset-skipped-media-tagging':
-            await resetSkippedMediaTaggingItems();
-            return;
-        case 'apply-media-tagging':
-            await applyMediaTaggingAndFocusSearch();
-            return;
-        case 'toggle-media-tagging-current-media':
-            if (actionNode instanceof HTMLButtonElement) {
-                const nextValue = actionNode.dataset.nextValue !== 'false';
-                syncMediaTaggingCurrentMediaUi(actionNode, nextValue);
-                setMediaTaggingWorkflowMediaDetailsVisible(nextValue, { notify: false });
-            }
-            return;
-        case 'rotate-media-tagging-current-media': {
-            const currentRotation = getState().mediaTagging.workflowMediaRotationDegrees ?? 0;
-            const command = actionNode.dataset.rotationCommand;
-            const nextRotation =
-                command === 'left' ? currentRotation - 90 : command === 'right' ? currentRotation + 90 : 0;
-
-            syncMediaTaggingMediaRotationUi(actionNode, nextRotation);
-            setMediaTaggingWorkflowMediaRotationDegrees(nextRotation, { notify: false });
-            return;
-        }
-        case 'open-media-tagging-current-in-data': {
-            const currentState = getState();
-            const mediaTableName = currentState.mediaTagging.draft?.mediaTable ?? '';
-            const identity = currentState.mediaTagging.workflow?.currentItem?.identity ?? null;
-
-            if (!openDataRowByIdentity(mediaTableName, identity)) {
-                showToast('The current media row could not be opened in Tables.', 'alert');
-                return;
-            }
-
-            router.navigate(dataTablePath('browse', mediaTableName, currentState.connections.active?.id));
-            return;
-        }
-        case 'open-media-tagging-current-in-structure': {
-            const mediaTableName = String(getState().mediaTagging.draft?.mediaTable ?? '').trim();
-
-            if (!mediaTableName) {
-                showToast('The current media table could not be opened in Structure.', 'alert');
-                return;
-            }
-
-            router.navigate(`/structure/${encodeURIComponent(mediaTableName)}`);
-            return;
-        }
         case 'import-table-designer-data': {
             const fileInput = document.querySelector('[data-bind="table-designer-import-file"]');
 
@@ -3495,19 +3220,6 @@ async function handleAction(actionNode) {
             return;
         default:
     }
-}
-
-function isMediaTaggingMenuActive(routeName) {
-    return routeName === 'mediaTaggingSetup' || routeName === 'mediaTaggingQueue';
-}
-
-function canApplyMediaTaggingShortcut(state) {
-    return (
-        isMediaTaggingMenuActive(state.route.name) &&
-        Boolean(state.mediaTagging.workflow?.currentItem) &&
-        !state.mediaTagging.applying &&
-        (state.mediaTagging.selectedTagKeys?.length ?? 0) > 0
-    );
 }
 
 function isEditableShortcutTarget(target) {
@@ -3752,39 +3464,6 @@ document.addEventListener('keydown', event => {
         return;
     }
 
-    // Handle Enter key in tag form fields to trigger create tag
-    if (
-        event.key === 'Enter' &&
-        !event.shiftKey &&
-        !event.altKey &&
-        !event.ctrlKey &&
-        !event.metaKey &&
-        !event.defaultPrevented &&
-        target instanceof HTMLElement &&
-        target.dataset.bind === 'media-tagging-tag-form-field'
-    ) {
-        event.preventDefault();
-        const createButton = document.querySelector('[data-action="create-media-tag"]');
-        if (createButton && !(createButton instanceof HTMLButtonElement && createButton.disabled)) {
-            createButton?.click();
-        }
-        return;
-    }
-
-    if (
-        (event.key === 'Enter' || event.code === 'Enter' || event.code === 'NumpadEnter') &&
-        event.shiftKey &&
-        !event.altKey &&
-        !event.ctrlKey &&
-        !event.metaKey &&
-        !event.defaultPrevented &&
-        canApplyMediaTaggingShortcut(state)
-    ) {
-        event.preventDefault();
-        void applyMediaTaggingAndFocusSearch();
-        return;
-    }
-
     if (
         event.key === 'Enter' &&
         event.shiftKey &&
@@ -3998,11 +3677,6 @@ document.addEventListener('input', event => {
         return;
     }
 
-    if (bindNode.dataset.bind === 'media-tagging-tag-search') {
-        syncMediaTaggingTagSearchUi(bindNode);
-        return;
-    }
-
     if (bindNode.dataset.bind === 'table-designer-check-editor-field') {
         const field = bindNode.dataset.field;
         const value = bindNode instanceof HTMLInputElement || bindNode instanceof HTMLTextAreaElement ? bindNode.value : '';
@@ -4047,34 +3721,6 @@ document.addEventListener('input', event => {
             renderApp(getState());
         }
 
-        return;
-    }
-
-    if (bindNode.dataset.bind === 'media-tagging-field') {
-        if (bindNode instanceof HTMLInputElement && bindNode.type === 'checkbox') {
-            return;
-        }
-
-        // Skip select elements - they're handled in the change event with preview refresh
-        if (bindNode instanceof HTMLSelectElement) {
-            return;
-        }
-
-        if (bindNode instanceof HTMLTextAreaElement && bindNode.dataset.sqlHighlight === 'true') {
-            syncQueryEditorHighlight(bindNode);
-            syncQueryEditorScroll(bindNode);
-        }
-
-        updateCurrentMediaTaggingField(bindNode.dataset.field, bindNode.value);
-        return;
-    }
-
-    if (bindNode.dataset.bind === 'media-tagging-tag-form-field') {
-        if (bindNode instanceof HTMLInputElement && bindNode.type === 'checkbox') {
-            return;
-        }
-
-        updateCurrentMediaTaggingTagFormField(bindNode.dataset.field, bindNode.value);
         return;
     }
 
@@ -4164,27 +3810,6 @@ document.addEventListener('change', event => {
     if (bindNode.dataset.bind === 'connection-tag-filter') {
         const nextValue = bindNode instanceof HTMLInputElement && bindNode.type === 'checkbox' ? bindNode.checked : false;
         toggleConnectionTagFilter(bindNode.dataset.tagId, nextValue);
-        return;
-    }
-
-    if (bindNode.dataset.bind === 'media-tagging-field') {
-        updateCurrentMediaTaggingField(bindNode.dataset.field, bindNode.value);
-        void refreshMediaTaggingPreview();
-        return;
-    }
-
-    if (bindNode.dataset.bind === 'media-tagging-tag-form-field') {
-        const nextValue =
-            bindNode instanceof HTMLInputElement && bindNode.type === 'checkbox' ? bindNode.checked : bindNode.value;
-        updateCurrentMediaTaggingTagFormField(bindNode.dataset.field, nextValue);
-        return;
-    }
-
-    if (bindNode.dataset.bind === 'media-tagging-tag-selection') {
-        const nextValue =
-            bindNode instanceof HTMLInputElement && bindNode.type === 'checkbox' ? bindNode.checked : false;
-        toggleCurrentMediaTagSelection(bindNode.dataset.tagKey, nextValue, { notify: false });
-        syncMediaTagSelectionUi(bindNode, nextValue);
         return;
     }
 
@@ -4414,12 +4039,6 @@ document.addEventListener('submit', async event => {
             return;
         case 'generate-data':
             await submitGenerateDataRows();
-            return;
-        case 'create-media-tagging-tag-table':
-            await submitCreateMediaTaggingTagTable();
-            return;
-        case 'create-media-tagging-mapping-table':
-            await submitCreateMediaTaggingMappingTable();
             return;
         case 'copy-column':
             await submitCopyColumnModal(formData);

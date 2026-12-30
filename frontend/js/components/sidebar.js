@@ -44,25 +44,12 @@ const sidebarItems = [
             { label: 'DISCOVER', href: '#/discovery', key: 'discovery' },
         ],
     },
-    {
-        label: 'MEDIA_TAGGING',
-        key: 'mediaTagging',
-        icon: 'sell',
-        children: [
-            { label: 'SETUP', href: '#/media-tagging', key: 'mediaTaggingSetup' },
-            { label: 'TAGGING_QUEUE', href: '#/media-tagging/queue', key: 'mediaTaggingQueue' },
-        ],
-    },
     { label: 'Settings', href: '#/settings', key: 'settings', icon: 'settings' },
 ];
 
 function getActiveSidebarKey(routeName) {
     if (routeName === 'editorResults') {
         return 'editor';
-    }
-
-    if (routeName === 'mediaTaggingSetup' || routeName === 'mediaTaggingQueue') {
-        return 'mediaTagging';
     }
 
     if (routeName === 'structure' || routeName === 'tableAdvisor' || routeName === 'tableDesigner') {

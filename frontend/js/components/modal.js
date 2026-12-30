@@ -20,14 +20,6 @@ import {
     isWidePieChartResult,
     QUERY_CHART_TYPES,
 } from '../lib/queryCharts.js';
-import {
-    hasDefaultMediaTaggingTagTable,
-    hasDefaultMediaTaggingMappingTable,
-    MEDIA_TAGGING_DEFAULT_MAPPING_TABLE,
-    MEDIA_TAGGING_DEFAULT_MAPPING_TABLE_SQL,
-    MEDIA_TAGGING_DEFAULT_TAG_TABLE,
-    MEDIA_TAGGING_DEFAULT_TAG_TABLE_SQL,
-} from '../lib/mediaTaggingDefaults.js';
 import { SYNTHETIC_GENERATOR_TYPES, getSyntheticGeneratorLabel } from '../utils/syntheticData.js';
 import {
     MAX_CONNECTION_TAG_NAME_LENGTH,
@@ -64,9 +56,9 @@ function renderCheckboxField({ label, name, checked = false, text }) {
   `;
 }
 
-function renderSqlPreviewField(value, minHeightClass = 'sql-highlight-shell--tall') {
+function renderSqlPreviewField(value) {
     return `
-    <div class="sql-highlight-shell ${minHeightClass}">
+    <div class="sql-highlight-shell">
       <div class="query-editor-layer sql-highlight-layer">
         <div
           aria-hidden="true"
@@ -1357,7 +1349,7 @@ function renderRowUpdatePreviewDetails(preview) {
       ${warningsMarkup}
       <div class="space-y-2">
         <div class="text-[10px] font-mono uppercase tracking-[0.18em] text-on-surface-variant/55">SQL Preview</div>
-        ${renderSqlPreviewField(preview.sql ?? '', 'sql-highlight-shell--compact')}
+        ${renderSqlPreviewField(preview.sql ?? '')}
       </div>
       <div class="space-y-2">
         <div class="text-[10px] font-mono uppercase tracking-[0.18em] text-on-surface-variant/55">Changed Values</div>
@@ -2159,137 +2151,6 @@ export function renderCopyColumnModal(modal, state) {
   `;
 }
 
-function renderCreateMediaTaggingMappingTableForm(modal, state) {
-    const mappingExists = hasDefaultMediaTaggingMappingTable(state.mediaTagging.schemaTables ?? []);
-    const readOnly = Boolean(state.mediaTagging.connection?.readOnly);
-    const templateWarning = state.mediaTagging.mappingSelection?.defaultSqlWarning;
-
-    return `
-    <form class="space-y-5" data-form="create-media-tagging-mapping-table">
-      <div class="space-y-3">
-        <div class="text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">
-          Mapping Table
-        </div>
-        <div class="border border-outline-variant/10 bg-surface-container-lowest px-4 py-3 font-mono text-sm text-on-surface">
-          ${escapeHtml(MEDIA_TAGGING_DEFAULT_MAPPING_TABLE)}
-        </div>
-      </div>
-      <div class="space-y-3">
-        <div class="text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">
-          Status
-        </div>
-        <div class="border border-outline-variant/10 bg-surface-container-lowest px-4 py-3 text-sm text-on-surface">
-          ${
-              mappingExists
-                  ? `${escapeHtml(MEDIA_TAGGING_DEFAULT_MAPPING_TABLE)} already exists in the active database.`
-                  : `${escapeHtml(MEDIA_TAGGING_DEFAULT_MAPPING_TABLE)} does not exist yet.`
-          }
-          ${templateWarning ? `<p class="mt-2" id="media-mapping-warning">${escapeHtml(templateWarning)}</p>` : ''}
-          ${
-              readOnly && !mappingExists
-                  ? `<div class="mt-2 text-on-surface-variant/60">The active connection is read-only, so the table cannot be created here.</div>`
-                  : ''
-          }
-        </div>
-      </div>
-      <div class="space-y-3">
-        <div class="text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">
-          SQL
-        </div>
-        ${renderSqlPreviewField(MEDIA_TAGGING_DEFAULT_MAPPING_TABLE_SQL)}
-      </div>
-      ${renderError(modal.error)}
-      <div class="flex items-center justify-between gap-3 pt-2">
-        <button
-          class="standard-button"
-          data-action="close-modal"
-          type="button"
-        >
-          Close
-        </button>
-        ${
-            !mappingExists
-                ? `
-                <button
-                  class="standard-button"
-                  type="submit"
-                  ${readOnly || templateWarning ? 'disabled' : ''}
-                  ${templateWarning ? 'aria-describedby="media-mapping-warning"' : ''}
-                >
-                  ${modal.submitting ? 'Creating...' : 'Create Table'}
-                </button>
-              `
-                : ''
-        }
-      </div>
-    </form>
-  `;
-}
-
-function renderCreateMediaTaggingTagTableForm(modal, state) {
-    const tagTableExists = hasDefaultMediaTaggingTagTable(state.mediaTagging.schemaTables ?? []);
-    const readOnly = Boolean(state.mediaTagging.connection?.readOnly);
-
-    return `
-    <form class="space-y-5" data-form="create-media-tagging-tag-table">
-      <div class="space-y-3">
-        <div class="text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">
-          Tag Table
-        </div>
-        <div class="border border-outline-variant/10 bg-surface-container-lowest px-4 py-3 font-mono text-sm text-on-surface">
-          ${escapeHtml(MEDIA_TAGGING_DEFAULT_TAG_TABLE)}
-        </div>
-      </div>
-      <div class="space-y-3">
-        <div class="text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">
-          Status
-        </div>
-        <div class="border border-outline-variant/10 bg-surface-container-lowest px-4 py-3 text-sm text-on-surface">
-          ${
-              tagTableExists
-                  ? `${escapeHtml(MEDIA_TAGGING_DEFAULT_TAG_TABLE)} already exists in the active database.`
-                  : `${escapeHtml(MEDIA_TAGGING_DEFAULT_TAG_TABLE)} does not exist yet.`
-          }
-          ${
-              readOnly && !tagTableExists
-                  ? `<div class="mt-2 text-on-surface-variant/60">The active connection is read-only, so the table cannot be created here.</div>`
-                  : ''
-          }
-        </div>
-      </div>
-      <div class="space-y-3">
-        <div class="text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">
-          SQL
-        </div>
-        ${renderSqlPreviewField(MEDIA_TAGGING_DEFAULT_TAG_TABLE_SQL)}
-      </div>
-      ${renderError(modal.error)}
-      <div class="flex items-center justify-between gap-3 pt-2">
-        <button
-          class="standard-button"
-          data-action="close-modal"
-          type="button"
-        >
-          Close
-        </button>
-        ${
-            !tagTableExists
-                ? `
-                <button
-                  class="standard-button"
-                  type="submit"
-                  ${readOnly ? 'disabled' : ''}
-                >
-                  ${modal.submitting ? 'Creating...' : 'Create Table'}
-                </button>
-              `
-                : ''
-        }
-      </div>
-    </form>
-  `;
-}
-
 export function renderModal(state) {
     const modal = state.modal;
 
@@ -2424,16 +2285,6 @@ export function renderModal(state) {
             eyebrow: 'Results // Copy or export column values',
             title: isMarkdownTodoCopyColumnMode(modal.copyMode) ? 'Export Markdown Todo' : 'Copy column',
             body: renderCopyColumnModal(modal, state),
-        },
-        'create-media-tagging-tag-table': {
-            eyebrow: 'Media Tagging // Create default tag table',
-            title: 'Create Tag Table',
-            body: modal.kind === 'create-media-tagging-tag-table' ? renderCreateMediaTaggingTagTableForm(modal, state) : '',
-        },
-        'create-media-tagging-mapping-table': {
-            eyebrow: 'Media Tagging // Create default join table',
-            title: 'Create Mapping Table',
-            body: modal.kind === 'create-media-tagging-mapping-table' ? renderCreateMediaTaggingMappingTableForm(modal, state) : '',
         },
     };
 

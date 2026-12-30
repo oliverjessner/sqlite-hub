@@ -14,10 +14,8 @@ const DEFAULT_VIEWPORT = {
   height: 1280,
 };
 const DEFAULT_DATABASE_LABEL = "trump live interviews";
-const MEDIA_TAGGING_DATABASE_LABEL = "Unit-00";
 const TARGET_QUERY_HISTORY_TITLE = "TOP10 Loser and Winner EOD, T1, T3, T5";
 const QUERY_HISTORY_TABS_TO_SEARCH = ["recent", "saved", "unsaved"];
-const MEDIA_TAGGING_SCENARIOS = new Set(["media_tagging_setup", "media_tagging_queue"]);
 
 const MENU_SCENARIOS = [
   {
@@ -67,8 +65,6 @@ const MENU_SCENARIOS = [
     ],
   },
   { slug: "table_designer", path: "/table-designer", drawers: [] },
-  { slug: "media_tagging_setup", path: "/media-tagging", drawers: [] },
-  { slug: "media_tagging_queue", path: "/media-tagging/queue", drawers: [] },
   {
     slug: "backups",
     path: "/backups",
@@ -972,10 +968,6 @@ function modalExtraName(descriptor) {
   return `${slugify(raw)}_modal`;
 }
 
-function databaseLabelForScenario(scenario) {
-  return MEDIA_TAGGING_SCENARIOS.has(scenario.slug) ? MEDIA_TAGGING_DATABASE_LABEL : DEFAULT_DATABASE_LABEL;
-}
-
 class ScreenshotWriter {
   constructor(outDir) {
     this.outDir = outDir;
@@ -1342,7 +1334,7 @@ async function runScreenshots(options) {
       width: options.width,
       height: options.height,
     });
-    let activeDatabaseLabel = "";
+    let databaseSelected = false;
 
     for (const scenario of MENU_SCENARIOS) {
       try {
@@ -1350,12 +1342,10 @@ async function runScreenshots(options) {
           log.written.push(...await runConnectionsFixture(options));
           continue;
         }
-        const requiredDatabaseLabel = databaseLabelForScenario(scenario);
-
-        if (activeDatabaseLabel !== requiredDatabaseLabel) {
-          const connection = await selectDatabaseByLabel(options.baseUrl, requiredDatabaseLabel);
-          activeDatabaseLabel = requiredDatabaseLabel;
-          console.log(`database ${connection?.label || requiredDatabaseLabel}`);
+        if (!databaseSelected) {
+          const connection = await selectDatabaseByLabel(options.baseUrl, DEFAULT_DATABASE_LABEL);
+          databaseSelected = true;
+          console.log(`database ${connection?.label || DEFAULT_DATABASE_LABEL}`);
         }
 
         await navigateTo(page, options.baseUrl, scenario.path);

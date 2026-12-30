@@ -8,7 +8,6 @@ const { BrowseJobs } = require("../services/sqlite/browseJobs");
 const { DataBrowserService } = require("../services/sqlite/dataBrowserService");
 const { DatabaseDiscoveryService } = require("../services/sqlite/databaseDiscoveryService");
 const { ImportService } = require("../services/sqlite/importService");
-const { MediaTaggingService } = require("../services/sqlite/mediaTaggingService");
 const { OverviewService } = require("../services/sqlite/overviewService");
 const { QueryWorker } = require("../services/sqlite/queryWorker");
 const { TableAdvisorJobs } = require("../services/sqlite/tableAdvisorJobs");
@@ -37,7 +36,6 @@ function createServices({ appStateStore, connectionManager }) {
     dataBrowserService: new DataBrowserService({ connectionManager }),
     exportService: queryWorker,
     importService: new ImportService({ connectionManager }),
-    mediaTaggingService: new MediaTaggingService({ connectionManager, appStateStore }),
     nativeFileDialogService: new NativeFileDialogService(),
     overviewService,
     tableAdvisorJobs,
