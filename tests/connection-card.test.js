@@ -33,7 +33,7 @@ test("connection cards show size and read-only access once without redundant met
   const readOnlyMarkup = renderConnectionCard(createConnection({ readOnly: true }), "conn_one");
   const readWriteMarkup = renderConnectionCard(createConnection({ readOnly: false }), "conn_one");
 
-  assert.deepEqual(readOnlyMarkup.replace(/<[^>]+>/g, "").match(/read[ _-]only/gi), ["Read only"]);
+  assert.deepEqual(readOnlyMarkup.match(/\bread[ _-]only\b/gi), ["Read only"]);
   assert.match(readOnlyMarkup, /connection-card__read-only"><span[^>]*>lock<\/span> Read only/);
   assert.doesNotMatch(readWriteMarkup, /Read only|>lock<|Read \/ Write|connection-user-tags/);
   for (const html of [readOnlyMarkup, readWriteMarkup]) {
@@ -97,7 +97,10 @@ test("names, tags, paths and IDs are escaped in text, controls and descriptions"
     path: '/dir/<script>/"file".sqlite',
     tags: [{ name: "<b>hello</b>" }],
   }));
-  assert.doesNotMatch(html, /<img>|<script>|<b>|" autofocus="/);
+  for (const raw of ["<img>", "<script>", "<b>", '" autofocus="']) {
+    assert.equal(html.includes(raw), false, raw);
+  }
+  assert.ok(html.includes('data-connection-id="a&quot; autofocus=&quot;true"'));
   assert.match(html, /aria-label="Actions for A &amp; &lt;img&gt;"/);
   assert.match(html, /&lt;script&gt;\/<span>&quot;file&quot;\.sqlite/);
   assert.match(html, /&lt;b&gt;hello&lt;\/b&gt;/);

@@ -164,14 +164,23 @@ function connectionCardTests(createBrowserSession, waitForNotesOverview) {
     const inactive = page.locator(".connection-card:not(.is-active)");
     try {
       const name = inactive.locator(".connection-card__name");
+      await name.waitFor();
+      // Loading the symbol font can reflow the toolbar above the grid.
+      await page.evaluate(() => document.fonts.ready);
       await name.hover();
-      const { x, y, height } = await name.boundingBox();
-      await page.mouse.move(x + 2, y + height / 2);
+      const { left, right, y } = await name.evaluate(heading => {
+        const range = document.createRange();
+        range.setStart(heading.firstChild, 0);
+        range.setEnd(heading.firstChild, 5);
+        const bounds = range.getBoundingClientRect();
+        return { left: bounds.left, right: bounds.right, y: bounds.top + bounds.height / 2 };
+      });
+      await page.mouse.move(left + 1, y);
       await page.mouse.down();
-      await page.mouse.move(x + 42, y + height / 2, { steps: 6 });
+      await page.mouse.move(right - 1, y, { steps: 6 });
       await page.mouse.up();
       const selected = await page.evaluate(() => window.getSelection().toString());
-      assert.ok(selected.length > 1 && other.label.includes(selected), selected);
+      assert.equal(selected, other.label.slice(0, 5));
       assert.deepEqual(requests, []);
       await page.evaluate(() => window.getSelection().removeAllRanges());
       await inactive.locator(".connection-card__icon").dblclick();
