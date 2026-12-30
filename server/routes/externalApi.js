@@ -182,33 +182,6 @@ function buildExternalApiAccessDescriptor(req) {
     };
   }
 
-  if (collection === "documents") {
-    if (!itemName) {
-      return {
-        action: "api.documents.list",
-        databaseKey,
-        targetType: "database",
-        targetName: databaseKey,
-      };
-    }
-
-    if (subAction === "export") {
-      return {
-        action: "api.document.export",
-        databaseKey,
-        targetType: "document",
-        targetName: itemName,
-      };
-    }
-
-    return {
-      action: "api.document.get",
-      databaseKey,
-      targetType: "document",
-      targetName: itemName,
-    };
-  }
-
   return {
     action: `api.${collection}.${method.toLowerCase()}`,
     databaseKey,
@@ -587,57 +560,6 @@ function createExternalApiRouter({
           data: databaseService.getSavedQuery(
             req.params.databaseId,
             req.params.queryName
-          ),
-          metadata: { databaseId: req.params.databaseId },
-        })
-      );
-    })
-  );
-
-  router.get(
-    "/databases/:databaseId/documents",
-    route((req, res) => {
-      res.json(
-        successResponse({
-          data: { items: databaseService.listDocuments(req.params.databaseId) },
-          metadata: { databaseId: req.params.databaseId },
-        })
-      );
-    })
-  );
-
-  router.get(
-    "/databases/:databaseId/documents/:documentName/export",
-    route((req, res) => {
-      const result = databaseService.exportDocument(
-        req.params.databaseId,
-        req.params.documentName
-      );
-
-      res.json(
-        successResponse({
-          data: {
-            filename: result.filename,
-            content: result.content,
-            mimeType: result.mimeType,
-          },
-          metadata: {
-            databaseId: req.params.databaseId,
-            document: result.document,
-          },
-        })
-      );
-    })
-  );
-
-  router.get(
-    "/databases/:databaseId/documents/:documentName",
-    route((req, res) => {
-      res.json(
-        successResponse({
-          data: databaseService.getDocument(
-            req.params.databaseId,
-            req.params.documentName
           ),
           metadata: { databaseId: req.params.databaseId },
         })

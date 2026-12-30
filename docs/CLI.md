@@ -219,31 +219,6 @@ sqlite-hub query export "Stock Winners" --db Unit-00 --format json --output winn
 
 Without `--output`, the generated filename is written to the current working directory.
 
-## Documents
-
-List Markdown documents:
-
-```bash
-sqlite-hub doc list --db Unit-00
-sqlite-hub doc list --db Unit-00 --json
-```
-
-Show a document selected by ID, filename, title, or a unique partial match:
-
-```bash
-sqlite-hub doc show "Research Notes" --db Unit-00
-sqlite-hub doc show "Research Notes" --db Unit-00 --json
-```
-
-Export a document as Markdown:
-
-```bash
-sqlite-hub doc export "Research Notes" --db Unit-00
-sqlite-hub doc export "Research Notes" --db Unit-00 --output research-notes.md
-```
-
-Without `--output`, the document's generated filename is written to the current working directory.
-
 ## Backups
 
 List managed backups:

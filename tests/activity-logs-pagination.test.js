@@ -52,7 +52,7 @@ test("legacy timestamps sort by instant, with invalid text at the Unix epoch", t
   query({ executedAt: "1969-12-31T23:59:59Z" });
   access({ startedAt: middle });
   assert.deepEqual(ids(store.listActivityLogs()), ["access:3", "query:1", "access:1", "query:2", "access:2", "query:3"]);
-  assert.equal(store.getLatestActivityLogTimestamp("one"), middle);
+  assert.equal(store.listActivityLogs({ databaseKey: "one", limit: 1 }).items[0].occurredAt, middle);
 });
 
 test("filters apply before counting and paging, including searches in errors and metadata", t => {
@@ -82,7 +82,7 @@ test("filters apply before counting and paging, including searches in errors and
 
 test("database scope includes global MCP events, but not other databases or unscoped API calls", t => {
   const { store, query, access } = fixture(t);
-  assert.equal(store.getLatestActivityLogTimestamp("one"), null);
+  assert.deepEqual(store.listActivityLogs({ databaseKey: "one", limit: 1 }).items, []);
   query({ executedAt: early });
   query({ databaseKey: "two", executedAt: late });
   access({ databaseKey: null, source: "mcp", action: "mcp.request.error", status: "error" });
@@ -95,9 +95,10 @@ test("database scope includes global MCP events, but not other databases or unsc
   assert.equal(store.listActivityLogs().total, 5);
   const queries = t.mock.method(store, "decorateQueryRunLogRow");
   const accesses = t.mock.method(store, "decorateAccessLogForActivity");
-  assert.equal(store.getLatestActivityLogTimestamp("one"), middle);
-  assert.equal(store.getLatestActivityLogTimestamp("two"), late);
-  assert.equal(queries.mock.callCount() + accesses.mock.callCount(), 0);
+  assert.equal(store.listActivityLogs({ databaseKey: "one", limit: 1 }).items[0].occurredAt, middle);
+  assert.equal(store.listActivityLogs({ databaseKey: "two", limit: 1 }).items[0].occurredAt, late);
+  assert.equal(queries.mock.callCount(), 1);
+  assert.equal(accesses.mock.callCount(), 1);
 });
 
 test("only returned rows are decorated, even on deep or empty pages", t => {

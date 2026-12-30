@@ -28,6 +28,3 @@ function localLibrary(path, runtime) {
 
 export const loadECharts = localLibrary('/vendor/echarts/dist/echarts.min.js', () =>
     typeof globalThis.echarts?.init === 'function' && globalThis.echarts);
-
-export const loadMarked = localLibrary('/vendor/marked/lib/marked.umd.js', () =>
-    typeof globalThis.marked?.parse === 'function' && typeof globalThis.marked?.parseInline === 'function' && globalThis.marked);

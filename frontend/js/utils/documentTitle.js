@@ -12,7 +12,6 @@ const ROUTE_TITLE_SEGMENTS = {
     editor: 'SQL Editor',
     editorResults: 'SQL Editor',
     charts: 'Charts',
-    documents: 'Docs.',
     tableDesigner: 'Table Designer',
     mediaTaggingSetup: 'Media Tagging',
     mediaTaggingQueue: 'Tagging Queue',
@@ -60,10 +59,6 @@ export function resolveDocumentTitle(state) {
     const prefix = activeDatabase || APP_TITLE;
     const segment = ROUTE_TITLE_SEGMENTS[state.route.name];
     const running = ['editor', 'editorResults'].includes(state.route.name) && state.editor.executing;
-    const documentName =
-        state.route.name === 'documents' && state.documents?.selectedId
-            ? String(state.documents.draftFilename ?? state.documents.selected?.filename ?? '').trim()
-            : '';
     const dataRowName = resolveDataRowName(state);
     const editorTabTitle = resolveEditorTabTitle(state);
 
@@ -74,7 +69,6 @@ export function resolveDocumentTitle(state) {
     return [
         prefix,
         segment,
-        ...(documentName ? [documentName] : []),
         ...(dataRowName ? [dataRowName] : []),
         ...(editorTabTitle ? [editorTabTitle] : []),
         ...(running ? ['Running'] : []),

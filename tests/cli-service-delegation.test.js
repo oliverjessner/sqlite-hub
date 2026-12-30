@@ -246,30 +246,12 @@ test("CLI delegates all query commands and writes exports", async () => {
   fs.rmSync(tempDirectory, { recursive: true, force: true });
 });
 
-test("CLI delegates document and backup commands", async () => {
+test("CLI delegates backup commands", async () => {
   const calls = [];
-  const tempDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "sqlite-hub-cli-doc-"));
-  const outputPath = path.join(tempDirectory, "research.md");
   const databaseService = {
     getDatabase(reference) {
       calls.push(["getDatabase", reference]);
       return connection;
-    },
-    listDocuments(reference) {
-      calls.push(["listDocuments", reference]);
-      return [{ filename: "Research.md", updatedAt: "2026-08-14", contentLength: 10 }];
-    },
-    getDocument(reference, documentName) {
-      calls.push(["getDocument", reference, documentName]);
-      return { filename: "Research.md", content: "# Research" };
-    },
-    exportDocument(reference, documentName) {
-      calls.push(["exportDocument", reference, documentName]);
-      return {
-        filename: "Research.md",
-        content: "# Research\n",
-        document: { filename: "Research.md", contentLength: 11 },
-      };
     },
     listBackups(reference) {
       calls.push(["listBackups", reference]);
@@ -297,11 +279,6 @@ test("CLI delegates document and backup commands", async () => {
   const output = captureOutput();
 
   try {
-    await main(["doc", "list", "--db", "Database One"], { databaseService });
-    await main(["doc", "show", "Research", "--db", "Database One"], { databaseService });
-    await main([
-      "doc", "export", "Research", "--db", "Database One", "--output", outputPath,
-    ], { databaseService });
     await main(["backup", "list", "--db", "Database One"], { databaseService });
     await main([
       "backup", "create", "--db", "Database One", "--name", "Before", "--notes", "Safe point",
@@ -310,16 +287,13 @@ test("CLI delegates document and backup commands", async () => {
     output.restore();
   }
 
-  assert.equal(fs.readFileSync(outputPath, "utf8"), "# Research\n");
-  assert.deepEqual(calls.slice(-3), [
+  assert.deepEqual(calls, [
+    ["getDatabase", "Database One"],
     ["listBackups", "db-one"],
     ["getDatabase", "Database One"],
     ["createBackup", "db-one", { name: "Before", notes: "Safe point", context: "cli" }],
   ]);
   assert.match(output.logs.join("\n"), /Backup created: Before/);
-  assert.match(output.logs.join("\n"), /# Research/);
-
-  fs.rmSync(tempDirectory, { recursive: true, force: true });
 });
 
 test("CLI generates types with clean stdout and warnings on stderr", async () => {

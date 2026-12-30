@@ -56,10 +56,6 @@ GET  /api/v1/databases/:databaseId/queries/:queryName
 GET  /api/v1/databases/:databaseId/queries/:queryName/notes
 GET  /api/v1/databases/:databaseId/queries/:queryName/export?format=csv|tsv|md|json
 POST /api/v1/databases/:databaseId/queries/:queryName/execute
-
-GET  /api/v1/databases/:databaseId/documents
-GET  /api/v1/databases/:databaseId/documents/:documentName
-GET  /api/v1/databases/:databaseId/documents/:documentName/export
 ```
 
 `GET /api/v1/info` returns the same app/version status shown by

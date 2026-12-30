@@ -973,12 +973,12 @@ test("the Workspace arrow toggles without navigation and its link reopens the la
   await page.keyboard.press("Space");
   await checkToggle(true);
   await page.keyboard.press("Tab");
-  await submenu.locator('a[href="#/documents"]:focus').waitFor();
+  await submenu.locator('a[href="#/backups"]:focus').waitFor();
   await page.keyboard.press("Escape");
   await checkToggle(false);
 
   await page.keyboard.press("ArrowRight");
-  await submenu.locator('a[href="#/documents"]:focus').waitFor();
+  await submenu.locator('a[href="#/backups"]:focus').waitFor();
   await page.keyboard.press("ArrowLeft");
   await checkToggle(false);
 
@@ -1804,128 +1804,31 @@ test("Table Designer isolates drafts per database and discards only after confir
   assert.equal(await page.locator('[data-field="fillImportedRows"]').isDisabled(), true);
 });
 
-async function openDocuments(t, options) {
-  const session = await openEditor(t, options);
-  const { page, editor, sample, services } = session;
-  const create = (filename, content) => services.appStateStore.createDatabaseDocument(sample.id, { filename, content });
-  const first = create("first.md", "First document");
-  const second = create("second.md", "Second document");
-  const content = page.locator('textarea[data-bind="document-field"][data-field="content"]');
-  const secondDocument = page.locator(`[data-action="select-document"][data-document-id="${second.id}"]`);
-  const browse = page.locator('nav a[data-group="data"]');
-  async function waitForDocument(doc) {
-    await page.waitForURL(`**/#/documents/${doc.id}`);
-    await page.locator("[data-document-preview]").getByText(doc.content, { exact: true }).waitFor();
-    assert.equal(await content.inputValue(), doc.content);
-  }
-  await editor.waitFor();
-  await page.goto(new URL(`#/documents/${first.id}`, page.url()).href);
-  await waitForDocument(first);
-  async function savedContent(doc) {
-    const response = await page.request.get(new URL(`/api/documents/${doc.id}`, page.url()).href);
-    assert.equal(response.status(), 200);
-    return (await response.json()).data.content;
-  }
-  return { ...session, first, second, content, secondDocument, browse, waitForDocument, savedContent };
-}
-
-test("Database Info in Documents requests only metadata and skips statistics and integrity checks", async t => {
-  const { page, content } = await openDocuments(t);
+test("old Documents links open Home and removed API routes return 404", async t => {
+  const { page, url, sample, services } = await createBrowserSession(t);
   const requests = [];
   page.on("request", request => {
-    const { pathname } = new URL(request.url());
-    if (pathname.startsWith("/api/db/overview")) requests.push(pathname);
+    if (new URL(request.url()).pathname.includes("/documents")) requests.push(request.url());
   });
-  await page.locator('.documents-titlebar summary[title="Insert content"]').click();
-  await page.locator('[data-action="insert-document-database-info"]').click();
-  await page.locator("[data-document-preview]").getByRole("heading", { name: "Database Info" }).waitFor();
-  assert.match(await content.inputValue(), /- Tables: 1\b/);
-  assert.deepEqual(requests, ["/api/db/overview/metadata"]);
-});
+  await page.goto(url + "/#/documents/old-id");
+  await page.locator(".landing-view").waitFor();
+  assert.equal(page.url(), url + "/#/");
+  assert.deepEqual(requests, []);
+  assert.equal(await page.locator('a[href^="#/documents"]').count(), 0);
 
-test("Documents saves immediately when selecting another document or leaving for Browse", async t => {
-  const { page, sample, first, second, content, secondDocument, browse, waitForDocument, savedContent } = await openDocuments(t);
-  await content.fill("First edit");
-  await secondDocument.click();
-  await waitForDocument(second);
-  assert.equal(await savedContent(first), "First edit");
-
-  await content.fill("Second edit");
-  await browse.click();
-  await waitForTableUrl(page, sample);
-  await content.waitFor({ state: "detached" });
-  assert.equal(await savedContent(second), "Second edit");
-});
-
-for (const action of ["Retry", "Discard Changes"]) {
-  test(`a document save failure keeps the draft on screen until ${action} resumes navigation`, async t => {
-    const { page, sample, first, second, content, secondDocument, browse, waitForDocument, savedContent } = await openDocuments(t);
-    const draft = "Unsaved work";
-    const attempts = [];
-    await page.route(`**/api/documents/${first.id}`, route => {
-      if (route.request().method() !== "PATCH") return route.continue();
-      attempts.push(route.request().postDataJSON().content);
-      if (attempts.length > 1) return route.continue();
-      return route.fulfill({ status: 503, json: { success: false, message: "Document storage unavailable" } });
-    });
-
-    await content.fill(draft);
-    await (action === "Retry" ? secondDocument : browse).click();
-    const retry = page.getByRole("button", { name: /^Retry$/i });
-    const discard = page.getByRole("button", { name: /^Discard Changes$/i });
-    await retry.waitFor();
-    await discard.waitFor();
-    await page.waitForURL(`**/#/documents/${first.id}`);
-    assert.equal(await content.inputValue(), draft);
-    assert.equal(await page.locator('[data-document-save-state="saved"]').count(), 0);
-    assert.equal(await savedContent(first), first.content);
-    assert.deepEqual(attempts, [draft]);
-
-    if (action === "Retry") {
-      await retry.click();
-      await waitForDocument(second);
-      assert.deepEqual(attempts, [draft, draft]);
-      assert.equal(await savedContent(first), draft);
-    } else {
-      await discard.click();
-      await waitForTableUrl(page, sample);
-      await content.waitFor({ state: "detached" });
-      assert.deepEqual(attempts, [draft]);
-      assert.equal(await savedContent(first), first.content);
+  const { token } = services.apiTokenService.createToken(sample.id, "Removed routes");
+  for (const prefix of ["/api/documents", `/api/v1/databases/${sample.id}/documents`]) {
+    for (const suffix of ["", "/old-id", "/old-id/export"]) {
+      const response = await page.request.get(url + prefix + suffix, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      assert.equal(response.status(), 404, prefix + suffix);
     }
-  });
-}
-
-test("Escape cancels navigation after a save error and the document stays editable", async t => {
-  const { page, first, content, browse, savedContent } = await openDocuments(t);
-  await page.route(`**/api/documents/${first.id}`, route =>
-    route.fulfill({ status: 503, json: { success: false, message: "Disk full" } }), { times: 1 });
-  await content.fill("Keep me");
-  await browse.click();
-  await page.locator("[data-document-save-error]").waitFor();
-  await page.keyboard.press("Escape");
-  await page.locator("[data-document-save-error]").waitFor({ state: "detached" });
-  assert.equal(await content.inputValue(), "Keep me");
-  await content.press("End");
-  await content.pressSequentially(" here");
-  assert.equal(await content.inputValue(), "Keep me here");
-  await browse.click();
-  await content.waitFor({ state: "detached" });
-  assert.equal(await savedContent(first), "Keep me here");
+  }
+  assert.equal((await page.request.post(url + "/api/documents", { data: {} })).status(), 404);
 });
 
-test("the sidebar database switch saves a pending document in its original database", async t => {
-  const { page, first, content, services, sample, other, connectionManager } =
-    await openDocuments(t, { withSecondConnection: true });
-  await content.fill("Belongs to sample");
-  await page.locator(".sidebar-db-picker summary").click();
-  await page.locator(`.sidebar-db-picker [data-connection-id="${other.id}"]`).click();
-  await page.waitForURL("**/#/overview");
-  assert.equal(connectionManager.getActiveConnection().id, other.id);
-  assert.equal(services.appStateStore.getDatabaseDocument(sample.id, first.id).content, "Belongs to sample");
-});
-
-async function seedLinkedCharts({ page, sample, root, services }) {
+async function seedPublishedCharts({ page, sample, root, services }) {
   const { appStateStore, chartImageService } = services;
   assert.equal(chartImageService.publicRoot, path.resolve(root, "public"));
   const { query } = appStateStore.createStoredQuery({
@@ -1946,10 +1849,22 @@ async function seedLinkedCharts({ page, sample, root, services }) {
     chartImageService.saveChartImage(sample.id, chart.id, png);
     return chart;
   });
-  return { query, first, replacement, makePng };
+  return { query, first, replacement };
 }
 
-test("only truncated charts warn on the card, in PNG downloads and in linked documents", async t => {
+test("published chart PNGs remain accessible after changing ports", async t => {
+  const session = await createBrowserSession(t);
+  const { first } = await seedPublishedCharts(session);
+  const path = `/${session.sample.id}/chart/${first.id}.png`;
+  const original = await session.page.request.get(session.url + path);
+  assert.equal(original.status(), 200);
+  assert.equal(original.headers()["content-type"], "image/png");
+  const next = await session.page.request.get(await session.changePort() + path);
+  assert.equal(next.status(), 200);
+  assert.deepEqual(await next.body(), await original.body());
+});
+
+test("only truncated charts warn on the card and in downloaded and published PNGs", async t => {
   const { page, url, sample, connectionManager, services } = await createBrowserSession(t);
   const db = connectionManager.getActiveDatabase();
   db.exec(`
@@ -1965,12 +1880,10 @@ test("only truncated charts warn on the card, in PNG downloads and in linked doc
     config: { x_column: "id", y_column: "total" },
   });
   const path = `/${sample.id}/chart/${chart.id}.png`;
-  const doc = appStateStore.createDatabaseDocument(sample.id, { filename: "totals.md", content: `![Totals](${path})` });
   const card = page.locator(".query-chart-card");
   const warning = card.locator("[data-chart-partial-data]");
   const waitForPng = () => waitForSuccessfulPost(page, `/api/charts/${chart.id}/png`);
 
-  // Inspect the decoded image itself. The chart and the document have separate DOMs.
   async function hasWarningFooter(source) {
     const image = typeof source === "string" ? new Image() : source;
     if (typeof source === "string") image.src = source;
@@ -2003,105 +1916,28 @@ test("only truncated charts warn on the card, in PNG downloads and in linked doc
   ]);
   const png = fs.readFileSync(await download.path()).toString("base64");
   assert.equal(await page.evaluate(hasWarningFooter, `data:image/png;base64,${png}`), true);
-
-  await page.goto(`${url}/#/documents/${doc.id}`);
-  const linked = page.locator("[data-document-preview] img[data-linked-chart-image]");
-  assert.equal(await linked.evaluate(hasWarningFooter), true);
+  assert.equal(await page.evaluate(hasWarningFooter, path), true);
 });
 
-test("linked charts in Documents survive a port change and can be relinked after deletion", async t => {
-  const session = await openEditor(t);
-  const { page, sample, services, changePort } = session;
-  const { appStateStore, chartImageService } = services;
-  const { first, replacement, makePng } = await seedLinkedCharts(session);
-  const doc = appStateStore.createDatabaseDocument(sample.id, { filename: "report.md", content: "" });
-
-  const content = page.locator('textarea[data-bind="document-field"][data-field="content"]');
-  const preview = page.locator("[data-document-preview]");
-  async function checkChart(chart, savedOrigin = "", width = 300) {
-    const pathname = `/${sample.id}/chart/${chart.id}.png`;
-    assert.equal(await content.inputValue(), `![${chart.name}](${savedOrigin}${pathname})`);
-    const image = preview.locator("img[data-linked-chart-image]");
-    await image.waitFor();
-    const src = new URL(await image.evaluate(async img => {
-      await img.decode();
-      return img.currentSrc;
-    }));
-    assert.equal(src.origin, new URL(page.url()).origin);
-    assert.equal(src.pathname, pathname);
-    assert.equal(await image.evaluate(img => img.naturalWidth), width);
-    await preview.locator("[data-linked-chart-missing]").waitFor({ state: "hidden" });
-  }
-  async function chooseChart(chart) {
-    const form = page.locator('[data-form="document-insert-chart"]');
-    await form.locator('[data-bind="document-insert-chart-select"]').selectOption(String(chart.id));
-    await form.locator(`img[data-linked-chart-image][alt="${chart.name}"]`).waitFor();
-    const [saved] = await Promise.all([
-      page.waitForResponse(r => r.request().method() === "PATCH" && r.url().endsWith(`/api/documents/${doc.id}`)),
-      form.locator('button[type="submit"]').click(),
-    ]);
-    assert.equal(saved.status(), 200);
-    await page.locator('[data-document-save-state="saved"]').waitFor();
-    await checkChart(chart);
-  }
-
-  await page.locator('nav a[data-group="workspace"]').click();
-  await page.locator('.documents-titlebar summary[title="Insert content"]').click();
-  await page.locator('[data-action="open-document-insert-chart-modal"]').click();
-  await chooseChart(first);
-
-  const oldOrigin = new URL(page.url()).origin;
-  const origin = await changePort();
-  assert.notEqual(origin, oldOrigin);
-  await page.goto(`${origin}/#/documents/${doc.id}`);
-  await checkChart(first);
-
-  // A legacy document must use the new port and the latest PNG without a rewrite.
-  const legacy = `![Original](${oldOrigin}/${sample.id}/chart/${first.id}.png)`;
-  appStateStore.updateDatabaseDocument(sample.id, doc.id, { content: legacy });
-  chartImageService.saveChartImage(sample.id, first.id, await makePng(420));
-  await page.reload();
-  await checkChart(first, oldOrigin, 420);
-  assert.equal(appStateStore.getDatabaseDocument(sample.id, doc.id).content, legacy);
-
-  const deleted = await page.request.delete(`${origin}/api/charts/${first.id}`);
-  assert.equal(deleted.status(), 200);
-  await page.reload();
-  await preview.locator('[data-linked-chart-missing] [data-action="relink-document-chart"]').click();
-  await chooseChart(replacement);
-  await page.reload();
-  await checkChart(replacement);
-});
-
-test("chart and history deletion previews list affected documents before clearing recent queries", async t => {
+test("chart and history deletion previews show chart counts before clearing recent queries", async t => {
   const session = await openEditor(t);
   const { page, sample, services } = session;
   const { appStateStore, chartImageService } = services;
-  const { query, first, replacement } = await seedLinkedCharts(session);
+  const { query, first, replacement } = await seedPublishedCharts(session);
   appStateStore.toggleSaved(query.id, false, sample.id);
-  const link = chart => `![${chart.name}](/${sample.id}/chart/${chart.id}.png)`;
-  const documents = [
-    { filename: "both.md", content: `${link(first)}\n\n${link(replacement)}` },
-    { filename: "second.md", content: link(replacement) },
-    { filename: "unrelated.md", content: "No linked charts" },
-  ].map(doc => appStateStore.createDatabaseDocument(sample.id, doc));
   const images = [first, replacement].map(chart => chartImageService.getChartImagePath(sample.id, chart.id));
   const deletes = [];
   page.on("request", request => {
     if (request.method() === "DELETE") deletes.push(new URL(request.url()).pathname);
   });
 
-  async function checkImpact(kind, chartCount, filenames) {
+  async function checkImpact(kind, chartCount) {
     const form = page.locator(`[data-form="${kind}"]`);
     const warning = form.locator("[data-deletion-impact]");
     await warning.waitFor();
     await form.locator('[data-action="close-modal"]:focus').waitFor();
-    assert.match(await warning.innerText(), /published PNGs?[\s\S]*relink/i);
+    assert.match(await warning.innerText(), /published PNGs?/i);
     assert.equal(parseInt(await form.locator("[data-impact-chart-count]").textContent(), 10), chartCount);
-    assert.equal(parseInt(await form.locator("[data-impact-document-count]").textContent(), 10), filenames.length);
-    const items = form.locator("[data-impact-document]");
-    assert.equal(await items.count(), filenames.length);
-    for (const name of filenames) await items.getByText(name, { exact: true }).waitFor();
     assert.deepEqual(deletes, []);
     return form;
   }
@@ -2116,21 +1952,21 @@ test("chart and history deletion previews list affected documents before clearin
   await session.editor.waitFor();
   await page.goto(new URL(`#/charts/${query.id}`, page.url()).href);
   await page.locator(`[data-action="open-delete-query-chart-modal"][data-chart-id="${first.id}"]`).click();
-  await cancel(await checkImpact("delete-query-chart", 1, ["both.md"]));
+  await cancel(await checkImpact("delete-query-chart", 1));
 
   await page.locator('nav a[href="#/editor"]').click();
   await page.waitForURL("**/#/editor");
   await page.reload();
   await page.locator(`.query-history-item-hit[data-history-id="${query.id}"]`).click();
   await page.locator('[data-action="open-delete-query-history-modal"]').click();
-  await cancel(await checkImpact("delete-query-history-confirm", 2, ["both.md", "second.md"]));
+  await cancel(await checkImpact("delete-query-history-confirm", 2));
   await page.locator('[data-action="clear-query-history-selection"]').click();
 
   const summary = 'summary[aria-label="Query history actions"]';
   async function openClearRecent() {
     await page.locator(summary).click();
     await page.locator('[data-action="open-clear-query-history-modal"]').click();
-    return checkImpact("clear-query-history-confirm", 2, ["both.md", "second.md"]);
+    return checkImpact("clear-query-history-confirm", 2);
   }
   await cancel(await openClearRecent());
   await page.locator(`${summary}:focus`).waitFor();
@@ -2146,7 +1982,6 @@ test("chart and history deletion previews list affected documents before clearin
   assert.deepEqual(deletes, ["/api/sql/history"]);
   assert.deepEqual(appStateStore.getQueryHistoryChartsForDatabase(sample.id), []);
   assert.ok(images.every(filename => !fs.existsSync(filename)));
-  for (const doc of documents) assert.equal(appStateStore.getDatabaseDocument(sample.id, doc.id).content, doc.content);
 });
 
 test("Media Tagging waits for an explicit source and previews both tables without creating them", async t => {
@@ -2290,45 +2125,12 @@ function trackStartupRequests(page) {
 }
 
 test("local feature libraries load on demand and are reused on return", t =>
-  require("./feature-loading.cjs")(t, createBrowserSession, seedLinkedCharts));
-
-test("a hidden preview skips Marked and a delayed retry renders the latest draft in place", async t => {
-  const { page, url, services, sample } = await createBrowserSession(t);
-  const doc = services.appStateStore.createDatabaseDocument(sample.id, { filename: "readme.md", content: "**First**" });
-  await page.addInitScript(() => localStorage.setItem("sqlite_hub_documents_preview_visible", "false"));
-  const gate = Promise.withResolvers();
-  let requests = 0;
-  await page.route("**/vendor/marked/lib/marked.umd.js", async route => {
-    if (++requests === 1) return route.abort();
-    await gate.promise;
-    await route.continue();
-  });
-  await page.goto(`${url}/#/documents/${doc.id}`);
-  const editor = page.locator('textarea[data-bind="document-field"][data-field="content"]');
-  await editor.waitFor();
-  assert.equal(requests, 0);
-  assert.equal(await page.locator("[data-document-preview]").count(), 0);
-  await page.locator('.documents-titlebar summary[title="View options"]').click();
-  await page.locator('[data-action="toggle-document-pane"][data-pane="preview"]').click();
-  const preview = page.locator("[data-document-preview]");
-  await preview.getByText("**First**", { exact: true }).waitFor();
-  await preview.locator("[data-retry-markdown]").click();
-  try {
-    await preview.and(page.locator('[aria-busy="true"]')).waitFor();
-    await editor.fill("**Last**");
-    await editor.evaluate(input => input.setSelectionRange(2, 6));
-  } finally {
-    gate.resolve();
-  }
-  await preview.locator("strong").getByText("Last", { exact: true }).waitFor();
-  assert.deepEqual(await editor.evaluate(input => [input === document.activeElement, input.selectionStart, input.selectionEnd]), [true, 2, 6]);
-  assert.equal(requests, 2);
-});
+  require("./feature-loading.cjs")(t, createBrowserSession, seedPublishedCharts));
 
 test("a failed ECharts request can be retried for all cards and still publishes a PNG", async t => {
   const session = await createBrowserSession(t);
   const { page, url } = session;
-  const { query, first } = await seedLinkedCharts(session);
+  const { query, first } = await seedPublishedCharts(session);
   let requests = 0;
   await page.route("**/vendor/echarts/dist/echarts.min.js", route =>
     ++requests === 1 ? route.abort() : route.continue());
@@ -2350,7 +2152,7 @@ test("leaving Charts during the first script request never paints or publishes a
   const session = await openEditor(t);
   const { page, editor, url } = session;
   await editor.waitFor();
-  const { query } = await seedLinkedCharts(session);
+  const { query } = await seedPublishedCharts(session);
   const gate = Promise.withResolvers();
   const publications = [];
   page.on("request", request => {

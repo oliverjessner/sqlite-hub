@@ -1,7 +1,3 @@
-import { resolveLinkedChartUrl } from './linkedChartUrl.mjs';
-
-export { resolveLinkedChartUrl };
-
 export function buildChartPublicPath(chart, databaseId) {
     const normalizedDatabaseId = String(databaseId ?? '').trim();
     const chartId = Number(chart?.id);
@@ -28,18 +24,4 @@ export function buildChartPublicUrl(chart, databaseId, origin = null) {
             : String(origin ?? '').replace(/\/$/, '');
 
     return `${resolvedOrigin}${pathname}`;
-}
-
-export function buildChartMarkdownImage(chart, databaseId) {
-    const path = buildChartPublicPath(chart, databaseId);
-
-    if (!resolveLinkedChartUrl(path)) return '';
-
-    const altText = String(chart?.name || `Chart ${Number(chart.id)}`)
-        .replace(/[\r\n]+/g, ' ')
-        .replace(/\\/g, '\\\\')
-        .replace(/\[/g, '\\[')
-        .replace(/\]/g, '\\]');
-
-    return `![${altText}](${path})`;
 }

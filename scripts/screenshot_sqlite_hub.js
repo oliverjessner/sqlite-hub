@@ -66,7 +66,6 @@ const MENU_SCENARIOS = [
       },
     ],
   },
-  { slug: "documents", path: "/documents", drawers: [] },
   { slug: "table_designer", path: "/table-designer", drawers: [] },
   { slug: "media_tagging_setup", path: "/media-tagging", drawers: [] },
   { slug: "media_tagging_queue", path: "/media-tagging/queue", drawers: [] },

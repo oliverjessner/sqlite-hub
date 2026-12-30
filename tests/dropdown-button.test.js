@@ -23,13 +23,13 @@ test("dropdown button renders reusable action items", async () => {
     title: "Insert content",
     items: [
       {
-        action: "open-document-insert-table-modal",
-        dataAttributes: { sourceView: "documents" },
+        action: "open-query-export-modal",
+        dataAttributes: { sourceView: "editor" },
         icon: "table_chart",
         label: "Insert Table",
       },
       {
-        action: "open-document-insert-note-modal",
+        action: "open-copy-column-modal",
         icon: "note_add",
         label: "Insert Note",
       },
@@ -39,8 +39,8 @@ test("dropdown button renders reusable action items", async () => {
   assert.match(markup, /data-dropdown-button/);
   assert.match(markup, /dropdown-button__toggle/);
   assert.match(markup, /dropdown-button__panel/);
-  assert.match(markup, /data-action="open-document-insert-table-modal"/);
-  assert.match(markup, /data-source-view="documents"/);
+  assert.match(markup, /data-action="open-query-export-modal"/);
+  assert.match(markup, /data-source-view="editor"/);
   assert.match(markup, /Insert Note/);
 });
 

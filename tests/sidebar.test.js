@@ -145,7 +145,7 @@ test("sidebar expands insights and workspace children in their requested order",
     },
   });
   const workspaceMarkup = renderSidebar({
-    route: { name: "documents" },
+    route: { name: "backups" },
     connections: {
       active: null,
       recent: [],
@@ -153,21 +153,18 @@ test("sidebar expands insights and workspace children in their requested order",
   });
 
   assert.match(insightsMarkup, /Insights[\s\S]*CHARTS[\s\S]*OVERVIEW/);
-  assert.match(workspaceMarkup, /Workspace[\s\S]*DOCUMENTS[\s\S]*BACKUPS/);
+  assert.doesNotMatch(workspaceMarkup, /DOCUMENTS/);
   const workspace = workspaceMarkup.match(/id="sidebar-sublinks-workspace"\s*>([\s\S]*?)<\/div>/)[1];
   assert.deepEqual([...workspace.matchAll(/href="([^"]+)"/g)].map(match => match[1]), [
-    "#/documents", "#/backups", "#/discovery",
+    "#/backups", "#/discovery",
   ]);
   assert.doesNotMatch(workspaceMarkup, /<span>Backups<\/span>/);
 });
 
-test("Documents and Backups keep Workspace active with their own submenu selected", async () => {
+test("Backups keeps Workspace active with its own submenu selected", async () => {
   const { renderSidebar } = await loadSidebarModule();
-  const documents = renderSidebar({ route: { name: "documents" }, connections: { active: null, recent: [] } });
   const backups = renderSidebar({ route: { name: "backups" }, connections: { active: null, recent: [] } });
 
-  assert.match(documents, /sidebar-sublink is-active[^>]*href="#\/documents"/);
-  assert.doesNotMatch(documents, /sidebar-sublink is-active[^>]*href="#\/backups"/);
   assert.match(backups, /sidebar-sublink is-active[^>]*href="#\/backups"/);
   assert.doesNotMatch(backups, /sidebar-sublink is-active[^>]*href="#\/documents"/);
 });

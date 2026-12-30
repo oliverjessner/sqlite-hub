@@ -61,7 +61,6 @@ SQLite Hub keeps that workflow sharp:
 - edit records in place with typed value previews and an SQL diff preview before saving
 - export tables and query results as CSV, TSV, Markdown, JSON, Parquet, or duplicate them as a table
 - copy result columns with formatting, headers, first-10 previews, TXT export, and Markdown todo export
-- keep database-scoped Markdown documents with previews, autosave, imports, exports, and saved-query inserts
 - switch between recent databases with sidebar quick picks
 - create verified local backups of the active database and get safety prompts before risky operations
 - run and format SQL in a syntax-highlighted editor with history, messages, and performance metrics
@@ -213,42 +212,11 @@ SQLite Hub stores query history per database. You can browse recent and saved ta
 
 Logs combines SQL runs and access events for the active database. Server-wide MCP errors also appear here. The first page shows up to 80 entries. **Load More** keeps the original time window and excludes later arrivals so that new entries do not shift page boundaries. Select **Apply** to include the latest activity.
 
-### Documents
-
-[![SQLite Hub Markdown documents](./frontend/assets/mockups/documents_1.webp)](./frontend/assets/mockups/documents_1.webp)
-
-Documents are local Markdown notes scoped to the active database. SQLite Hub creates a document folder per database. You can import `.md` files, export the current document as Markdown.
-
-The first nonempty preview loads the Markdown parser from the local SQLite Hub server. If loading fails, a basic preview stays available. Choose **Retry** to restore full formatting without leaving the editor.
-
-The preview supports regular Markdown, ordered and unordered lists, tables, code blocks, links, and clickable task-list checkboxes. Documents can also pull context from saved SQL Editor queries:
-
-- Insert Table opens a saved-query picker and inserts that query's result using the same Markdown table export logic as the SQL Editor.
-- **Insert Chart** adds a linked chart. The document shows the latest PNG published by Charts. Opening the document does not run SQL. The Markdown stores a path such as `![Revenue](/conn_example/chart/42.png)` that works across SQLite Hub port changes. The preview also recognizes older SQLite Hub loopback URLs without rewriting your notes.
-- Insert Note opens saved queries that have notes and inserts the selected note directly into the document.
-- Markdown Todo column exports from query results can create a new document without embedding the original SQL query.
-
-If an image is unavailable, open the source in Charts to publish it again. If the chart was deleted, use **Relink chart** in the preview to replace that image with another chart from the active database. Keep the image on its own line for this action. Markdown exports contain the link and require access to the original SQLite Hub publication.
-
-Documents also support Magic Snippets from the Insert menu:
-
-- Insert Time Metadata adds `created at` and `last modified` lines for the document.
-- Insert Database Info adds current database size, estimated pages, table count, and journal mode.
-
-Magic Snippets are managed blocks. When a document is opened, SQLite Hub refreshes existing Time Metadata and Database Info snippets with the latest document/database values.
-
-<p>
-  <a href="./frontend/assets/mockups/documents_3_document_insert_table_modal.webp"><img src="./frontend/assets/mockups/documents_3_document_insert_table_modal.webp" alt="SQLite Hub insert saved query table into a document" width="49%"></a>
-  <a href="./frontend/assets/mockups/documents_5_document_insert_note_modal.webp"><img src="./frontend/assets/mockups/documents_5_document_insert_note_modal.webp" alt="SQLite Hub insert saved query note into a document" width="49%"></a>
-</p>
-
 ### Charts
 
 [![SQLite Hub charts](./frontend/assets/mockups/charts_1.webp)](./frontend/assets/mockups/charts_1.webp)
 
 Each card shows the source query and when it last ran for that chart. If the query returns more than 5,000 rows, the chart uses only the first 5,000. A yellow **Partial data** notice appears on the card and in both downloaded and published PNGs. Refine or aggregate the query to chart the full dataset.
-
-Linked charts in Documents show the latest published image. To update an older image, open the chart in Charts and let it render again.
 
 Create bar, line, pie/donut, and scatter charts from chartable `SELECT` query-history entries. Charts can be saved per query, edited, deleted, resized, reopened later, rendered from live query results, and exported as PNG. Every rendered chart is also published automatically to `/<databaseId>/chart/<chartId>.png`; the backing file is stored in `public/<databaseId>/charts/<chartId>.png` inside SQLite Hub's persistent application-state directory. Chart configuration supports compatible column selection, sorting, labels, legends, line smoothing, scatter series, and optional scatter point sizing.
 
@@ -344,7 +312,7 @@ The database overview combines operational and schema information for the active
 - the last manual integrity check, access mode, user version, and schema version
 - shortcuts to the SQL Editor, Structure view, and the database location in Finder
 
-File information and object counts appear first. Table statistics and the schema map load in the background. Document Magic Snippets that need database metadata skip these scans.
+File information and object counts appear first. Table statistics and the schema map load in the background.
 
 Select **Run integrity check** to run SQLite's full `integrity_check` on a separate read-only connection. The check sees committed data and may take time on large files. **Not checked** means there is no recorded result for this file. SQLite Hub stores the last completed result and timestamp in its local app state. Run the check again after changes to verify the latest data.
 
@@ -385,16 +353,16 @@ Built around local SQLite files, not hosted dashboards or team complexity. The s
 
 SQLite Hub ships with a built-in CLI for starting the app, inspecting imported
 databases, executing raw or saved SQL, exporting query results, exporting single
-rows as JSON, generating schema types, and working with Markdown documents. See the
+rows as JSON, and generating schema types. See the
 [CLI documentation](./docs/CLI.md) for resources, actions, options, and examples.
 
 ## API
 
-SQLite Hub also provides a local JSON API for app info, database metadata, tables, saved queries, exports, documents, and schema type generation. `/api/v1/info` returns the same app/version status as `sqlite-hub info`; database data is protected by database-specific API tokens created in Settings. See the [API documentation](./docs/API.md) for authentication, endpoints, and examples.
+SQLite Hub also provides a local JSON API for app info, database metadata, tables, saved queries, exports, and schema type generation. `/api/v1/info` returns the same app/version status as `sqlite-hub info`; database data is protected by database-specific API tokens created in Settings. See the [API documentation](./docs/API.md) for authentication, endpoints, and examples.
 
 ## MCP
 
-SQLite Hub includes a local MCP server for agents such as Codex. Clients launch it directly with `sqlite-hub mcp` over STDIO. No HTTP server, port, or tunnel is required. It exposes the shared API/CLI service layer as guarded tools for adding or creating database connections, schema inspection, Table Advisor analysis, read-only queries, inserting JSON rows, updating rows by primary key, query-plan explanation, backups, type generation, documents, and chart creation. MCP can insert new rows and update selected existing rows, while deleting rows and dropping tables remain blocked. See the [MCP documentation](./docs/MCP.md) for setup, tool names, and security boundaries.
+SQLite Hub includes a local MCP server for agents such as Codex. Clients launch it directly with `sqlite-hub mcp` over STDIO. No HTTP server, port, or tunnel is required. It exposes the shared API/CLI service layer as guarded tools for adding or creating database connections, schema inspection, Table Advisor analysis, read-only queries, inserting JSON rows, updating rows by primary key, query-plan explanation, backups, type generation, and chart creation. MCP can insert new rows and update selected existing rows, while deleting rows and dropping tables remain blocked. See the [MCP documentation](./docs/MCP.md) for setup, tool names, and security boundaries.
 
 ## Running the tests
 

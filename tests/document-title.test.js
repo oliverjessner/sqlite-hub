@@ -16,20 +16,13 @@ function state({
   activeLabel = 'Customers',
   dataRow = null,
   dataRowIndex = null,
-  documentName = '',
-  documentSelected = false,
   editorTabs = [],
   activeEditorTabId = '',
   executing = false,
-  routeName = 'documents',
+  routeName = 'backups',
 } = {}) {
   return {
     connections: { active: activeLabel ? { label: activeLabel } : null },
-    documents: {
-      draftFilename: documentName,
-      selected: documentSelected ? { filename: documentName } : null,
-      selectedId: documentSelected ? 'document-one' : null,
-    },
     dataBrowser: {
       selectedRow: dataRowIndex === null ? dataRow : null,
       selectedRowIndex: dataRowIndex,
@@ -47,19 +40,9 @@ function state({
 test('document title combines the active database and current menu', async () => {
   const { resolveDocumentTitle } = await loadDocumentTitleModule();
 
-  assert.equal(resolveDocumentTitle(state()), 'Customers | Docs.');
   assert.equal(resolveDocumentTitle(state({ routeName: 'discovery' })), 'Customers | Discover');
+  assert.equal(resolveDocumentTitle(state()), 'Customers | Backups');
   assert.equal(resolveDocumentTitle(state({ routeName: 'landing' })), 'Customers | Home');
-});
-
-test('documents title includes the selected document name', async () => {
-  const { resolveDocumentTitle } = await loadDocumentTitleModule();
-
-  assert.equal(
-    resolveDocumentTitle(state({ documentName: 'Release notes.md', documentSelected: true })),
-    'Customers | Docs. | Release notes.md',
-  );
-  assert.equal(resolveDocumentTitle(state({ documentName: '', documentSelected: true })), 'Customers | Docs.');
 });
 
 test('data title includes the selected row name', async () => {

@@ -81,10 +81,6 @@ function createFixture(t, options = {}) {
       new Date().toISOString(),
       new Date().toISOString()
     );
-  store.createDatabaseDocument(connection.id, {
-    filename: "Readme.md",
-    content: "# Sample\n",
-  });
 
   t.after(() => {
     store.db.close();
@@ -129,9 +125,10 @@ test("database command service provides shared CLI and API operations", (t) => {
   const exported = service.exportSavedQuery(connection.id, "Company List", "csv");
   assert.equal(exported.result.rowCount, 2);
   assert.match(exported.result.content, /Acme/);
-
-  assert.equal(service.listDocuments(connection.id).length, 1);
-  assert.equal(service.getDocument(connection.id, "Readme").content, "# Sample\n");
+  const markdown = service.exportSavedQuery(connection.id, "Company List", "md");
+  assert.equal(markdown.result.rowCount, 2);
+  assert.match(markdown.result.content, /\| id \| name \|/);
+  assert.match(markdown.result.content, /\| 1 \| Acme \|/);
 });
 
 test("raw query execution writes SQL Editor query history", (t) => {

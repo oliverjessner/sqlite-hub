@@ -116,12 +116,7 @@ All app modals use the shared shell in `frontend/js/components/modal.js` through
 | `delete-query-history`               | Query history detail/actions in `frontend/js/components/queryHistoryDetail.js`                                         | `openDeleteQueryHistoryModal()` in `frontend/js/store.js`; `open-delete-query-history-modal` action in `frontend/js/app.js`                                                                | `renderDeleteQueryHistoryForm()`             |
 | `clear-query-history`                | Clear Recent in the SQL Editor query history menu                                                                      | `openClearQueryHistoryModal()` in `frontend/js/store.js` opens the dialog. `frontend/js/app.js` handles `open-clear-query-history-modal`.                                                  | `renderClearQueryHistoryForm()`              |
 | `discard-table-draft`                | Discarding a Table Designer draft or replacing it with an import or duplicate                                          | `frontend/js/app.js` handles `confirm-discard-table-draft` and `close-modal` for the pending draft change.                                                                                 | `renderDiscardTableDraftModal()`             |
-| `document-save-error`                | Leaving an unsaved document or switching databases after a failed save                                                 | `frontend/js/app.js` handles `retry-document-save`, `discard-document-changes` and `close-modal` for the pending navigation.                                                               | `renderDocumentSaveErrorModal()`             |
-| `delete-document`                    | Documents route actions in `frontend/js/views/documents.js`                                                            | `openDeleteDocumentModal()` in `frontend/js/store.js`; `delete-document` action in `frontend/js/app.js`                                                                                    | `renderDeleteDocumentForm()`                 |
 | `delete-api-token`                   | Settings API token actions in `frontend/js/views/settings.js`                                                          | `openDeleteSettingsApiTokenModal()` in `frontend/js/store.js`; `open-delete-api-token-modal` action in `frontend/js/app.js`                                                                | `renderDeleteApiTokenForm()`                 |
-| `document-insert-table`              | Documents editor insert menu in `frontend/js/views/documents.js`                                                       | `openDocumentInsertTableModal()` in `frontend/js/store.js`; `open-document-insert-table-modal` action in `frontend/js/app.js`                                                              | `renderDocumentInsertTableForm()`            |
-| `document-insert-note`               | Documents editor insert menu in `frontend/js/views/documents.js`                                                       | `openDocumentInsertNoteModal()` in `frontend/js/store.js`; `open-document-insert-note-modal` action in `frontend/js/app.js`                                                                | `renderDocumentInsertNoteForm()`             |
-| `document-insert-chart`              | The Documents insert menu and the relink action for unavailable chart images                                           | `frontend/js/app.js` handles `open-document-insert-chart-modal` and `relink-document-chart`. Both use the same chart selector in `frontend/js/store.js`.                                   | `renderDocumentInsertChartForm()`            |
 | `query-export`                       | SQL Editor toolbar in `frontend/js/components/queryEditor.js`                                                          | `openQueryExportModal()` in `frontend/js/store.js` opens the dialog. `frontend/js/app.js` handles `open-query-export-modal` and `set-query-export-source`.                                 | `renderQueryExportModal()`                   |
 | `data-export`                        | Data Browser actions in `frontend/js/views/data.js`                                                                    | `openDataExportModal()` in `frontend/js/store.js`; `open-data-export-modal` action in `frontend/js/app.js`                                                                                 | `renderDataExportModal()`                    |
 | `copy-column`                        | Query/Data result column actions in `frontend/js/components/queryResults.js`                                           | `openCopyColumnModal()` in `frontend/js/store.js`; `open-copy-column-modal` action in `frontend/js/app.js`                                                                                 | `renderCopyColumnModal()`                    |
@@ -144,13 +139,10 @@ All app modals use the shared shell in `frontend/js/components/modal.js` through
 - If saving fails before navigation, name the document and keep the draft in the editor. Focus **Keep Editing**. Closing the dialog or pressing Escape has the same effect.
 - Use **Retry** as the primary action and **Discard Changes** as the explicit destructive action. Disable all actions and closing while retrying.
 
-## Linked charts in Documents
+## Chart and query history deletion
 
-- Use the same chart selector for insertion and relinking. Label the primary action `Insert Chart` or `Relink chart` according to the operation.
-- Explain that the document follows the latest published PNG across port changes. A deleted source requires relinking the image to another chart.
-- Keep the absolute URL in the preview image source only. If the PNG is unavailable, show how to publish a new image or choose another chart. Opening the preview must never run the chart query.
-- Before deleting a chart, deleting a query or clearing recent history, show the number of charts and distinct documents affected. List each affected document by filename and explain when its images will need relinking.
-- Keep the destructive action disabled until the impact check succeeds and during submission. Show a neutral count when no documents are affected.
+- Show the number of charts affected and warn that any published PNGs will be deleted. Clear Recent keeps saved queries and their charts.
+- Keep deletion disabled until the impact check succeeds and during submission. If the chart selection changes, show the updated impact and require confirmation again.
 
 ## Browse and Sheets
 
@@ -196,4 +188,4 @@ All app modals use the shared shell in `frontend/js/components/modal.js` through
 ## History elements
 
 - Query history panels, such as SQL Editor and Charts history, are always placed on the right side.
-- Subnavigation panels, such as tables, documents, structure objects, and table-designer tables, are always placed on the left side.
+- Subnavigation panels, such as tables, structure objects, and table-designer tables, are always placed on the left side.

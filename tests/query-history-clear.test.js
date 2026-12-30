@@ -67,7 +67,6 @@ test("Clear Recent confirmation explains the permanent database deletion", async
     },
     connections: { recent: [] },
     charts: { result: null, detail: null },
-    documents: { selectedId: null },
     editor: { result: null },
     mediaTagging: { config: null },
     tableDesigner: { draft: null },
@@ -145,15 +144,13 @@ async function openHistory(t, request) {
   return store;
 }
 
-test("Clear Recent rechecks links on the server and requires another confirmation after changes", async t => {
+test("Clear Recent rechecks affected charts on the server and requires another confirmation after changes", async t => {
   const db = createStore(t);
   const recent = db.recordQueryExecution({ databaseKey: "one", rawSql: "SELECT a, b FROM reports", status: "success" });
   const saved = db.createStoredQuery({ databaseKey: "one", rawSql: "SELECT a, b FROM notes", title: "Notes" }).query;
   const [chart, kept] = [recent, saved.id].map(queryHistoryId => db.createQueryHistoryChart({
     databaseKey: "one", queryHistoryId, name: "Totals", chartType: "bar", config: { x_column: "a", y_column: "b" },
   }));
-  const link = item => `![Totals](/one/chart/${item.id}.png)`;
-  db.createDatabaseDocument("one", { filename: "saved.md", content: link(kept) });
   const deletedImages = [];
   const app = express();
   app.use("/api/sql", createSqlRouter({
@@ -169,17 +166,18 @@ test("Clear Recent rechecks links on the server and requires another confirmatio
   await store.openClearQueryHistoryModal();
   const initial = store.getState().modal.impact;
   assert.equal(initial.chartCount, 1);
-  assert.deepEqual(initial.documents, []);
   const differentTarget = await fetch(`/api/sql/history/${recent}`, {
     method: "DELETE", headers: { "If-Match": `"${initial.token}"` },
   });
   assert.equal(differentTarget.status, 412);
 
-  db.createDatabaseDocument("one", { filename: "new.md", content: link(chart) });
+  const additional = db.createQueryHistoryChart({
+    databaseKey: "one", queryHistoryId: recent, name: "Latest", chartType: "bar", config: { x_column: "a", y_column: "b" },
+  });
   assert.equal(await store.submitClearQueryHistoryConfirmation(), false);
   const { modal } = store.getState();
   assert.equal(modal.error.code, "CHART_IMPACT_CHANGED");
-  assert.deepEqual(modal.impact.documents.map(doc => doc.filename), ["new.md"]);
+  assert.equal(modal.impact.chartCount, 2);
   assert.notEqual(modal.impact.token, initial.token);
   assert.deepEqual(deletedImages, []);
   assert.equal(db.getQueryHistoryItemById(recent, "one").id, recent);
@@ -188,7 +186,7 @@ test("Clear Recent rechecks links on the server and requires another confirmatio
   assert.equal(await store.submitClearQueryHistoryConfirmation(), false);
   assert.equal(await confirmed, true);
   assert.equal(store.getState().modal, null);
-  assert.deepEqual(deletedImages, [["one", chart.id]]);
+  assert.deepEqual(deletedImages.sort(), [["one", chart.id], ["one", additional.id]].sort());
   assert.deepEqual(db.getQueryHistoryChartsForDatabase("one").map(item => item.id), [kept.id]);
 });
 
@@ -196,7 +194,7 @@ test("pending, cancelled, failed and wrong-database checks never authorize a del
   const pending = Promise.withResolvers();
   const methods = [];
   const preview = databaseKey => Response.json({
-    success: true, metadata: { databaseKey }, data: { chartCount: 0, documents: [], token: "review" },
+    success: true, metadata: { databaseKey }, data: { chartCount: 0, token: "review" },
   });
   const store = await openHistory(t, (url, options) => {
     methods.push(options.method);

@@ -24,7 +24,7 @@ function registerChartDeletion(router, path, { appStateStore, connectionManager,
     // Older API clients can still delete directly. The UI always supplies the reviewed version.
     const expected = req.get("If-Match");
     if (expected !== undefined && expected !== `"${impact().token}"`) {
-      throw new AppError("The affected charts or documents changed. Review the updated list before deleting.", 412, {
+      throw new AppError("The affected charts changed. Review the updated list before deleting.", 412, {
         code: "CHART_IMPACT_CHANGED",
       });
     }

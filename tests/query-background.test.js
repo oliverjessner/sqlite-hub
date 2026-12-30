@@ -23,7 +23,6 @@ async function fixture(t) {
     if (url === "/api/connections/active") return ok(connection);
     if (url.startsWith("/api/connections/")) return ok([]);
     if (url.startsWith("/api/sql/history?")) return ok({ items: [{ id: 1, rawSql: "SELECT 2" }] });
-    if (url === "/api/documents") return ok({ items: [], folders: [] });
     throw new Error(`Unexpected request: ${url}`);
   };
   t.after(() => {
@@ -46,7 +45,7 @@ test("compact history is temporary on navigation and reveals the editor when run
   const { main } = renderEditorView(store.getState());
   assert.match(main, /Back to Editor/);
   assert.doesNotMatch(main, /data-bind="current-query"|data-action="execute-query"/);
-  await store.setRoute({ name: "documents", path: "/documents", params: {} });
+  await store.setRoute({ name: "connections", path: "/connections", params: {} });
   await store.setRoute({ name: "editor", path: "/editor", params: {} });
   assert.equal(store.getState().editor.historyPanelVisible, false);
   assert.equal(store.getState().editor.sqlText, "SELECT 1");
@@ -60,7 +59,7 @@ test("compact history is temporary on navigation and reveals the editor when run
   assert.equal(await running, true);
 });
 
-test("pending SQL blocks duplicate runs without blocking navigation or erasing a document draft", async t => {
+test("pending SQL blocks duplicate runs without blocking navigation or clearing the connection search", async t => {
   const { store, requests } = await fixture(t);
   const { renderEditorView } = await import("../frontend/js/views/editor.js");
   const pending = store.executeCurrentQuery();
@@ -72,14 +71,14 @@ test("pending SQL blocks duplicate runs without blocking navigation or erasing a
   assert.equal(store.getState().editor.sqlText, "SELECT 1");
   assert.equal(requests.length, 1);
 
-  await store.setRoute({ name: "documents", path: "/documents", params: {} });
-  store.updateCurrentDocumentDraftField("content", "Unsaved notes");
+  await store.setRoute({ name: "connections", path: "/connections", params: {} });
+  store.setConnectionSearchQuery("Analytics");
   requests[0].finish();
   assert.equal(await pending, true);
-  const { route, documents, editor } = store.getState();
-  assert.equal(route.name, "documents");
-  assert.equal(documents.draftContent, "Unsaved notes");
-  assert.equal(documents.dirty, true);
+  const { route, editor } = store.getState();
+  assert.equal(route.name, "connections");
+  assert.equal(store.getState().connections.searchQuery, "Analytics");
+  assert.equal(editor.sqlText, "SELECT 1");
   assert.equal(editor.result.sql, "SELECT 1");
   assert.equal(editor.executing, false);
 });
