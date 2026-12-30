@@ -182,10 +182,6 @@ export function createWrappedPanel(container) {
         <button type="button" class="standard-button" data-wrapped-action="copy-text">Copy text</button>
       </div>
       <p class="sqlite-wrapped__feedback" role="status"></p>
-      <details>
-        <summary>Preview text</summary>
-        <p data-wrapped-text></p>
-      </details>
     </div>
     <p class="sqlite-wrapped__note"></p>`);
   container.replaceChildren(panel);
@@ -204,7 +200,7 @@ export function createWrappedPanel(container) {
       const message = await shareCard(action, canvas, text, isCurrent);
       if (isCurrent()) feedback.textContent = message;
     } catch {
-      if (isCurrent()) feedback.textContent = "Could not export. Try again or copy the caption from Preview text.";
+      if (isCurrent()) feedback.textContent = "Could not export. Try again.";
     }
   }
   share.addEventListener("click", onClick);
@@ -220,14 +216,12 @@ export function createWrappedPanel(container) {
     text = view?.text;
     const running = status === "running";
     const note = find(".sqlite-wrapped__note");
-    const privacy = "The card shows totals, the operating system and scan scope. Names and paths stay private.";
     find(".sqlite-wrapped__intro").hidden = result != null;
     find(".sqlite-wrapped__summary").hidden = !view || (!running && !text);
     share.hidden = !text;
-    find("[data-wrapped-text]").textContent = text ?? "";
-    if (!text) find("details").open = false;
+    note.hidden = result == null || Boolean(text);
     if (!view || (!running && !text)) {
-      note.textContent = result == null ? privacy : messages.get(status) ?? "No shareable result is available.";
+      note.textContent = result == null ? "" : messages.get(status) ?? "No shareable result is available.";
       return;
     }
     find(".sqlite-wrapped__scope").textContent = `${view.os}  /  ${view.profile}`;
@@ -249,7 +243,7 @@ export function createWrappedPanel(container) {
     }
     while (stats.children.length > view.stats.length * 2) stats.lastElementChild.remove();
     find(".sqlite-wrapped__coverage").textContent = view.coverage ? `Limited coverage · ${view.coverage}` : "";
-    note.textContent = running ? "The shareable card will be ready when the scan finishes." : privacy;
+    note.textContent = running ? "The shareable card will be ready when the scan finishes." : "";
     if (text) {
       const available = drawCard(canvas, view);
       canvas.hidden = !available;

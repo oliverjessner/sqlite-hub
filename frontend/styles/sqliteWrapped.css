@@ -122,36 +122,12 @@
     line-height: 1.45;
 }
 
-.sqlite-wrapped__coverage:not(:empty) {
+.sqlite-wrapped__coverage:not(:empty),
+.sqlite-wrapped__feedback:not(:empty) {
     margin-top: var(--spacing-2);
 }
 
 .sqlite-wrapped__feedback,
 .sqlite-wrapped__coverage {
     color: var(--color-primary-container);
-}
-
-.sqlite-wrapped__feedback:not(:empty),
-.sqlite-wrapped details,
-.sqlite-wrapped [data-wrapped-text] {
-    margin-top: var(--spacing-2);
-}
-
-.sqlite-wrapped details {
-    font-size: 0.875rem;
-    line-height: 1.5;
-}
-
-.sqlite-wrapped summary {
-    cursor: pointer;
-    font-weight: 650;
-}
-
-.sqlite-wrapped summary:hover {
-    color: var(--color-primary-container);
-}
-
-.sqlite-wrapped summary:focus-visible {
-    outline: 2px solid var(--color-primary-container);
-    outline-offset: 2px;
 }

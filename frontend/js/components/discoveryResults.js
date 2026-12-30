@@ -24,81 +24,83 @@ export function renderDiscoveryView() {
                         <button class="standard-button panel-toggle-button" type="button" data-pane="${name}"
                             aria-pressed="${name === 'results'}" ${name === 'details' ? 'disabled' : ''}>${name[0].toUpperCase() + name.slice(1)}</button>`).join('')}
                 </div>
-                <div class="discovery-results custom-scrollbar">
-                    <header class="discovery-header">
-                        <div>
-                            <p class="discovery-kicker">Workspace // Discover</p>
-                            <h1 tabindex="-1">Find Installed Databases</h1>
-                        </div>
-                        <div class="discovery-actions">
-                            <button type="button" class="standard-button" data-discover="scope" aria-expanded="true" aria-controls="scan-scope" hidden>Locations</button>
-                            <button type="button" class="signature-button" data-discover="start" disabled>Start scan</button>
-                        </div>
-                    </header>
-                    <div class="discovery-scope" id="scan-scope">
-                        <p>Scan selected folders locally for SQLite files, including those without an extension. Nothing is imported until you confirm.</p>
-                        <fieldset>
-                            <legend>App folders</legend>
-                            <div class="discovery-folders" data-defaults>Loading locations…</div>
-                            <details>
-                                <summary>More locations</summary>
-                                <div class="discovery-folders" data-optional></div>
-                                <div data-custom></div>
-                                <button class="standard-button" type="button" data-discover="add">Add custom directory</button>
-                            </details>
-                        </fieldset>
-                        <button type="button" class="standard-button" data-discover="retry" hidden>Retry locations</button>
-                    </div>
-                    <div data-scan hidden>
-                        <div class="discovery-progress">
-                            <strong role="status" data-scan-status></strong>
-                            <span data-counts></span>
-                            <button class="standard-button" type="button" data-discover="resume" hidden>Resume updates</button>
-                        </div>
-                        <p data-mobile-summary></p>
-                        <p data-coverage hidden></p>
-                    </div>
-                    <p class="discovery-notice" role="status" data-notice></p>
-                    <div data-matches hidden>
-                        <div class="discovery-tools">
-                            <input class="control-input bg-surface-container-lowest" data-filter="search" placeholder="Search name, app or path" aria-label="Search name, app or path" type="search" autocomplete="off">
-                            <select class="control-select bg-surface-container-lowest" aria-label="Sort by" data-filter="sortBy">
-                                <option value="modifiedAt">Modified</option><option value="sizeBytes">File size</option>
-                                <option value="applicationName">App</option><option value="name">Database name</option><option value="path">Path</option>
-                            </select>
-                            <select class="control-select bg-surface-container-lowest" data-filter="sortDirection" aria-label="Sort direction">
-                                <option value="desc">Descending</option><option value="asc">Ascending</option>
-                            </select>
-                            <button type="button" class="standard-button panel-toggle-button" data-discover="filters" aria-expanded="false" aria-controls="scan-filters">Filters</button>
-                        </div>
-                        <div class="discovery-filters" id="scan-filters" hidden>
-                            <select class="control-select bg-surface-container-lowest" data-filter="sourceDirectory" aria-label="Source folder"><option value="">All locations</option></select>
-                            ${['min', 'max'].map(key => `<input class="control-input bg-surface-container-lowest" data-filter="${key}SizeMb" min="0" placeholder="${key} MB" aria-label="${key} MB" type="number">`).join('')}
-                            ${checkbox('writableOnly', 'Writable only')}${checkbox('walOnly', 'WAL only')}${checkbox('recentOnly', 'Modified in 7 days')}
-                        </div>
-                        <div class="discovery-selection">
-                            <span data-visible></span>
-                            ${checkbox('showAlreadyConnected', 'Show already connected')}
-                        </div>
-                        <div class="discovery-actions discovery-import">
-                            <button type="button" class="standard-button" data-discover="select">Select all</button>
-                            <button type="button" class="standard-button" data-discover="clear">Clear selection</button>
-                            <button type="button" class="signature-button" data-discover="import" disabled>Import selected</button>
-                        </div>
-                        <div class="discovery-confirm" hidden>
-                            <p data-confirm-count></p>
-                            <p>The original files stay in place. Nothing is copied or opened.</p>
+                <div class="discovery-results">
+                    <div class="discovery-controls custom-scrollbar">
+                        <header class="discovery-header">
+                            <div>
+                                <p class="discovery-kicker">Workspace // Discover</p>
+                                <h1 tabindex="-1">Find Installed Databases</h1>
+                            </div>
                             <div class="discovery-actions">
-                                <button type="button" class="standard-button" data-discover="back">Back</button>
-                                <button type="button" class="signature-button" data-discover="confirm">Import read-only</button>
+                                <button type="button" class="standard-button" data-discover="scope" aria-expanded="true" aria-controls="scan-scope" hidden>Locations</button>
+                                <button type="button" class="signature-button" data-discover="start" disabled>Start scan</button>
+                            </div>
+                        </header>
+                        <div class="discovery-scope" id="scan-scope">
+                            <p>Scan selected folders locally for SQLite files, including those without an extension. Nothing is imported until you confirm.</p>
+                            <fieldset>
+                                <legend>App folders</legend>
+                                <div class="discovery-folders" data-defaults>Loading locations…</div>
+                                <details>
+                                    <summary>More locations</summary>
+                                    <div class="discovery-folders" data-optional></div>
+                                    <div data-custom></div>
+                                    <button class="standard-button" type="button" data-discover="add">Add custom directory</button>
+                                </details>
+                            </fieldset>
+                            <button type="button" class="standard-button" data-discover="retry" hidden>Retry locations</button>
+                        </div>
+                        <div data-scan hidden>
+                            <div class="discovery-progress">
+                                <strong role="status" data-scan-status></strong>
+                                <span data-counts></span>
+                                <button class="standard-button" type="button" data-discover="resume" hidden>Resume updates</button>
+                            </div>
+                            <p data-mobile-summary></p>
+                            <p data-coverage hidden></p>
+                        </div>
+                        <p class="discovery-notice" role="status" data-notice></p>
+                        <div data-matches hidden>
+                            <div class="discovery-tools">
+                                <input class="control-input bg-surface-container-lowest" data-filter="search" placeholder="Search name, app or path" aria-label="Search name, app or path" type="search" autocomplete="off">
+                                <select class="control-select bg-surface-container-lowest" aria-label="Sort by" data-filter="sortBy">
+                                    <option value="modifiedAt">Modified</option><option value="sizeBytes">File size</option>
+                                    <option value="applicationName">App</option><option value="name">Database name</option><option value="path">Path</option>
+                                </select>
+                                <select class="control-select bg-surface-container-lowest" data-filter="sortDirection" aria-label="Sort direction">
+                                    <option value="desc">Descending</option><option value="asc">Ascending</option>
+                                </select>
+                                <button type="button" class="standard-button panel-toggle-button" data-discover="filters" aria-expanded="false" aria-controls="scan-filters"><span class="discovery-sort-label">Sort &amp; </span>Filters</button>
+                            </div>
+                            <div class="discovery-filters" id="scan-filters" hidden>
+                                <select class="control-select bg-surface-container-lowest" data-filter="sourceDirectory" aria-label="Source folder"><option value="">All locations</option></select>
+                                ${['min', 'max'].map(key => `<input class="control-input bg-surface-container-lowest" data-filter="${key}SizeMb" min="0" placeholder="${key} MB" aria-label="${key} MB" type="number">`).join('')}
+                                ${checkbox('writableOnly', 'Writable only')}${checkbox('walOnly', 'WAL only')}${checkbox('recentOnly', 'Modified in 7 days')}
+                            </div>
+                            <div class="discovery-selection">
+                                <span data-visible></span>
+                                ${checkbox('showAlreadyConnected', 'Show already connected')}
+                            </div>
+                            <div class="discovery-actions discovery-import">
+                                <button type="button" class="standard-button" data-discover="select">Select all</button>
+                                <button type="button" class="standard-button" data-discover="clear">Clear selection</button>
+                                <button type="button" class="signature-button" data-discover="import" disabled>Import selected</button>
+                            </div>
+                            <div class="discovery-confirm" hidden>
+                                <p data-confirm-count></p>
+                                <p>The original files stay in place. Nothing is copied or opened.</p>
+                                <div class="discovery-actions">
+                                    <button type="button" class="standard-button" data-discover="back">Back</button>
+                                    <button type="button" class="signature-button" data-discover="confirm">Import read-only</button>
+                                </div>
                             </div>
                         </div>
-                        <div data-rows></div>
-                        <div class="discovery-actions discovery-pagination" hidden>
-                            <button type="button" class="standard-button" data-discover="prev">Previous</button>
-                            <span data-range></span>
-                            <button type="button" class="standard-button" data-discover="next">Next</button>
-                        </div>
+                    </div>
+                    <div class="custom-scrollbar" data-rows role="region" aria-label="Discovered databases" tabindex="0" hidden></div>
+                    <div class="discovery-actions discovery-pagination" hidden>
+                        <button type="button" class="standard-button" data-discover="prev">Previous</button>
+                        <span data-range></span>
+                        <button type="button" class="standard-button" data-discover="next">Next</button>
                     </div>
                 </div>
                 <aside class="discovery-side" aria-label="Scan summary and selected file">

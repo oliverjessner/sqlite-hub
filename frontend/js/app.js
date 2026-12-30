@@ -1768,13 +1768,7 @@ function updateSidebar(markup) {
     // Updating the database picker must not reset open groups, scroll or keyboard focus.
     const next = document.createElement('div');
     replaceChildrenFromRenderedMarkup(next, markup);
-    const focusedShortcut = sidebar.querySelector('.sidebar-database-shortcuts a:focus');
-    const footer = next.querySelector('.sidebar-footer');
-    sidebar.querySelector('.sidebar-footer').replaceWith(footer);
-    if (focusedShortcut) {
-        const replacement = [...footer.querySelectorAll('a')].find(link => link.href === focusedShortcut.href);
-        replacement?.focus({ preventScroll: true });
-    }
+    sidebar.querySelector('.sidebar-footer').replaceWith(next.querySelector('.sidebar-footer'));
 
     const nextNav = next.querySelector('.sidebar-links');
     const page = nav.querySelector('[aria-current="page"]');

@@ -181,20 +181,51 @@ function discoveryTests(createBrowserSession) {
     assert.equal(await page.locator("[data-row]").count(), 40);
     await page.locator('button[data-pane="wrapped"][aria-pressed="true"]').waitFor();
     assert.equal(await page.locator("[data-mobile-summary]").isVisible(), false);
+    const rows = page.locator("[data-rows]");
+    const scroll = () => rows.evaluate(el => el.scrollTop);
+    const controlPositions = () => page.locator(".discovery-results").evaluate(el => [
+      el.scrollTop,
+      ...[...el.querySelectorAll(".discovery-header, .discovery-tools, .discovery-import, .discovery-pagination")]
+        .map(control => control.getBoundingClientRect().top),
+    ]);
+    async function checkFixedMenu() {
+      const positions = await controlPositions();
+      assert.equal(positions[0], 0);
+      const overflow = await page.locator(".discovery-controls").evaluate(el => el.scrollHeight - el.clientHeight);
+      assert.ok(overflow <= 1, `Controls overflow by ${overflow}px at ${page.viewportSize().width}px`);
+      assert.ok(await rows.evaluate(el => el.clientHeight > 0 && el.scrollHeight > el.clientHeight));
+      await rows.evaluate(el => { el.scrollTop = 500; });
+      assert.equal(await scroll(), 500);
+      assert.deepEqual(await controlPositions(), positions);
+      await rows.evaluate(el => { el.scrollTop = 0; });
+    }
+    await checkFixedMenu();
+    await rows.hover();
+    await page.mouse.wheel(0, 300);
+    await page.waitForFunction(() => document.querySelector("[data-rows]").scrollTop > 0);
+    assert.equal(await page.locator(".discovery-results").evaluate(el => el.scrollTop), 0);
+    await rows.evaluate(el => { el.scrollTop = 0; });
     await screenshot("discovery-desktop");
     await page.locator('[data-row="local6"] [data-select]').check();
     await page.locator('[data-row="local6"] button').click();
     await page.locator("[data-details] code").waitFor();
-    const scroll = () => page.locator(".discovery-results").evaluate(el => el.scrollTop);
     const position = await scroll();
     assert.ok(position > 0);
     await page.locator('button[data-pane="wrapped"]').click();
     assert.equal(await scroll(), position);
+    await page.locator('nav a[href="#/connections"]').click();
+    await page.waitForURL("**/#/connections");
+    await page.locator(discover).click();
+    await rows.waitFor();
+    assert.equal(await scroll(), position);
     await page.locator('[data-discover="next"]').click();
+    assert.equal(await scroll(), 0);
     assert.equal(await page.locator("[data-row]").first().getAttribute("data-row"), "local40");
     await page.locator('[data-discover="prev"]').click();
     assert.equal(await page.locator("[data-select]:checked").count(), 1);
+    await rows.evaluate(el => { el.scrollTop = 450; });
     await page.locator('[data-filter="search"]').fill("Field notes 1");
+    assert.equal(await scroll(), 0);
     assert.equal(await page.locator("[data-wrapped-count]").textContent(), "6,000");
     await page.locator('[data-filter="search"]').fill("");
     await page.emulateMedia({ reducedMotion: "reduce" });
@@ -202,17 +233,31 @@ function discoveryTests(createBrowserSession) {
     await page.locator('button[data-pane="results"]').click();
     assert.ok(await page.locator(".discovery-results").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
     await screenshot("discovery-zoom");
+    await checkFixedMenu();
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await page.locator('[data-discover="select"]').click();
+    await screenshot("discovery-zoom-selection");
+    await checkFixedMenu();
+    await page.locator('[data-discover="clear"]').click();
     await page.evaluate(() => { document.documentElement.style.zoom = ""; });
-    for (const width of [720, 390, 320]) {
-      await page.setViewportSize({ width, height: width === 720 ? 450 : 844 });
+    for (const [width, height] of [[720, 450], [390, 844], [320, 640]]) {
+      await page.setViewportSize({ width, height });
       for (const name of ["results", "details", "wrapped"]) {
         await page.locator(`button[data-pane="${name}"]`).click();
         const active = page.locator(name === "results" ? ".discovery-results" : `[data-${name}]`);
         await active.waitFor();
         assert.ok(await active.evaluate(node => node.scrollWidth <= node.clientWidth + 1), name + " " + width);
         if (name === "results") {
-          await active.evaluate(node => { node.scrollTop = 0; });
+          await checkFixedMenu();
           await active.getByText("1.5 GB total · 3,000 without extension").waitFor();
+        }
+        if (name === "results" && width === 320) {
+          const filters = page.locator('[data-discover="filters"]');
+          await filters.click();
+          await page.locator('[data-filter="sortBy"]').selectOption("sizeBytes");
+          await page.locator('[data-filter="showAlreadyConnected"]').check();
+          await filters.click();
+          await checkFixedMenu();
         }
         if (width === 390) await screenshot("discovery-mobile-" + name);
       }
