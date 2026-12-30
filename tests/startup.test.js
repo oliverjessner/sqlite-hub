@@ -35,7 +35,7 @@ async function fixture(t, hash) {
 
   const store = await import(`../frontend/js/store.js?startup=${encodeURIComponent(t.name)}`);
   const { createRouter } = await import("../frontend/js/router.js");
-  const router = createRouter(store.setRoute, store.prepareDocumentNavigation);
+  const router = createRouter(store.setRoute);
   return {
     store, handlers,
     start: () => router.start(store.initializeApp),
@@ -81,13 +81,13 @@ test("Settings startup reuses the initial response and runs its page-specific ch
 });
 
 test("navigation during startup loads only the latest route after the active database is known", async t => {
-  const { store, handlers, start, navigate, checkRequests } = await fixture(t, "#/documents/first");
+  const { store, handlers, start, navigate, checkRequests } = await fixture(t, "#/charts/17");
   const pending = Promise.withResolvers();
   handlers["/api/connections/active"] = () => pending.promise;
   const views = [];
   store.subscribe(state => views.push(state.route.name));
   const initializing = start();
-  assert.equal(store.getState().route.params.documentId, "first");
+  assert.equal(store.getState().route.params.historyId, "17");
   await navigate("#/settings");
   await navigate("#/editor/results");
   checkRequests(startup);

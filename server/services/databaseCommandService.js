@@ -1,4 +1,3 @@
-const path = require("node:path");
 const { NotFoundError, ReadOnlyError, ValidationError } = require("../utils/errors");
 const { stripTrailingSemicolons } = require("../utils/sqlText");
 const { ConnectionManager } = require("./sqlite/connectionManager");
@@ -32,10 +31,6 @@ function getQueryTitle(item) {
   return item?.title || item?.displayTitle || item?.previewSql || item?.rawSql || "(untitled query)";
 }
 
-function getDocumentTitle(document) {
-  return document?.filename || document?.title || document?.id || "(untitled document)";
-}
-
 function sanitizeFilenameBase(value, fallback = "export") {
   const sanitized = String(value ?? "")
     .replace(/[<>:"/\\|?*\u0000-\u001f]/g, " ")
@@ -44,30 +39,6 @@ function sanitizeFilenameBase(value, fallback = "export") {
     .replace(/[. ]+$/g, "");
 
   return (sanitized || fallback).slice(0, 120);
-}
-
-function normalizeMarkdownExportFilename(filename, fallback = "document.md") {
-  let normalizedFilename = String(filename ?? "")
-    .replace(/[\u0000-\u001f\u007f]/g, " ")
-    .replace(/[<>:"/\\|?*]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .replace(/^\.+/, "")
-    .replace(/[. ]+$/g, "");
-
-  if (!normalizedFilename) {
-    normalizedFilename = fallback;
-  }
-
-  if (!/\.md$/i.test(normalizedFilename)) {
-    normalizedFilename = `${normalizedFilename}.md`;
-  }
-
-  if (normalizedFilename.length > 160) {
-    normalizedFilename = `${normalizedFilename.slice(0, 157)}.md`;
-  }
-
-  return normalizedFilename;
 }
 
 function stripSqlTerminators(sql) {
@@ -769,78 +740,6 @@ class DatabaseCommandService {
 
     return { query, result };
   }
-
-  listDocuments(databaseReference) {
-    const connection = this.getDatabase(databaseReference);
-    return this.appStateStore.listDatabaseDocuments(connection.id);
-  }
-
-  readDocuments(databaseReference, documentName = null) {
-    const normalizedDocumentName = normalizeOptionalValue(documentName);
-
-    if (normalizedDocumentName) {
-      return {
-        items: [this.getDocument(databaseReference, normalizedDocumentName)],
-      };
-    }
-
-    return {
-      items: this.listDocuments(databaseReference).map((document) =>
-        this.appStateStore.getDatabaseDocument(this.getDatabase(databaseReference).id, document.id)
-      ),
-    };
-  }
-
-  findDocument(databaseReference, documentName) {
-    const connection = this.getDatabase(databaseReference);
-    const normalizedDocumentName = normalizeLookupValue(documentName, "Document name").toLowerCase();
-    const documents = this.appStateStore.listDatabaseDocuments(connection.id);
-    const exactMatch = documents.find((document) =>
-      [document.id, document.filename, document.title]
-        .filter(Boolean)
-        .some((candidate) => String(candidate).toLowerCase() === normalizedDocumentName)
-    );
-    const partialMatch = exactMatch ?? documents.find((document) =>
-      [document.filename, document.title]
-        .filter(Boolean)
-        .some((candidate) => String(candidate).toLowerCase().includes(normalizedDocumentName))
-    );
-
-    return partialMatch
-      ? this.appStateStore.getDatabaseDocument(connection.id, partialMatch.id)
-      : null;
-  }
-
-  requireDocument(databaseReference, documentName) {
-    const document = this.findDocument(databaseReference, documentName);
-
-    if (!document) {
-      const available = this.listDocuments(databaseReference).map(getDocumentTitle);
-      throw new NotFoundError(`Document not found: ${documentName}`, {
-        details: { available },
-      });
-    }
-
-    return document;
-  }
-
-  getDocument(databaseReference, documentName) {
-    return this.requireDocument(databaseReference, documentName);
-  }
-
-  exportDocument(databaseReference, documentName) {
-    const document = this.requireDocument(databaseReference, documentName);
-
-    return {
-      document,
-      content: document.content ?? "",
-      filename: normalizeMarkdownExportFilename(
-        document.filename,
-        `${document.title || path.basename(String(documentName)) || "document"}.md`
-      ),
-      mimeType: "text/markdown; charset=utf-8",
-    };
-  }
 }
 
 module.exports = {
@@ -849,8 +748,6 @@ module.exports = {
   buildIdentityFromExportTarget,
   buildRowJsonObject,
   isAllowedReadonlyStatement,
-  getDocumentTitle,
   getQueryTitle,
-  normalizeMarkdownExportFilename,
   sanitizeFilenameBase,
 };

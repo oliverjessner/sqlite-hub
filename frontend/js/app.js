@@ -1,7 +1,6 @@
 import { focusDataCellEditor, handleDataCellKeydown, patchDataGridCells } from './components/editableDataCell.js';
 import { browsePageKey, handleBrowseRowKeydown, restoreBrowseFocus, syncBrowseRowFocus } from './components/browseRowNavigation.js';
 import { renderAppShell } from './components/appShell.js';
-import { mountDocumentPreview } from './components/documentPreview.js';
 import { setupMobileNavigation } from './components/mobileNavigation.js';
 import { downloadTextFile } from './utils/download.js';
 import { connectionInitials } from './components/connectionAvatar.js';
@@ -42,8 +41,6 @@ import {
     createSettingsApiToken,
     chooseOpenDatabasePath,
     chooseCreateDatabasePath,
-    createDocument,
-    createDocumentFromMarkdownExport,
     clearCurrentQuery,
     clearDataRowSelection,
     clearEditorRowSelection,
@@ -62,10 +59,6 @@ import {
     getState,
     initializeApp,
     insertAdvisorQuery,
-    insertCurrentDocumentDatabaseInfo,
-    insertCurrentDocumentSavedQueries,
-    insertCurrentDocumentTimeMetadata,
-    insertMarkdownIntoLastOpenDocument,
     loadMoreQueryHistory,
     loadMoreLogs,
     loadMoreDataSheets,
@@ -90,18 +83,12 @@ import {
     openDeleteQueryChartModal,
     openDataExportModal,
     openGenerateDataModal,
-    openCreateDocumentFolderModal,
-    openDeleteDocumentModal,
     openQueryExportModal,
     openDataRowByIdentity,
     openEditConnectionModal,
     openCreateQueryChartModal,
     openCopyColumnModal,
     openEditQueryChartModal,
-    openDocumentInsertChartModal,
-    openDocumentInsertNoteModal,
-    openDocumentInsertTableModal,
-    openDocumentInsertTableDefinitionModal,
     preserveCurrentDataRowSelectionForReload,
     openDataRowUpdatePreview,
     openEditorRowUpdatePreview,
@@ -119,10 +106,6 @@ import {
     runQueryHistoryItem,
     skipCurrentMediaTaggingItem,
     saveCurrentQueryChartDraft,
-    saveCurrentDocument,
-    hasPendingDocumentChanges,
-    prepareDocumentNavigation,
-    resolveDocumentSaveError,
     saveCurrentMediaTaggingConfig,
     selectDataRow,
     selectEditorRow,
@@ -135,7 +118,6 @@ import {
     flushEditorTabs,
     selectQueryHistoryItem,
     selectStructureEntry,
-    setDocumentsSearchQuery,
     setConnectionSearchQuery,
     setLogFilter,
     setLogSearchInput,
@@ -175,17 +157,11 @@ import {
     setQueryExportSource,
     submitDeleteChartConfirmation,
     submitDeleteBackupConfirmation,
-    submitDeleteDocumentConfirmation,
-    submitDocumentInsertNote,
-    submitDocumentInsertTable,
-    submitDocumentInsertTableDefinition,
-    submitCreateDocumentFolder,
     submitCreateMediaTaggingTagTable,
     submitCreateMediaTaggingMappingTable,
     submitDeleteQueryHistoryConfirmation,
     submitDeleteSettingsApiTokenConfirmation,
     submitClearQueryHistoryConfirmation,
-    submitDocumentInsertChart,
     submitBackupSafetyChoice,
     submitCreateBackupConfirmation,
     submitEditBackupConfirmation,
@@ -225,9 +201,6 @@ import {
     hasUnsavedTableDrafts,
     toggleChartsResultsPanel,
     toggleChartsSqlPanel,
-    toggleCurrentDocumentTodo,
-    toggleDocumentsPanel,
-    toggleDocumentsPane,
     setMediaTaggingWorkflowMediaDetailsVisible,
     setMediaTaggingWorkflowMediaRotationDegrees,
     queueTableDesignerImport,
@@ -235,7 +208,6 @@ import {
     storeCopyColumnPreferences,
     submitCreateConnection,
     createCurrentMediaTag,
-    moveCurrentDocumentToFolder,
     submitDeleteRowConfirmation,
     submitEditConnection,
     submitImportSql,
@@ -248,12 +220,6 @@ import {
     updateCurrentMediaTaggingField,
     updateCurrentMediaTaggingTagFormField,
     updateCopyColumnModalFormatField,
-    updateCurrentDocumentDraftField,
-    updateDocumentTableDefinitionOption,
-    updateDocumentTableDefinitionSampleRowCount,
-    updateDocumentTableDefinitionSelection,
-    updateDocumentInsertChartSelection,
-    updateDocumentInsertQuerySelection,
     updateCurrentQueryChartDraftConfigField,
     updateCurrentQueryChartDraftField,
     updateCurrentTableDesignerColumnField,
@@ -274,7 +240,6 @@ import { renderBackupDiffDrawer, renderBackupDiffProgress, renderBackupsView } f
 import { renderConnectionsView } from './views/connections.js';
 import { browsePagination, buildDataSidebarSignature, renderDataRowEditorPanel, renderDataView } from './views/data.js';
 import { describeTableCount } from './components/tableScope.js';
-import { renderDocumentsView } from './views/documents.js';
 import { renderEditorView } from './views/editor.js';
 import { renderLandingView } from './views/landing.js';
 import { renderLogsView, renderLogTable } from './views/logs.js';
@@ -300,7 +265,6 @@ import {
     getPathTypeLabel,
 } from './utils/filePathPreview.js';
 import { clearInputForEscape } from './utils/inputClear.js';
-import { buildDocumentExport } from './utils/documentExport.js';
 import { formatSqlQuery } from './utils/sqlFormatter.js';
 import {
     buildDataRowEditorJsonObject,
@@ -362,11 +326,6 @@ let pendingNewTableDesignerAutofocus = false;
 let pendingQueryEditorFocus = false;
 let editorSelectionBeforeHistory = null;
 let pendingMediaTaggingTagSearchFocus = false;
-let documentAutosaveTimer = null;
-let pendingDocumentAutosaveId = null;
-let lastDocumentEditorInsertionRange = null;
-
-const DOCUMENT_AUTOSAVE_DELAY_MS = 2000;
 
 const TABLE_DESIGNER_IMPORT_FORMATS = {
     csv: {
@@ -1311,71 +1270,6 @@ function patchLogsTableUi(state) {
     return true;
 }
 
-function normalizeDocumentsTextPatchMarkup(markup) {
-    return String(markup ?? '')
-        .replace(
-            /(<span\b[^>]*data-document-save-state=")(?:saved|unsaved)("[^>]*>)[\s\S]*?(<\/span>)/g,
-            '$1__document_save_state__$2__document_save_state__$3',
-        )
-        .replace(
-            /(<span\b[^>]*data-document-list-meta\b[^>]*>)[\s\S]*?(<\/span>)/g,
-            '$1__document_list_meta__$2',
-        );
-}
-
-function renderDocumentsMainIntoScratch(state) {
-    const scratch = document.createElement('div');
-
-    replaceChildrenFromRenderedMarkup(scratch, renderDocumentsView(state).main);
-    return scratch;
-}
-
-function patchDocumentsTextNodes(selector, scratch) {
-    const currentNodes = shellRefs.view.querySelectorAll(selector);
-    const nextNodes = scratch.querySelectorAll(selector);
-
-    if (currentNodes.length !== nextNodes.length) {
-        return false;
-    }
-
-    for (let index = 0; index < currentNodes.length; index += 1) {
-        const currentNode = currentNodes[index];
-        const nextNode = nextNodes[index];
-
-        if (!(currentNode instanceof HTMLElement) || !(nextNode instanceof HTMLElement)) {
-            return false;
-        }
-
-        currentNode.textContent = nextNode.textContent;
-
-        if (selector === '[data-document-save-state]') {
-            currentNode.dataset.documentSaveState = nextNode.dataset.documentSaveState ?? '';
-        }
-    }
-
-    return true;
-}
-
-function patchDocumentsTextOnlyUi(state, nextMainMarkup) {
-    if (lastRenderedRouteName !== 'documents' || state.route.name !== 'documents') {
-        return false;
-    }
-
-    const previousComparable = normalizeDocumentsTextPatchMarkup(lastRenderedMainMarkup);
-    const nextComparable = normalizeDocumentsTextPatchMarkup(nextMainMarkup);
-
-    if (previousComparable !== nextComparable) {
-        return false;
-    }
-
-    const scratch = renderDocumentsMainIntoScratch(state);
-
-    return (
-        patchDocumentsTextNodes('[data-document-save-state]', scratch) &&
-        patchDocumentsTextNodes('[data-document-list-meta]', scratch)
-    );
-}
-
 function readFileAsText(file) {
     return new Promise((resolve, reject) => {
         const reader = new FileReader();
@@ -1389,51 +1283,6 @@ function readFileAsText(file) {
 
         reader.readAsText(file);
     });
-}
-
-function clearDocumentAutosaveTimer() {
-    if (documentAutosaveTimer !== null) {
-        window.clearTimeout(documentAutosaveTimer);
-    }
-
-    documentAutosaveTimer = null;
-    pendingDocumentAutosaveId = null;
-}
-
-function scheduleDocumentAutosave(documentId) {
-    clearDocumentAutosaveTimer();
-
-    if (!documentId) {
-        return;
-    }
-
-    pendingDocumentAutosaveId = String(documentId);
-    documentAutosaveTimer = window.setTimeout(async () => {
-        const state = getState();
-        const scheduledDocumentId = pendingDocumentAutosaveId;
-
-        documentAutosaveTimer = null;
-        pendingDocumentAutosaveId = null;
-
-        if (
-            state.route.name !== 'documents' ||
-            String(state.documents.selectedId ?? '') !== scheduledDocumentId ||
-            !state.documents.dirty
-        ) {
-            return;
-        }
-
-        if (state.documents.saving) {
-            scheduleDocumentAutosave(scheduledDocumentId);
-            return;
-        }
-
-        if (state.documents.deleting) {
-            return;
-        }
-
-        await saveCurrentDocument({ toast: false });
-    }, DOCUMENT_AUTOSAVE_DELAY_MS);
 }
 
 function renderNotFoundView() {
@@ -1474,8 +1323,6 @@ function resolveView(state) {
             return renderOverviewView(state);
         case 'charts':
             return renderChartsView(state);
-        case 'documents':
-            return renderDocumentsView(state);
         case 'discovery':
             return renderDiscoveryView();
         case 'data':
@@ -1804,39 +1651,6 @@ async function handleTableDesignerImport(fileInput) {
     }
 }
 
-async function handleDocumentMarkdownImport(fileInput) {
-    if (!(fileInput instanceof HTMLInputElement)) {
-        return;
-    }
-
-    const file = fileInput.files?.[0];
-
-    if (!(file instanceof File)) {
-        return;
-    }
-
-    try {
-        const content = await readFileAsText(file);
-        const document = await createDocumentFromMarkdownExport({
-            filename: file.name,
-            content,
-        });
-
-        if (!document?.id) {
-            showToast('Markdown document could not be imported.', 'alert');
-            return;
-        }
-
-        clearDocumentAutosaveTimer();
-        showToast(`Document "${document.filename}" imported.`, 'success');
-        router.navigate(`/documents/${encodeURIComponent(document.id)}`);
-    } catch (error) {
-        showToast(error?.message || 'Markdown import failed.', 'alert');
-    } finally {
-        fileInput.value = '';
-    }
-}
-
 function renderApp(state, change) {
     // Keep Cancel and its keyboard focus in place throughout a streamed comparison.
     if (change === 'backup-diff-progress' && state.route.name === 'backups') {
@@ -1852,14 +1666,9 @@ function renderApp(state, change) {
     modalFocus.updateContext(state);
     if (state.modal || state.route.path !== lastRenderedRoutePath) mobileNavigation.close();
     syncDocumentTitle(state);
-    if (documentAutosaveTimer !== null && (!state.documents.dirty || state.documents.saveError)) {
-        clearDocumentAutosaveTimer();
-    }
     // Loading can finish without a markup change. Unlock the editor before
     // the render fast path returns, including after a cancelled navigation.
-    shellRefs.view.inert = (state.route.name === 'documents' &&
-        (state.documents.loading || state.documents.creating || state.documents.changing || state.connections.loading)) ||
-        (state.route.name === 'tableDesigner' && (state.tableDesigner.saving || state.connections.loading));
+    shellRefs.view.inert = state.route.name === 'tableDesigner' && (state.tableDesigner.saving || state.connections.loading);
 
     const previousRoutePath = lastRenderedRoutePath;
     const previousRouteName = lastRenderedRouteName;
@@ -1879,7 +1688,6 @@ function renderApp(state, change) {
         'data',
         'charts',
         'logs',
-        'documents',
         'discovery',
         'structure',
         'tableDesigner',
@@ -1954,7 +1762,6 @@ function renderApp(state, change) {
 
     const canPatchChartsMain = mainChanged && previousRouteName === 'charts' && state.route.name === 'charts';
     const canPatchLogsMain = mainChanged && previousRouteName === 'logs' && state.route.name === 'logs';
-    const canPatchDocumentsMain = mainChanged && previousRouteName === 'documents' && state.route.name === 'documents';
     const canPatchDataMain =
         mainChanged && previousRouteName === 'data' && state.route.name === 'data' && !dataSidebarChanged;
     let mainPatched = false;
@@ -1996,10 +1803,6 @@ function renderApp(state, change) {
 
     if (!mainPatched && canPatchLogsMain) {
         mainPatched = patchLogsTableUi(state);
-    }
-
-    if (!mainPatched && canPatchDocumentsMain) {
-        mainPatched = patchDocumentsTextOnlyUi(state, main);
     }
 
     if (mainChanged) {
@@ -2144,7 +1947,7 @@ function renderApp(state, change) {
     }
 }
 
-const router = createRouter(setRoute, prepareDocumentNavigation);
+const router = createRouter(setRoute);
 
 // Match the xl layout without changing saved desktop panel preferences.
 const wideWorkspace = window.matchMedia('(min-width: 80rem)');
@@ -2167,7 +1970,7 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('pagehide', flushEditorTabs);
 window.addEventListener('beforeunload', event => {
     const tabsSaved = flushEditorTabs();
-    if (tabsSaved && !hasPendingDocumentChanges() && !hasUnsavedTableDrafts()) return;
+    if (tabsSaved && !hasUnsavedTableDrafts()) return;
     event.preventDefault();
     event.returnValue = true;
 });
@@ -2487,41 +2290,6 @@ function countEditedMarkdownTodoItems(text) {
     return lines.length;
 }
 
-function buildDocumentTimestampSlug(date = new Date()) {
-    const pad = value => String(value).padStart(2, '0');
-
-    return [
-        date.getFullYear(),
-        pad(date.getMonth() + 1),
-        pad(date.getDate()),
-        pad(date.getHours()),
-        pad(date.getMinutes()),
-    ].join('-');
-}
-
-function buildCopyColumnDocumentFilename(columnName) {
-    const columnSlug = slugifyExportFilenamePart(columnName);
-
-    return `${columnSlug}-todos-${buildDocumentTimestampSlug()}.md`;
-}
-
-function buildCopyColumnDocumentContent({ state, columnName, text, valueCount }) {
-    const activeConnection = state.connections.active;
-    const lines = [
-        `# ${columnName || 'Column'} todos`,
-        '',
-        `- Database: ${activeConnection?.label || 'Active database'}`,
-        `- Column: ${columnName || 'N/A'}`,
-        `- Items: ${valueCount}`,
-        `- Generated: ${new Date().toLocaleString()}`,
-        '',
-    ];
-
-    lines.push('## Todos', '', String(text ?? '').trim(), '');
-
-    return lines.join('\n');
-}
-
 async function copyGeneratedTypes() {
     const modal = getState().modal;
     const code = modal?.kind === 'generate-types' ? String(modal.result?.code ?? '') : '';
@@ -2731,114 +2499,6 @@ function exportRowEditorJson() {
     showToast(`Row from "${payload.label}" exported as JSON.`, 'success');
 }
 
-async function insertRowEditorJsonIntoDocument() {
-    const payload = buildRowEditorJsonPayload(getState());
-
-    if (!payload) {
-        showToast('No row is selected.', 'alert');
-        return;
-    }
-
-    const markdown = ['```json', payload.text, '```'].join('\n');
-
-    try {
-        const result = await insertMarkdownIntoLastOpenDocument(markdown);
-
-        if (!result.documentId) {
-            showToast('Open a document before inserting row JSON.', 'alert');
-            return;
-        }
-
-        if (!result.inserted) {
-            showToast('Row JSON could not be inserted.', 'alert');
-            return;
-        }
-
-        if (!result.saved) {
-            scheduleDocumentAutosave(result.documentId);
-        }
-
-        showToast(`Row from "${payload.label}" inserted into document.`, 'success');
-    } catch (error) {
-        showToast('Open a document before inserting row JSON.', 'alert');
-    }
-}
-
-function exportCurrentDocument(format = 'md') {
-    const documents = getState().documents;
-
-    if (!documents.selectedId) {
-        showToast('No document is selected.', 'alert');
-        return;
-    }
-
-    const exportConfig = buildDocumentExport(documents.draftFilename || documents.selected?.filename, format);
-
-    downloadTextFile({
-        text: documents.draftContent ?? '',
-        filename: exportConfig.filename,
-        mimeType: exportConfig.mimeType,
-    });
-    showToast(`Document "${exportConfig.filename}" exported.`, 'success');
-}
-
-function isDocumentEditorInput(node) {
-    return (
-        node instanceof HTMLTextAreaElement &&
-        node.classList.contains('documents-editor-input') &&
-        node.dataset.bind === 'document-field' &&
-        node.dataset.field === 'content'
-    );
-}
-
-function rememberDocumentEditorInsertionRange(textarea) {
-    if (!isDocumentEditorInput(textarea)) {
-        return null;
-    }
-
-    const documents = getState().documents;
-    const range = {
-        documentId: String(documents.selectedId ?? ''),
-        start: textarea.selectionStart,
-        end: textarea.selectionEnd,
-    };
-
-    lastDocumentEditorInsertionRange = range;
-    return range;
-}
-
-function rememberDocumentEditorInsertionRangeFromTarget(target) {
-    if (isDocumentEditorInput(target)) {
-        rememberDocumentEditorInsertionRange(target);
-    }
-}
-
-function getCurrentDocumentEditorInsertionRange() {
-    const textarea = document.querySelector('.documents-editor-input');
-
-    if (isDocumentEditorInput(textarea)) {
-        const range = rememberDocumentEditorInsertionRange(textarea);
-
-        return range
-            ? {
-                  start: range.start,
-                  end: range.end,
-              }
-            : null;
-    }
-
-    const documents = getState().documents;
-
-    if (String(lastDocumentEditorInsertionRange?.documentId ?? '') !== String(documents.selectedId ?? '')) {
-        return null;
-    }
-
-    return {
-        start: lastDocumentEditorInsertionRange.start,
-        end: lastDocumentEditorInsertionRange.end,
-    };
-}
-
 function preserveDataRowEditorSelectionForReload() {
     preserveCurrentDataRowSelectionForReload();
 }
@@ -2860,7 +2520,6 @@ async function submitCopyColumnModal(formData) {
     const outputSeparator = lineBreaks ? '\n' : separator;
     const intent = String(formData.get('intent') ?? 'copy');
     const isExportIntent = intent === 'export';
-    const isDocumentIntent = intent === 'document';
     const isMarkdownTodo = isMarkdownTodoCopyColumnMode(copyMode);
     const editedText = formData.has('editedText') ? String(formData.get('editedText') ?? '') : null;
     const result = getCopyColumnResult(state, scope);
@@ -2895,37 +2554,6 @@ async function submitCopyColumnModal(formData) {
         : generatedOutput.valueCount;
 
     try {
-        if (isDocumentIntent) {
-            if (!isMarkdownTodo) {
-                throw new Error('Document export is only available for Markdown Todo columns.');
-            }
-
-            const document = await createDocumentFromMarkdownExport({
-                filename: buildCopyColumnDocumentFilename(columnName),
-                title: `${columnName || 'Column'} todos`,
-                content: buildCopyColumnDocumentContent({
-                    state,
-                    columnName,
-                    text,
-                    valueCount,
-                }),
-            });
-
-            if (!document) {
-                throw new Error('Document could not be created.');
-            }
-
-            closeModal();
-            showToast(
-                `Document "${document.filename}" created · ${formatNumber(valueCount)} ${
-                    valueCount === 1 ? 'item' : 'items'
-                }`,
-                'success',
-            );
-            router.navigate(`/documents/${encodeURIComponent(document.id)}`);
-            return;
-        }
-
         if (isExportIntent) {
             const metadata = getCopyColumnExportMetadata(copyMode);
 
@@ -2955,24 +2583,12 @@ async function submitCopyColumnModal(formData) {
             'success',
         );
     } catch (error) {
+        const failure = isExportIntent ? 'Column export failed.' : 'Clipboard access failed.';
         setCopyColumnModalError({
-            code: isDocumentIntent
-                ? 'COPY_COLUMN_DOCUMENT_EXPORT_FAILED'
-                : isExportIntent
-                  ? 'COPY_COLUMN_EXPORT_FAILED'
-                  : 'CLIPBOARD_ACCESS_FAILED',
-            message:
-                error?.message ||
-                (isDocumentIntent
-                    ? 'Document export failed.'
-                    : isExportIntent
-                      ? 'Column export failed.'
-                      : 'Clipboard access failed.'),
+            code: isExportIntent ? 'COPY_COLUMN_EXPORT_FAILED' : 'CLIPBOARD_ACCESS_FAILED',
+            message: error?.message || failure,
         });
-        showToast(
-            isDocumentIntent ? 'Document export failed.' : isExportIntent ? 'Column export failed.' : 'Clipboard access failed.',
-            'alert',
-        );
+        showToast(failure, 'alert');
     }
 }
 
@@ -3097,9 +2713,6 @@ async function handleAction(actionNode) {
         case 'export-row-editor-json':
             exportRowEditorJson();
             return;
-        case 'insert-row-editor-json-into-document':
-            await insertRowEditorJsonIntoDocument();
-            return;
         case 'open-modal':
             openModal(actionNode.dataset.modal, {
                 columnId: actionNode.dataset.columnId,
@@ -3112,108 +2725,6 @@ async function handleAction(actionNode) {
                 columnName: actionNode.dataset.columnName ?? '',
                 mode: actionNode.dataset.copyMode,
             });
-            return;
-        case 'create-document': {
-            const document = await createDocument();
-
-            if (document?.id) {
-                router.navigate(`/documents/${encodeURIComponent(document.id)}`);
-            }
-            return;
-        }
-        case 'open-create-document-folder-modal':
-            openCreateDocumentFolderModal();
-            return;
-        case 'move-document-to-folder':
-            await moveCurrentDocumentToFolder(actionNode.dataset.folderId || null);
-            return;
-        case 'select-document': {
-            const documentId = String(actionNode.dataset.documentId ?? '').trim();
-
-            if (documentId) {
-                router.navigate(`/documents/${encodeURIComponent(documentId)}`);
-            }
-            return;
-        }
-        case 'retry-document-save':
-            resolveDocumentSaveError('retry');
-            return;
-        case 'discard-document-changes':
-            resolveDocumentSaveError('discard');
-            return;
-        case 'save-document':
-            clearDocumentAutosaveTimer();
-            await saveCurrentDocument();
-            return;
-        case 'export-document-markdown':
-            exportCurrentDocument('md');
-            return;
-        case 'export-document-text':
-            exportCurrentDocument('txt');
-            return;
-        case 'open-document-insert-table-modal':
-            await openDocumentInsertTableModal(getCurrentDocumentEditorInsertionRange());
-            return;
-        case 'open-document-insert-chart-modal':
-            await openDocumentInsertChartModal(getCurrentDocumentEditorInsertionRange());
-            return;
-        case 'relink-document-chart':
-            await openDocumentInsertChartModal(null, {
-                lineIndex: actionNode.dataset.lineIndex,
-                path: actionNode.dataset.chartPath,
-            });
-            return;
-        case 'open-document-insert-note-modal':
-            await openDocumentInsertNoteModal(getCurrentDocumentEditorInsertionRange());
-            return;
-        case 'open-document-insert-table-definition-modal':
-            await openDocumentInsertTableDefinitionModal(getCurrentDocumentEditorInsertionRange());
-            return;
-        case 'insert-document-saved-queries': {
-            const inserted = await insertCurrentDocumentSavedQueries(getCurrentDocumentEditorInsertionRange());
-
-            if (inserted) {
-                scheduleDocumentAutosave(getState().documents.selectedId);
-            }
-            return;
-        }
-        case 'insert-document-time-metadata': {
-            const inserted = await insertCurrentDocumentTimeMetadata(getCurrentDocumentEditorInsertionRange());
-
-            if (inserted) {
-                scheduleDocumentAutosave(getState().documents.selectedId);
-            }
-            return;
-        }
-        case 'insert-document-database-info': {
-            const inserted = await insertCurrentDocumentDatabaseInfo(getCurrentDocumentEditorInsertionRange());
-
-            if (inserted) {
-                scheduleDocumentAutosave(getState().documents.selectedId);
-            }
-            return;
-        }
-        case 'import-document-markdown': {
-            const fileInput = document.querySelector('[data-bind="document-import-file"]');
-
-            if (!(fileInput instanceof HTMLInputElement)) {
-                return;
-            }
-
-            fileInput.value = '';
-            fileInput.click();
-            return;
-        }
-        case 'delete-document':
-            openDeleteDocumentModal();
-            return;
-        case 'toggle-document-pane':
-            toggleDocumentsPane(actionNode.dataset.pane);
-            return;
-        case 'toggle-document-todo':
-            if (toggleCurrentDocumentTodo(actionNode.dataset.lineIndex)) {
-                scheduleDocumentAutosave(getState().documents.selectedId);
-            }
             return;
         case 'open-create-query-chart-modal':
             openCreateQueryChartModal();
@@ -3648,9 +3159,6 @@ async function handleAction(actionNode) {
         case 'toggle-table-designer-tables':
             toggleTableDesignerTablesPanel();
             return;
-        case 'toggle-documents-panel':
-            toggleDocumentsPanel();
-            return;
         case 'select-structure-entry':
             if (actionNode.dataset.entryName) {
                 await selectStructureEntry(actionNode.dataset.entryName);
@@ -4016,17 +3524,6 @@ function isEditableShortcutTarget(target) {
     return role === 'textbox' || role === 'searchbox' || role === 'combobox';
 }
 
-// Image errors do not bubble. Both the document and chart picker use the
-// browser's existing image request to detect an unavailable publication.
-document.addEventListener('error', event => {
-    const image = event.target;
-    if (!(image instanceof HTMLImageElement) || !image.hasAttribute('data-linked-chart-image')) return;
-    const fallback = image.closest('[data-linked-chart]')?.querySelector('[data-linked-chart-missing]');
-    if (!fallback) return;
-    image.hidden = true;
-    fallback.hidden = false;
-}, true);
-
 document.addEventListener('click', event => {
     const target = event.target instanceof Element ? event.target : null;
 
@@ -4066,15 +3563,6 @@ window.addEventListener('focus', refreshDatabaseStatus);
 document.addEventListener('focusin', event => {
     syncBrowseRowFocus(event.target);
     modalFocus.rememberTrigger(event.target);
-    rememberDocumentEditorInsertionRangeFromTarget(event.target);
-});
-
-document.addEventListener('keyup', event => {
-    rememberDocumentEditorInsertionRangeFromTarget(event.target);
-});
-
-document.addEventListener('pointerup', event => {
-    rememberDocumentEditorInsertionRangeFromTarget(event.target);
 });
 
 let dataSheetColumnResize = null;
@@ -4131,18 +3619,6 @@ document.addEventListener('pointerup', event => {
     );
     dataSheetColumnResize = null;
     document.body.classList.remove('is-resizing-data-sheet-column');
-});
-
-document.addEventListener(
-    'select',
-    event => {
-        rememberDocumentEditorInsertionRangeFromTarget(event.target);
-    },
-    true,
-);
-
-document.addEventListener('selectionchange', () => {
-    rememberDocumentEditorInsertionRangeFromTarget(document.activeElement);
 });
 
 // Closing a drawer can re-render the workspace, replacing the original control.
@@ -4225,21 +3701,6 @@ document.addEventListener('keydown', event => {
         return;
     }
     const state = getState();
-
-    if (
-        (event.key === 's' || event.key === 'S') &&
-        (event.ctrlKey || event.metaKey) &&
-        !event.altKey &&
-        !event.shiftKey &&
-        !event.defaultPrevented &&
-        state.route.name === 'documents'
-    ) {
-        event.preventDefault();
-        if (shellRefs.view.inert) return;
-        clearDocumentAutosaveTimer();
-        void saveCurrentDocument();
-        return;
-    }
 
     if (
         event.key === '/' &&
@@ -4470,18 +3931,6 @@ document.addEventListener('input', event => {
         const modified = setCurrentQuery(bindNode.value, { defer: true });
         const indicator = shellRefs.view.querySelector('[data-query-modified]');
         if (indicator) indicator.hidden = !modified;
-        return;
-    }
-
-    if (bindNode.dataset.bind === 'document-field') {
-        rememberDocumentEditorInsertionRangeFromTarget(bindNode);
-        updateCurrentDocumentDraftField(bindNode.dataset.field, bindNode.value);
-        scheduleDocumentAutosave(getState().documents.selectedId);
-        return;
-    }
-
-    if (bindNode.dataset.bind === 'documents-search') {
-        setDocumentsSearchQuery(bindNode.value);
         return;
     }
 
@@ -4723,36 +4172,6 @@ document.addEventListener('change', event => {
         return;
     }
 
-    if (bindNode.dataset.bind === 'document-import-file') {
-        void handleDocumentMarkdownImport(bindNode);
-        return;
-    }
-
-    if (bindNode.dataset.bind === 'document-insert-query-select') {
-        updateDocumentInsertQuerySelection(bindNode.value);
-        return;
-    }
-
-    if (bindNode.dataset.bind === 'document-insert-chart-select') {
-        updateDocumentInsertChartSelection(bindNode.value);
-        return;
-    }
-
-    if (bindNode.dataset.bind === 'document-table-definition-select') {
-        updateDocumentTableDefinitionSelection(bindNode.value);
-        return;
-    }
-
-    if (bindNode.dataset.bind === 'document-table-definition-option') {
-        updateDocumentTableDefinitionOption(bindNode.dataset.option, bindNode.checked);
-        return;
-    }
-
-    if (bindNode.dataset.bind === 'document-table-definition-row-count') {
-        updateDocumentTableDefinitionSampleRowCount(bindNode.value);
-        return;
-    }
-
     if (bindNode.dataset.bind === 'table-designer-field') {
         if (bindNode instanceof HTMLInputElement && bindNode.type === 'checkbox') {
             updateCurrentTableDesignerField(bindNode.dataset.field, bindNode.checked);
@@ -4956,55 +4375,9 @@ document.addEventListener('submit', async event => {
         case 'clear-query-history-confirm':
             await submitClearQueryHistoryConfirmation();
             return;
-        case 'delete-document-confirm': {
-            const result = await submitDeleteDocumentConfirmation();
-
-            if (result.deleted) {
-                router.navigate(
-                    result.nextDocumentId ? `/documents/${encodeURIComponent(result.nextDocumentId)}` : '/documents',
-                );
-            }
-            return;
-        }
         case 'delete-api-token-confirm':
             await submitDeleteSettingsApiTokenConfirmation();
             return;
-        case 'create-document-folder': {
-            await submitCreateDocumentFolder(String(formData.get('name') ?? ''));
-            return;
-        }
-        case 'document-insert-table': {
-            const inserted = await submitDocumentInsertTable();
-
-            if (inserted) {
-                scheduleDocumentAutosave(getState().documents.selectedId);
-            }
-            return;
-        }
-        case 'document-insert-chart': {
-            const inserted = submitDocumentInsertChart();
-
-            if (inserted) {
-                scheduleDocumentAutosave(getState().documents.selectedId);
-            }
-            return;
-        }
-        case 'document-insert-table-definition': {
-            const inserted = await submitDocumentInsertTableDefinition();
-
-            if (inserted) {
-                scheduleDocumentAutosave(getState().documents.selectedId);
-            }
-            return;
-        }
-        case 'document-insert-note': {
-            const inserted = submitDocumentInsertNote();
-
-            if (inserted) {
-                scheduleDocumentAutosave(getState().documents.selectedId);
-            }
-            return;
-        }
         case 'apply-row-update-preview':
             if (await submitRowUpdatePreviewConfirmation()) {
                 shellRefs.view.querySelector('[data-action="show-new-sheet-row"]')?.focus({ preventScroll: true });
@@ -5070,6 +4443,5 @@ document.addEventListener('submit', async event => {
 subscribe((state, change) => {
     router.syncDataRoute(state.route);
     renderApp(state, change);
-    if (state.route.name === 'documents') mountDocumentPreview(shellRefs.view, state);
 });
 router.start(initializeApp);

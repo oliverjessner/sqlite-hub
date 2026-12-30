@@ -6,7 +6,6 @@ const synchronousScripts = [
   "/vendor/echarts/dist/echarts.min.js",
   "/vendor/elkjs/lib/elk.bundled.js",
   "/vendor/cytoscape-elk/dist/cytoscape-elk.js",
-  "/vendor/marked/lib/marked.umd.js",
 ];
 
 async function landing(page, url, variant) {
@@ -98,9 +97,6 @@ async function sampleRun(t, createBrowserSession, seed, variant) {
     `),
   });
   const { query, first } = await seed({ ...session, sample });
-  const doc = services.appStateStore.createDatabaseDocument(sample.id, {
-    filename: "notes.md", content: "# Summary\n\n**Two notes**",
-  });
   // Open the file in the same document. No reload or fresh script cache between measurements.
   await page.locator('.landing-view [data-modal="open-connection"]').click();
   const form = page.locator('[data-form="open-connection"]');
@@ -114,8 +110,6 @@ async function sampleRun(t, createBrowserSession, seed, variant) {
     checkLoads("echarts");
     metrics[`graph${pass}Ms`] = await visit(page, "#/structure", "[data-structure-graph-canvas] canvas");
     checkLoads("cytoscape");
-    metrics[`markdown${pass}Ms`] = await visit(page, `#/documents/${doc.id}`, "[data-document-preview] strong");
-    checkLoads("marked");
   }
   return metrics;
 }

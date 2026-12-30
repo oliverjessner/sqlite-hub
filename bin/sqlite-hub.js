@@ -39,7 +39,6 @@ Commands:
   table       Inspect database tables
   row         Work with individual rows
   query       Run and manage SQL queries
-  doc         Work with Markdown documents
   backup      Manage database backups
   types       Generate application types
 
@@ -129,15 +128,6 @@ Actions:
   export        Export a saved query
 
 Run "sqlite-hub query <action> --help" for action details.`,
-    doc: `Usage:
-  sqlite-hub doc <action> [arguments] [options]
-
-Actions:
-  list          List Markdown documents
-  show          Show a Markdown document
-  export        Export a Markdown document
-
-Run "sqlite-hub doc <action> --help" for action details.`,
     backup: `Usage:
   sqlite-hub backup <action> [arguments] [options]
 
@@ -200,18 +190,6 @@ Create or update a saved query without executing it.`,
   sqlite-hub query export <query> --db <database> [--format <format>] [--output <file>]
 
 Export a saved query as csv, tsv, md, or json.`,
-    'doc list': `Usage:
-  sqlite-hub doc list --db <database> [--json]
-
-List Markdown documents.`,
-    'doc show': `Usage:
-  sqlite-hub doc show <document> --db <database> [--json]
-
-Show a Markdown document.`,
-    'doc export': `Usage:
-  sqlite-hub doc export <document> --db <database> [--output <file>]
-
-Export a Markdown document to a file.`,
     'backup list': `Usage:
   sqlite-hub backup list --db <database> [--json]
 
@@ -308,21 +286,6 @@ const COMMAND_SPECS = {
         requiredOptions: ['db'],
         defaults: { format: 'csv' },
     },
-    'doc list': {
-        positionalCount: 0,
-        options: ['db', 'json'],
-        requiredOptions: ['db'],
-    },
-    'doc show': {
-        positionalCount: 1,
-        options: ['db', 'json'],
-        requiredOptions: ['db'],
-    },
-    'doc export': {
-        positionalCount: 1,
-        options: ['db', 'output'],
-        requiredOptions: ['db'],
-    },
     'backup list': {
         positionalCount: 0,
         options: ['db', 'json'],
@@ -381,7 +344,6 @@ const RESOURCE_ACTIONS = {
     table: new Set(['list', 'info']),
     row: new Set(['get']),
     query: new Set(['list', 'show', 'run', 'exec', 'save', 'export']),
-    doc: new Set(['list', 'show', 'export']),
     backup: new Set(['list', 'create']),
     types: new Set(['generate']),
 };
@@ -961,49 +923,6 @@ function generateTypes({ databaseService, conn, tableName, options }) {
     process.stdout.write(`${result.code}\n`);
 }
 
-function listDocuments(databaseService, conn, jsonOutput = false) {
-    const documents = databaseService.listDocuments(conn.id);
-
-    if (jsonOutput) {
-        writeJson({ items: documents, total: documents.length });
-        return;
-    }
-
-    if (documents.length === 0) {
-        console.log(`No documents found for ${conn.label}.`);
-        return;
-    }
-
-    console.log(`\nDocuments for ${conn.label} (${documents.length}):`);
-    console.log('─'.repeat(60));
-    documents.forEach((document, index) => {
-        console.log(`${index + 1}. ${document.filename}`);
-        console.log(`   Updated: ${document.updatedAt}`);
-        console.log(`   Characters: ${document.contentLength}`);
-    });
-    console.log('');
-}
-
-function showDocumentMarkdown({ databaseService, conn, documentName, jsonOutput = false }) {
-    const document = databaseService.getDocument(conn.id, documentName);
-
-    if (jsonOutput) {
-        writeJson(document);
-        return;
-    }
-
-    console.log(document.content ?? '');
-}
-
-function exportDocumentMarkdown({ databaseService, conn, documentName, output }) {
-    const result = databaseService.exportDocument(conn.id, documentName);
-    const outputPath = resolveOutputPath(output, result.filename);
-    writeOutputFile(outputPath, result.content);
-    console.log(`Exported document: ${result.document.filename}`);
-    console.log(`Characters: ${result.document.contentLength}`);
-    console.log(`File: ${outputPath}`);
-}
-
 function listManagedBackups({ databaseService, conn, jsonOutput = false }) {
     const backups = databaseService.listBackups(conn.id);
 
@@ -1187,9 +1106,6 @@ function describeCliAccess(command, argv = []) {
         'query exec': ['cli.query.execute.saved', 'query', firstArgument],
         'query save': ['cli.query.create.stored', 'query', command.options.name],
         'query export': ['cli.query.export', 'query', firstArgument],
-        'doc list': ['cli.documents.list', 'database', command.options.db],
-        'doc show': ['cli.document.get', 'document', firstArgument],
-        'doc export': ['cli.document.export', 'document', firstArgument],
         'backup list': ['cli.backups.list', 'database', command.options.db],
         'backup create': ['cli.backup.create', 'database', command.options.db],
         'types generate': ['cli.table.types.generate', 'table', firstArgument],
@@ -1381,25 +1297,6 @@ async function main(argv = process.argv.slice(2), dependencies = {}) {
                     conn,
                     queryName: command.arguments[0],
                     format: command.options.format,
-                    output: command.options.output,
-                });
-                return;
-            case 'doc list':
-                listDocuments(databaseService, conn, command.options.json);
-                return;
-            case 'doc show':
-                showDocumentMarkdown({
-                    databaseService,
-                    conn,
-                    documentName: command.arguments[0],
-                    jsonOutput: command.options.json,
-                });
-                return;
-            case 'doc export':
-                exportDocumentMarkdown({
-                    databaseService,
-                    conn,
-                    documentName: command.arguments[0],
                     output: command.options.output,
                 });
                 return;

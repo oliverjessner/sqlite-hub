@@ -3,7 +3,6 @@ const crypto = require('node:crypto');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const Database = require('better-sqlite3');
-const { resolveLinkedChartUrl } = require('../../../frontend/js/lib/linkedChartUrl.mjs');
 const { withWriteTransaction } = require('../sqlite/writeTransaction');
 const { ConflictError, NotFoundError, ValidationError } = require('../../utils/errors');
 const { resolveUserPath } = require('../../utils/fileValidation');
@@ -38,8 +37,6 @@ const DEFAULT_STATE = {
 const LEGACY_STATE_FILENAME = 'app-state.json';
 const STATE_DATABASE_FILENAME = 'sqlite-hub-state.db';
 const MAX_CONNECTION_TAG_NAME_LENGTH = 40;
-const MAX_DOCUMENT_CONTENT_BYTES = 5 * 1024 * 1024;
-const MAX_DOCUMENT_FILENAME_LENGTH = 160;
 const QUERY_EXECUTION_SOURCES = new Set(['api', 'cli', 'user', 'mcp']);
 const ACCESS_LOG_SOURCES = new Set(['api', 'cli', 'user', 'mcp']);
 const ACCESS_LOG_STATUSES = new Set(['success', 'error']);
@@ -62,7 +59,7 @@ function activityId(kind, id) {
 
 const REMOVED_SETTING_KEYS = new Set(['maxSqlHistory']);
 
-function normalizeDocumentDatabaseKey(databaseKey) {
+function normalizeDatabaseKey(databaseKey) {
     const normalizedDatabaseKey = String(databaseKey ?? '').trim();
 
     if (!normalizedDatabaseKey) {
@@ -70,109 +67,6 @@ function normalizeDocumentDatabaseKey(databaseKey) {
     }
 
     return normalizedDatabaseKey;
-}
-
-function findLinkedChartIds(content, databaseKey, chartIds) {
-    // Load the Markdown parser only for candidate documents, never during startup.
-    const { marked } = require('marked');
-    const linked = new Set();
-    marked.walkTokens(marked.lexer(content), token => {
-        if (token.type !== 'image') return;
-        const chart = resolveLinkedChartUrl(token.href);
-        if (chart?.databaseId === databaseKey && chartIds.has(chart.id)) linked.add(chart.id);
-    });
-    return [...linked].sort((a, b) => a - b);
-}
-
-function normalizeDocumentId(documentId) {
-    const normalizedDocumentId = String(documentId ?? '').trim();
-
-    if (!normalizedDocumentId) {
-        throw new ValidationError('Document id is required.');
-    }
-
-    return normalizedDocumentId;
-}
-
-function normalizeDocumentFolderId(folderId) {
-    const normalizedFolderId = String(folderId ?? '').trim();
-
-    return normalizedFolderId || null;
-}
-
-function normalizeDocumentFolderName(name) {
-    const normalizedName = String(name ?? '')
-        .trim()
-        .replace(/[\u0000-\u001f\u007f]/g, ' ')
-        .replace(/[\\/]+/g, ' ')
-        .replace(/\s+/g, ' ')
-        .replace(/^\.+/, '')
-        .trim();
-
-    if (!normalizedName) {
-        throw new ValidationError('Folder name is required.');
-    }
-
-    if (normalizedName.length > 80) {
-        throw new ValidationError('Folder name must not exceed 80 characters.');
-    }
-
-    return normalizedName;
-}
-
-function splitMarkdownFilename(filename) {
-    const normalizedFilename = String(filename ?? '');
-    const extensionMatch = normalizedFilename.match(/\.md$/i);
-
-    if (!extensionMatch) {
-        return {
-            baseName: normalizedFilename,
-            extension: '.md',
-        };
-    }
-
-    return {
-        baseName: normalizedFilename.slice(0, -extensionMatch[0].length),
-        extension: normalizedFilename.slice(-extensionMatch[0].length),
-    };
-}
-
-function normalizeDocumentFilename(value, fallback = 'Untitled.md') {
-    let filename = String(value ?? '').trim();
-
-    if (!filename) {
-        filename = fallback;
-    }
-
-    filename = filename
-        .replace(/[\u0000-\u001f\u007f]/g, ' ')
-        .replace(/[\\/]+/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim()
-        .replace(/^\.+/, '')
-        .trim();
-
-    if (!filename) {
-        filename = fallback;
-    }
-
-    if (!/\.md$/i.test(filename)) {
-        filename = `${filename}.md`;
-    }
-
-    if (filename.length > MAX_DOCUMENT_FILENAME_LENGTH) {
-        const { baseName, extension } = splitMarkdownFilename(filename);
-        filename = `${baseName.slice(0, MAX_DOCUMENT_FILENAME_LENGTH - extension.length)}${extension}`;
-    }
-
-    return filename;
-}
-
-function buildDocumentTitleFromFilename(filename) {
-    const { baseName } = splitMarkdownFilename(filename);
-    const title = baseName.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
-
-    return title || 'Untitled';
 }
 
 function normalizeQueryExecutionSource(value, fallback = 'user') {
@@ -264,28 +158,6 @@ function normalizeAccessLogMetadata(metadata = {}) {
         truncated: true,
         originalBytes: Buffer.byteLength(serialized, 'utf8'),
     });
-}
-
-function normalizeDocumentTitle(value, filename) {
-    const title = String(value ?? '').trim();
-
-    return title || buildDocumentTitleFromFilename(filename);
-}
-
-function normalizeDocumentContent(value) {
-    const content = String(value ?? '');
-    const byteLength = Buffer.byteLength(content, 'utf8');
-
-    if (byteLength > MAX_DOCUMENT_CONTENT_BYTES) {
-        throw new ValidationError('Document content is too large.', {
-            details: {
-                maxBytes: MAX_DOCUMENT_CONTENT_BYTES,
-                actualBytes: byteLength,
-            },
-        });
-    }
-
-    return content;
 }
 
 function normalizeConnectionTagName(value) {
@@ -649,33 +521,6 @@ class AppStateStore {
         updated_at TEXT NOT NULL
       );
 
-      CREATE TABLE IF NOT EXISTS database_documents (
-        id TEXT PRIMARY KEY,
-        database_key TEXT NOT NULL,
-        folder_id TEXT,
-        title TEXT NOT NULL,
-        filename TEXT NOT NULL,
-        content TEXT NOT NULL DEFAULT '',
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        UNIQUE(database_key, filename)
-      );
-
-      CREATE INDEX IF NOT EXISTS idx_database_documents_database_updated
-      ON database_documents(database_key, updated_at DESC, id ASC);
-
-      CREATE TABLE IF NOT EXISTS database_document_folders (
-        id TEXT PRIMARY KEY,
-        database_key TEXT NOT NULL,
-        name TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        UNIQUE(database_key, name)
-      );
-
-      CREATE INDEX IF NOT EXISTS idx_database_document_folders_database_name
-      ON database_document_folders(database_key, name COLLATE NOCASE, id ASC);
-
       CREATE TABLE IF NOT EXISTS api_tokens (
         id TEXT PRIMARY KEY,
         database_key TEXT NOT NULL,
@@ -769,38 +614,7 @@ class AppStateStore {
           CREATE INDEX IF NOT EXISTS idx_access_log_activity
           ON access_log(database_key, ${activityTime('started_at')} DESC, ${activityId('access', 'id')} DESC, source);
         `);
-        this.ensureDatabaseDocumentsSchema();
         this.ensureMediaTaggingConfigSchema();
-    }
-
-    ensureDatabaseDocumentsSchema() {
-        const columns = new Set(
-            this.db
-                .prepare('PRAGMA table_info(database_documents)')
-                .all()
-                .map(column => column.name),
-        );
-
-        if (!columns.has('folder_id')) {
-            this.db.exec('ALTER TABLE database_documents ADD COLUMN folder_id TEXT');
-        }
-
-        this.db.exec(`
-      CREATE INDEX IF NOT EXISTS idx_database_documents_folder_updated
-      ON database_documents(database_key, folder_id, updated_at DESC, id ASC);
-
-      CREATE TABLE IF NOT EXISTS database_document_folders (
-        id TEXT PRIMARY KEY,
-        database_key TEXT NOT NULL,
-        name TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        UNIQUE(database_key, name)
-      );
-
-      CREATE INDEX IF NOT EXISTS idx_database_document_folders_database_name
-      ON database_document_folders(database_key, name COLLATE NOCASE, id ASC);
-    `);
     }
 
     ensureAccessLogSchema() {
@@ -2085,31 +1899,11 @@ class AppStateStore {
     }
 
     getChartDeletionImpact(databaseKey, charts, target = '') {
-        const key = normalizeDocumentDatabaseKey(databaseKey);
+        const key = normalizeDatabaseKey(databaseKey);
         const chartIds = new Set(charts.map(chart => Number(chart.id)));
-        const documents = [];
         const hash = crypto.createHash('sha256');
         hash.update(JSON.stringify([key, target, [...chartIds].sort((a, b) => a - b)]));
-
-        if (chartIds.size) {
-            // Stream candidate documents once for the whole deletion. The database/filename
-            // index gives us a stable order even if unrelated document text is edited.
-            const candidates = this.db.prepare(`
-                SELECT id, filename, title, content
-                FROM database_documents
-                WHERE database_key = ? AND instr(content, '![') AND instr(content, 'chart')
-                ORDER BY filename
-            `);
-            for (const { id, filename, title, content } of candidates.iterate(key)) {
-                const linkedIds = findLinkedChartIds(content, key, chartIds);
-                if (!linkedIds.length) continue;
-
-                documents.push({ id, filename, title });
-                hash.update(JSON.stringify([id, filename, title, linkedIds]));
-            }
-        }
-
-        return { chartCount: chartIds.size, documents, token: hash.digest('base64url') };
+        return { chartCount: chartIds.size, token: hash.digest('base64url') };
     }
 
     getQueryHistoryChartById(chartId) {
@@ -2716,12 +2510,6 @@ class AppStateStore {
                 search: normalizeAccessLogText(options.search) ?? '',
             },
         };
-    }
-
-    getLatestActivityLogTimestamp(databaseKey) {
-        const sources = this.activitySources({ databaseKey });
-        const row = this.db.prepare(this.activityPageKeys(sources)).get(...sources.flatMap(source => source.params), 1, 0);
-        return row?.occurred_at ?? null;
     }
 
     updateQueryHistoryField(historyId, fieldName, value, databaseKey) {
@@ -3764,7 +3552,7 @@ class AppStateStore {
     }
 
     listApiTokenUsageStats(databaseKey) {
-        const normalizedDatabaseKey = normalizeDocumentDatabaseKey(databaseKey);
+        const normalizedDatabaseKey = normalizeDatabaseKey(databaseKey);
         const statsByTokenId = new Map();
         const rows = this.db
             .prepare(
@@ -3812,7 +3600,7 @@ class AppStateStore {
     }
 
     getDatabaseApiQueryRunUsageStats(databaseKey) {
-        const normalizedDatabaseKey = normalizeDocumentDatabaseKey(databaseKey);
+        const normalizedDatabaseKey = normalizeDatabaseKey(databaseKey);
         const row = this.db
             .prepare(
                 `
@@ -3833,7 +3621,7 @@ class AppStateStore {
     }
 
     listApiTokens(databaseKey) {
-        const normalizedDatabaseKey = normalizeDocumentDatabaseKey(databaseKey);
+        const normalizedDatabaseKey = normalizeDatabaseKey(databaseKey);
         const usageStatsByTokenId = this.listApiTokenUsageStats(normalizedDatabaseKey);
         const rows = this.db
             .prepare(
@@ -3877,7 +3665,7 @@ class AppStateStore {
     }
 
     createApiToken({ databaseKey, name, tokenHash, tokenPrefix }) {
-        const normalizedDatabaseKey = normalizeDocumentDatabaseKey(databaseKey);
+        const normalizedDatabaseKey = normalizeDatabaseKey(databaseKey);
         const id = crypto.randomUUID();
         const createdAt = new Date().toISOString();
 
@@ -3930,7 +3718,7 @@ class AppStateStore {
     }
 
     deleteApiToken(databaseKey, tokenId) {
-        const normalizedDatabaseKey = normalizeDocumentDatabaseKey(databaseKey);
+        const normalizedDatabaseKey = normalizeDatabaseKey(databaseKey);
         const normalizedTokenId = String(tokenId ?? '').trim();
 
         if (!normalizedTokenId) {
@@ -3947,341 +3735,6 @@ class AppStateStore {
 
         return {
             id: normalizedTokenId,
-            deleted: true,
-        };
-    }
-
-    decorateDatabaseDocumentRow(row = {}) {
-        return {
-            id: String(row.id ?? ''),
-            databaseKey: row.database_key ?? row.databaseKey ?? '',
-            folderId: row.folder_id ?? row.folderId ?? null,
-            title: String(row.title ?? ''),
-            filename: String(row.filename ?? ''),
-            content: row.content === undefined ? undefined : String(row.content ?? ''),
-            contentLength: Number(row.content_length ?? row.contentLength ?? 0),
-            createdAt: row.created_at ?? row.createdAt ?? null,
-            updatedAt: row.updated_at ?? row.updatedAt ?? null,
-        };
-    }
-
-    decorateDatabaseDocumentFolderRow(row = {}) {
-        return {
-            id: String(row.id ?? ''),
-            databaseKey: row.database_key ?? row.databaseKey ?? '',
-            name: String(row.name ?? ''),
-            createdAt: row.created_at ?? row.createdAt ?? null,
-            updatedAt: row.updated_at ?? row.updatedAt ?? null,
-        };
-    }
-
-    listDatabaseDocumentFolders(databaseKey) {
-        const normalizedDatabaseKey = normalizeDocumentDatabaseKey(databaseKey);
-
-        return this.db
-            .prepare(
-                `
-          SELECT
-            id,
-            database_key,
-            name,
-            created_at,
-            updated_at
-          FROM database_document_folders
-          WHERE database_key = ?
-          ORDER BY name COLLATE NOCASE ASC, id ASC
-        `,
-            )
-            .all(normalizedDatabaseKey)
-            .map(row => this.decorateDatabaseDocumentFolderRow(row));
-    }
-
-    getDatabaseDocumentFolder(databaseKey, folderId) {
-        const normalizedDatabaseKey = normalizeDocumentDatabaseKey(databaseKey);
-        const normalizedFolderId = normalizeDocumentFolderId(folderId);
-
-        if (!normalizedFolderId) {
-            return null;
-        }
-
-        const row = this.db
-            .prepare(
-                `
-          SELECT
-            id,
-            database_key,
-            name,
-            created_at,
-            updated_at
-          FROM database_document_folders
-          WHERE database_key = ?
-            AND id = ?
-        `,
-            )
-            .get(normalizedDatabaseKey, normalizedFolderId);
-
-        if (!row) {
-            throw new NotFoundError('Document folder was not found.');
-        }
-
-        return this.decorateDatabaseDocumentFolderRow(row);
-    }
-
-    createDatabaseDocumentFolder(databaseKey, folder = {}) {
-        return withWriteTransaction(this.db, () => this.#insertDatabaseDocumentFolder(databaseKey, folder));
-    }
-
-    #insertDatabaseDocumentFolder(databaseKey, folder = {}) {
-        const normalizedDatabaseKey = normalizeDocumentDatabaseKey(databaseKey);
-        const name = normalizeDocumentFolderName(folder.name);
-        const now = new Date().toISOString();
-        const id = crypto.randomUUID();
-        const existingFolder = this.db
-            .prepare(
-                `
-          SELECT id
-          FROM database_document_folders
-          WHERE database_key = ?
-            AND name = ? COLLATE NOCASE
-          LIMIT 1
-        `,
-            )
-            .get(normalizedDatabaseKey, name);
-
-        if (existingFolder) {
-            throw new ConflictError('A folder with this name already exists.');
-        }
-
-        try {
-            this.db
-                .prepare(
-                    `
-            INSERT INTO database_document_folders (
-              id,
-              database_key,
-              name,
-              created_at,
-              updated_at
-            )
-            VALUES (?, ?, ?, ?, ?)
-          `,
-                )
-                .run(id, normalizedDatabaseKey, name, now, now);
-        } catch (error) {
-            if (error?.code === 'SQLITE_CONSTRAINT_UNIQUE') {
-                throw new ConflictError('A folder with this name already exists.');
-            }
-
-            throw error;
-        }
-
-        return this.getDatabaseDocumentFolder(normalizedDatabaseKey, id);
-    }
-
-    documentFilenameExists(databaseKey, filename, ignoredDocumentId = null) {
-        const row = this.db
-            .prepare(
-                `
-          SELECT id
-          FROM database_documents
-          WHERE database_key = ?
-            AND filename = ?
-            AND (? IS NULL OR id != ?)
-          LIMIT 1
-        `,
-            )
-            .get(databaseKey, filename, ignoredDocumentId, ignoredDocumentId);
-
-        return Boolean(row);
-    }
-
-    resolveUniqueDocumentFilename(databaseKey, desiredFilename, ignoredDocumentId = null) {
-        const normalizedFilename = normalizeDocumentFilename(desiredFilename);
-
-        if (!this.documentFilenameExists(databaseKey, normalizedFilename, ignoredDocumentId)) {
-            return normalizedFilename;
-        }
-
-        const { baseName, extension } = splitMarkdownFilename(normalizedFilename);
-
-        for (let index = 2; index < 1000; index += 1) {
-            const suffix = ` ${index}`;
-            const maxBaseLength = MAX_DOCUMENT_FILENAME_LENGTH - extension.length - suffix.length;
-            const candidate = `${baseName.slice(0, Math.max(1, maxBaseLength))}${suffix}${extension}`;
-
-            if (!this.documentFilenameExists(databaseKey, candidate, ignoredDocumentId)) {
-                return candidate;
-            }
-        }
-
-        throw new ConflictError('Could not create a unique document filename.');
-    }
-
-    listDatabaseDocuments(databaseKey) {
-        const normalizedDatabaseKey = normalizeDocumentDatabaseKey(databaseKey);
-
-        return this.db
-            .prepare(
-                `
-          SELECT
-            id,
-            database_key,
-            folder_id,
-            title,
-            filename,
-            LENGTH(content) AS content_length,
-            created_at,
-            updated_at
-          FROM database_documents
-          WHERE database_key = ?
-          ORDER BY updated_at DESC, id ASC
-        `,
-            )
-            .all(normalizedDatabaseKey)
-            .map(row => this.decorateDatabaseDocumentRow(row));
-    }
-
-    getDatabaseDocument(databaseKey, documentId) {
-        const normalizedDatabaseKey = normalizeDocumentDatabaseKey(databaseKey);
-        const normalizedDocumentId = normalizeDocumentId(documentId);
-        const row = this.db
-            .prepare(
-                `
-          SELECT
-            id,
-            database_key,
-            folder_id,
-            title,
-            filename,
-            content,
-            LENGTH(content) AS content_length,
-            created_at,
-            updated_at
-          FROM database_documents
-          WHERE database_key = ?
-            AND id = ?
-        `,
-            )
-            .get(normalizedDatabaseKey, normalizedDocumentId);
-
-        if (!row) {
-            throw new NotFoundError('Document was not found.');
-        }
-
-        return this.decorateDatabaseDocumentRow(row);
-    }
-
-    createDatabaseDocument(databaseKey, document = {}) {
-        return withWriteTransaction(this.db, () => this.#insertDatabaseDocument(databaseKey, document));
-    }
-
-    #insertDatabaseDocument(databaseKey, document = {}) {
-        const normalizedDatabaseKey = normalizeDocumentDatabaseKey(databaseKey);
-        const filename = this.resolveUniqueDocumentFilename(
-            normalizedDatabaseKey,
-            normalizeDocumentFilename(document.filename),
-        );
-        const folderId = normalizeDocumentFolderId(document.folderId);
-        if (folderId) {
-            this.getDatabaseDocumentFolder(normalizedDatabaseKey, folderId);
-        }
-
-        const title = normalizeDocumentTitle(document.title, filename);
-        const content = normalizeDocumentContent(document.content);
-        const now = new Date().toISOString();
-        const id = crypto.randomUUID();
-
-        this.db
-            .prepare(
-                `
-          INSERT INTO database_documents (
-            id,
-            database_key,
-            folder_id,
-            title,
-            filename,
-            content,
-            created_at,
-            updated_at
-          )
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        `,
-            )
-            .run(id, normalizedDatabaseKey, folderId, title, filename, content, now, now);
-
-        return this.getDatabaseDocument(normalizedDatabaseKey, id);
-    }
-
-    updateDatabaseDocument(databaseKey, documentId, patch = {}) {
-        return withWriteTransaction(this.db, () => this.#applyDatabaseDocumentChanges(databaseKey, documentId, patch));
-    }
-
-    #applyDatabaseDocumentChanges(databaseKey, documentId, patch = {}) {
-        const normalizedDatabaseKey = normalizeDocumentDatabaseKey(databaseKey);
-        const existingDocument = this.getDatabaseDocument(normalizedDatabaseKey, documentId);
-        const hasFilename = Object.prototype.hasOwnProperty.call(patch, 'filename');
-        const hasTitle = Object.prototype.hasOwnProperty.call(patch, 'title');
-        const hasContent = Object.prototype.hasOwnProperty.call(patch, 'content');
-        const hasFolderId = Object.prototype.hasOwnProperty.call(patch, 'folderId');
-        const folderId = hasFolderId ? normalizeDocumentFolderId(patch.folderId) : existingDocument.folderId;
-
-        if (folderId) {
-            this.getDatabaseDocumentFolder(normalizedDatabaseKey, folderId);
-        }
-
-        const filename = hasFilename
-            ? this.resolveUniqueDocumentFilename(
-                  normalizedDatabaseKey,
-                  normalizeDocumentFilename(patch.filename, existingDocument.filename),
-                  existingDocument.id,
-              )
-            : existingDocument.filename;
-        const title = hasTitle
-            ? normalizeDocumentTitle(patch.title, filename)
-            : hasFilename
-              ? buildDocumentTitleFromFilename(filename)
-              : existingDocument.title;
-        const content = hasContent ? normalizeDocumentContent(patch.content) : existingDocument.content;
-        const updatedAt = new Date().toISOString();
-
-        this.db
-            .prepare(
-                `
-          UPDATE database_documents
-          SET
-            folder_id = ?,
-            title = ?,
-            filename = ?,
-            content = ?,
-            updated_at = ?
-          WHERE database_key = ?
-            AND id = ?
-        `,
-            )
-            .run(folderId, title, filename, content, updatedAt, normalizedDatabaseKey, existingDocument.id);
-
-        return this.getDatabaseDocument(normalizedDatabaseKey, existingDocument.id);
-    }
-
-    deleteDatabaseDocument(databaseKey, documentId) {
-        const normalizedDatabaseKey = normalizeDocumentDatabaseKey(databaseKey);
-        const normalizedDocumentId = normalizeDocumentId(documentId);
-        const result = this.db
-            .prepare(
-                `
-          DELETE FROM database_documents
-          WHERE database_key = ?
-            AND id = ?
-        `,
-            )
-            .run(normalizedDatabaseKey, normalizedDocumentId);
-
-        if (result.changes < 1) {
-            throw new NotFoundError('Document was not found.');
-        }
-
-        return {
-            id: normalizedDocumentId,
             deleted: true,
         };
     }

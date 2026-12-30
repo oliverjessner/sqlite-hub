@@ -5,7 +5,7 @@ const { createChartImagesRouter } = require("./chartImages");
 
 const PACKAGE_ROOT = path.resolve(__dirname, "../..");
 const FRONTEND_ROOT = path.join(PACKAGE_ROOT, "frontend");
-const VENDOR_PACKAGES = ["cytoscape", "cytoscape-elk", "elkjs", "echarts", "material-symbols", "marked"];
+const VENDOR_PACKAGES = ["cytoscape", "cytoscape-elk", "elkjs", "echarts", "material-symbols"];
 
 function registerFrontendRoutes(app, { chartImageService }) {
   // auth: public favicon asset, which exposes no application data.

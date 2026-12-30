@@ -59,13 +59,7 @@ export function parseHash(hash = window.location.hash) {
                 },
             };
         case 'documents':
-            return {
-                name: 'documents',
-                path: cleanPath,
-                params: {
-                    documentId: segments[1] ? decodeRouteValue(segments[1]) : null,
-                },
-            };
+            return { name: 'landing', path: '/', params: {} };
         case 'editor':
             if (segments[1] === 'results') {
                 return { name: 'editorResults', path: '/editor/results', params: {} };
@@ -130,30 +124,20 @@ export function parseHash(hash = window.location.hash) {
     }
 }
 
-export function createRouter(onRouteChange, beforeRouteChange) {
+export function createRouter(onRouteChange) {
     let lastMenuHash = '#/';
-    let navigationVersion = 0;
 
     function resolveRoute(hash) {
         const route = parseHash(hash);
         if (route.name !== 'logs') {
-            lastMenuHash = route.name === 'data' ? `#${route.path}` : hash;
+            lastMenuHash = route.name === 'data' || route.name === 'landing' ? `#${route.path}` : hash;
             if (hash !== lastMenuHash) window.history.replaceState(null, '', lastMenuHash);
         }
         return route;
     }
 
-    const handleRouteChange = async () => {
-        const version = ++navigationVersion;
+    const handleRouteChange = () => {
         const hash = window.location.hash || '#/';
-        const pending = beforeRouteChange?.();
-        if (pending) {
-            // hashchange also fires for native links and Back/Forward. Keep the
-            // draft's URL while waiting, without triggering another route load.
-            window.history.replaceState(null, '', lastMenuHash);
-            if (!await pending || version !== navigationVersion) return;
-            window.history.replaceState(null, '', hash);
-        }
         return onRouteChange(resolveRoute(hash));
     };
 

@@ -70,10 +70,6 @@ function createFixture(t) {
       "2026-06-28T10:05:00.000Z",
       "2026-06-28T10:05:00.000Z"
     );
-  store.createDatabaseDocument(connection.id, {
-    filename: "Notes.md",
-    content: "# Notes\n",
-  });
 
   const databaseService = new DatabaseCommandService({ appStateStore: store });
   const statusService = new McpStatusService({
@@ -101,10 +97,11 @@ function createFixture(t) {
   };
 }
 
-test("MCP tool registration exposes the initial SQLite Hub tools", (t) => {
+test("MCP tool registration exposes the initial SQLite Hub tools", async (t) => {
   const { toolService } = createFixture(t);
   const names = toolService.listTools().map((tool) => tool.name);
-
+  assert.equal(names.includes("read_documents"), false);
+  await assert.rejects(toolService.callTool("read_documents", {}), { code: "MCP_TOOL_NOT_FOUND" });
   assert.ok(names.includes("list_connections"));
   assert.ok(names.includes("add_database"));
   assert.ok(names.includes("get_schema"));

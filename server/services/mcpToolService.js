@@ -210,14 +210,6 @@ const MCP_TOOL_DEFINITIONS = [
     ),
   },
   {
-    name: "read_documents",
-    description: "Read database-scoped Markdown documents, optionally filtered by filename or title.",
-    inputSchema: objectSchema({
-      databaseId: databaseIdProperty(),
-      documentName: { type: "string", description: "Optional document id, filename, or title." },
-    }, ["databaseId"]),
-  },
-  {
     name: "create_backup",
     description: "Create and verify a managed SQLite Hub backup using the existing backup mechanism.",
     inputSchema: objectSchema({
@@ -405,8 +397,6 @@ class McpToolService {
           });
         case "explain_query_plan":
           return this.databaseService.explainQueryPlan(args.databaseId, args.sql);
-        case "read_documents":
-          return this.databaseService.readDocuments(args.databaseId, args.documentName);
         case "create_backup":
           return summarizeBackup(
             await this.databaseService.createBackup(args.databaseId, {

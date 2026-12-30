@@ -199,8 +199,7 @@ test("row editor JSON actions render as an export dropdown", async () => {
   assert.match(html, /Copy to clipboard/);
   assert.match(html, /data-action="export-row-editor-json"/);
   assert.match(html, /JSON file/);
-  assert.match(html, /data-action="insert-row-editor-json-into-document"/);
-  assert.match(html, /Markdown document/);
+  assert.doesNotMatch(html, /data-action="insert-row-editor-json-into-document"/);
   assert.doesNotMatch(html, /Copy as JSON|Export as JSON/);
 });
 

@@ -54,7 +54,7 @@ test("markdown todo column export renders an editable preview textarea", async (
   assert.match(html, /<textarea[^>]+name="editedText"/);
   assert.match(html, /- \[ \] item1/);
   assert.match(html, /- \[ \] item2/);
-  assert.match(html, /Export to document folder/);
+  assert.doesNotMatch(html, /value="document"/);
 });
 
 test("regular copy column preview stays read-only", async () => {
@@ -216,9 +216,6 @@ test("generate data modal renders schema mappings and preview controls", async (
       result: null,
       detail: null,
     },
-    documents: {
-      selectedId: null,
-    },
     editor: {
       result: null,
     },
@@ -315,179 +312,4 @@ test("API token deletion uses the shared confirmation modal", async () => {
   assert.match(html, /shub_example\.\.\./);
   assert.match(html, /data-form="delete-api-token-confirm"/);
   assert.match(html, /Delete Token/);
-});
-
-test("document table definition modal filters shadow tables and renders options", async () => {
-  const { renderModal } = await loadModalModule();
-  const html = renderModal({
-    modal: {
-      kind: "document-insert-table-definition",
-      documentId: "doc-one",
-      tables: [
-        { name: "users", tableKind: "table", isShadow: false },
-        { name: "docs", tableKind: "virtual", isVirtual: true, isShadow: false },
-        { name: "docs_data", tableKind: "shadow", isShadow: true },
-      ],
-      selectedTableName: "docs",
-      markdownTable: true,
-      sqlDefinition: true,
-      sampleData: true,
-      sampleRowCount: 10,
-      loading: false,
-      error: null,
-      submitting: false,
-    },
-    connections: {
-      recent: [],
-    },
-    charts: {
-      result: null,
-      detail: null,
-    },
-    documents: {
-      selectedId: "doc-one",
-    },
-    editor: {
-      result: null,
-    },
-    mediaTagging: {
-      config: null,
-    },
-    tableDesigner: {
-      draft: null,
-    },
-  });
-
-  assert.match(html, /Insert Table Definition/);
-  assert.match(html, /data-form="document-insert-table-definition"/);
-  assert.match(html, /<option[^>]+value="users"/);
-  assert.match(html, /docs \(virtual\)/);
-  assert.doesNotMatch(html, /docs_data/);
-  assert.match(html, /data-bind="document-table-definition-option"/);
-  assert.match(html, /name="markdownTable"/);
-  assert.match(html, /name="sqlDefinition"/);
-  assert.match(html, /name="sampleData"/);
-  assert.match(html, /data-bind="document-table-definition-row-count"/);
-  assert.match(html, /<option value="10" selected>/);
-});
-
-function documentChartState() {
-  return {
-    modal: {
-      kind: "document-insert-chart",
-      documentId: "doc-one",
-      databaseId: "db-one",
-      charts: [
-        {
-          id: 1844,
-          name: "AI vs REAL",
-          chartType: "pie",
-          queryTitle: "Game totals",
-          publicUrl: "http://127.0.0.1:4173/db-one/chart/1844.png",
-        },
-      ],
-      selectedChartId: "1844",
-      loading: false,
-      error: null,
-      submitting: false,
-    },
-    connections: { recent: [] },
-    charts: { result: null, detail: null },
-    documents: { selectedId: "doc-one" },
-    editor: { result: null },
-    mediaTagging: { config: null },
-    tableDesigner: { draft: null },
-  };
-}
-
-test("the linked chart dialog explains the link and uses the current URL only for the PNG preview", async () => {
-  const { renderModal } = await loadModalModule();
-  const state = documentChartState();
-  const html = renderModal(state);
-  const { publicUrl } = state.modal.charts[0];
-
-  assert.match(html, /Documents \/\/ Linked chart/);
-  assert.match(html, /latest published PNG/);
-  assert.match(html, /different port/);
-  assert.match(html, /source chart is deleted, relink/);
-  assert.match(html, /data-form="document-insert-chart"/);
-  assert.match(html, /data-bind="document-insert-chart-select"/);
-  assert.match(html, /AI vs REAL \(Pie\) — Game totals/);
-  assert.match(html, /Published PNG Preview/);
-  assert.match(html, /data-linked-chart>\s*<img[^>]*data-linked-chart-image[^>]*>\s*<p[^>]*data-linked-chart-missing[^>]*hidden/);
-  assert.ok(html.includes(`src="${publicUrl}"`));
-  assert.equal(html.split(publicUrl).length - 1, 1);
-  assert.match(html, /type="submit"[^>]*>\s*Insert Chart\s*</);
-});
-
-test("relink uses the same chart selector and a distinct action for the replacement", async () => {
-  const { renderModal } = await loadModalModule();
-  const state = documentChartState();
-  state.modal.relink = true;
-  state.modal.charts[0].name = 'Sales <A> & "B"';
-  const html = renderModal(state);
-  assert.match(html, /data-form="document-insert-chart"/);
-  assert.match(html, /data-bind="document-insert-chart-select"/);
-  assert.match(html, /Replacement chart/);
-  assert.match(html, /alt="Sales &lt;A&gt; &amp; &quot;B&quot;"/);
-  assert.match(html, /<h2[^>]*>\s*Relink chart\s*</);
-  assert.match(html, /type="submit"[^>]*>\s*Relink chart\s*</);
-  assert.doesNotMatch(html, /Insert Chart/);
-
-  state.modal.submitting = true;
-  assert.match(renderModal(state), /type="submit"[^>]*disabled[^>]*>\s*Relinking\.\.\./);
-});
-
-test("a missing PNG has an actionable fallback and no empty image or broken link", async () => {
-  const { renderModal } = await loadModalModule();
-  const state = documentChartState();
-  state.modal.charts[0].publicUrl = "";
-  const html = renderModal(state);
-  assert.match(html, /data-linked-chart-missing[^>]*>\s*Published PNG unavailable/);
-  assert.match(html, /choose another chart/);
-  assert.doesNotMatch(html, /data-linked-chart-missing[^>]*hidden|<img\b|<a\b/);
-
-  state.modal.charts = [];
-  const empty = renderModal(state);
-  assert.match(empty, /No charts are available/);
-  assert.match(empty, /type="submit"[^>]*disabled/);
-  assert.doesNotMatch(empty, /data-linked-chart-missing/);
-});
-
-test("document folder creation modal renders name input", async () => {
-  const { renderModal } = await loadModalModule();
-  const html = renderModal({
-    modal: {
-      kind: "create-document-folder",
-      name: "",
-      error: null,
-      submitting: false,
-    },
-    connections: {
-      recent: [],
-    },
-    charts: {
-      result: null,
-      detail: null,
-    },
-    documents: {
-      selectedId: null,
-    },
-    editor: {
-      result: null,
-    },
-    mediaTagging: {
-      config: null,
-    },
-    tableDesigner: {
-      draft: null,
-    },
-  });
-
-  assert.match(html, /New Folder/);
-  assert.match(html, /data-form="create-document-folder"/);
-  assert.match(html, /name="name"/);
-  assert.match(html, /bg-surface-container-lowest/);
-  assert.match(html, /focus:border-primary-container/);
-  assert.match(html, /Create Folder/);
 });

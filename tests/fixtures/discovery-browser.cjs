@@ -105,7 +105,7 @@ function discoveryTests(createBrowserSession) {
     await page.locator('nav a[href="#/connections"]').click();
     await page.locator(workspace).focus();
     await page.keyboard.press("ArrowRight");
-    await page.locator('#sidebar a[href="#/documents"]:focus').waitFor();
+    await page.locator('#sidebar a[href="#/backups"]:focus').waitFor();
     await page.keyboard.press("Escape");
     await page.locator(workspace + ":focus").waitFor();
     await page.setViewportSize({ width: 390, height: 760 });

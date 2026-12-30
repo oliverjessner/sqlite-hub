@@ -2,7 +2,6 @@ const { createBackupsRouter } = require("./backups");
 const { createChartsRouter } = require("./charts");
 const { createConnectionsRouter } = require("./connections");
 const { createDataRouter } = require("./data");
-const { createDocumentsRouter } = require("./documents");
 const { createExportRouter } = require("./export");
 const { createExternalApiRouter } = require("./externalApi");
 const { createLogsRouter } = require("./logs");
@@ -42,7 +41,6 @@ function registerApiRoutes(app, services) {
     tokenService: apiTokenService,
   }));
   app.use("/api/export", createExportRouter(services));
-  app.use("/api/documents", createDocumentsRouter(services));
   app.use("/api/logs", createLogsRouter(services));
   app.use("/api/v1", createExternalApiRouter({
     databaseService: databaseCommandService,

@@ -1,4 +1,4 @@
-import { escapeHtml, formatBytes, formatDateTime, formatNumber, highlightSql, truncateMiddle } from '../utils/format.js';
+import { escapeHtml, formatDateTime, formatNumber, highlightSql, truncateMiddle } from '../utils/format.js';
 import { getQueryExportState } from '../utils/queryExport.js';
 import {
     buildCopyColumnText,
@@ -1663,37 +1663,20 @@ function renderChartEditorForm(modal, state) {
 
 function renderDeletionImpact({ impact, error }) {
     if (!impact) {
-        return error ? '' : '<p class="text-sm text-on-surface-variant" role="status">Checking charts and linked documents...</p>';
+        return error ? '' : '<p class="text-sm text-on-surface-variant" role="status">Checking charts...</p>';
     }
 
     const { chartCount } = impact;
-    const documents = [...new Map(impact.documents.map(document => [document.id, document])).values()];
     const chartsLabel = `<strong data-impact-chart-count>${formatNumber(chartCount)} chart${chartCount === 1 ? '' : 's'}</strong>`;
-    const documentsLabel = `<strong data-impact-document-count>${formatNumber(documents.length)} document${documents.length === 1 ? '' : 's'}</strong>`;
 
-    if (!chartCount && !documents.length) {
-        return `<p class="text-sm text-on-surface-variant" data-deletion-impact role="status">${chartsLabel} and ${documentsLabel} are affected.</p>`;
+    if (!chartCount) {
+        return `<p class="text-sm text-on-surface-variant" data-deletion-impact role="status">${chartsLabel} are affected.</p>`;
     }
 
     return `
-      <div class="space-y-3 text-sm leading-6 text-on-surface" data-deletion-impact>
-        <p role="status">
-          ${chartsLabel} will be deleted along with any published PNG${chartCount === 1 ? '' : 's'}.
-          ${documents.length ? '' : `${documentsLabel} are affected.`}
-        </p>
-        ${documents.length ? `
-          <div class="space-y-2 border border-primary-container/25 bg-primary-container/10 px-4 py-3">
-            <p class="text-primary-container" role="status">
-              Chart links in ${documentsLabel} will break. You can relink the images in Documents.
-            </p>
-            <ul class="custom-scrollbar max-h-44 overflow-auto" data-impact-documents aria-label="Affected documents" tabindex="0">
-              ${documents.map(document => `
-                <li data-impact-document><span class="whitespace-pre-wrap break-all font-mono text-xs">${escapeHtml(document.filename)}</span></li>
-              `).join('')}
-            </ul>
-          </div>
-        ` : ''}
-      </div>
+      <p class="text-sm leading-6 text-on-surface" data-deletion-impact role="status">
+        ${chartsLabel} will be deleted along with any published PNG${chartCount === 1 ? '' : 's'}.
+      </p>
     `;
 }
 
@@ -1781,77 +1764,6 @@ function renderDiscardTableDraftModal(modal) {
     `;
 }
 
-function renderDocumentSaveErrorModal(modal) {
-    if (modal.kind !== 'document-save-error') return '';
-
-    const disabled = modal.submitting ? 'disabled' : '';
-    return `
-      <div class="space-y-5" data-document-save-error>
-        <p class="break-words text-sm leading-7 text-on-surface">
-          Your draft of <strong>${escapeHtml(modal.filename || 'this document')}</strong> is still in the editor.
-        </p>
-        ${modal.submitting
-            ? '<p class="text-sm text-on-surface-variant" role="status">Saving your changes...</p>'
-            : `
-              <div class="break-words" role="alert">${renderError(modal.error)}</div>
-              <p class="text-sm leading-6 text-on-surface-variant">
-                Retry to save before continuing. If you discard changes, you’ll lose your unsaved edits.
-              </p>
-            `
-        }
-        <div class="flex flex-wrap items-center justify-between gap-2 pt-2">
-          <button class="standard-button" data-action="close-modal" type="button" autofocus ${disabled}>
-            Keep Editing
-          </button>
-          <button class="delete-button" data-action="discard-document-changes" type="button" ${disabled}>
-            <span class="material-symbols-outlined text-sm" aria-hidden="true">delete</span>
-            Discard Changes
-          </button>
-          <button class="signature-button" data-action="retry-document-save" type="button" ${disabled}>
-            Retry
-          </button>
-        </div>
-      </div>
-    `;
-}
-
-function renderDeleteDocumentForm(modal) {
-    return [
-        '<form class="space-y-5" data-form="delete-document-confirm"><div class="space-y-3">',
-        '<p class="text-sm leading-7 text-on-surface">Delete document <span class="font-bold text-primary-container">',
-        escapeHtml(modal.filename ?? 'document'),
-        '</span>?</p>',
-        '<p class="text-sm leading-7 text-on-surface-variant/65">This removes the Markdown document from the active database document folder.</p>',
-        '<div class="border border-outline-variant/10 bg-surface-container-lowest px-4 py-3 text-[10px] font-mono uppercase tracking-[0.18em] text-on-surface-variant/55">',
-        formatNumber(modal.contentLength ?? 0),
-        ' chars</div>',
-        '</div>',
-        renderError(modal.error),
-        '<div class="flex items-center justify-between gap-3 pt-2">',
-        '<button class="standard-button" data-action="close-modal" type="button">Cancel</button>',
-        '<button class="delete-button" type="submit">',
-        modal.submitting ? 'Deleting...' : 'Delete Document',
-        '</button></div></form>',
-    ].join('');
-}
-
-function renderCreateDocumentFolderForm(modal) {
-    return [
-        '<form class="space-y-5" data-form="create-document-folder"><label class="block space-y-2">',
-        '<span class="text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">Folder Name</span>',
-        '<input class="control-input w-full border border-outline-variant/20 bg-surface-container-lowest text-sm text-on-surface outline-none transition-colors placeholder:text-on-surface-variant/35 focus:border-primary-container" name="name" type="text" autocomplete="off" maxlength="80" value="',
-        escapeHtml(modal.name ?? ''),
-        '" autofocus />',
-        '</label>',
-        renderError(modal.error),
-        '<div class="flex items-center justify-between gap-3 pt-2">',
-        '<button class="standard-button" data-action="close-modal" type="button">Cancel</button>',
-        '<button class="signature-button" type="submit">',
-        modal.submitting ? 'Creating...' : 'Create Folder',
-        '</button></div></form>',
-    ].join('');
-}
-
 export function renderDeleteApiTokenForm(modal) {
     return [
         '<form class="space-y-5" data-form="delete-api-token-confirm"><div class="space-y-3">',
@@ -1872,351 +1784,6 @@ export function renderDeleteApiTokenForm(modal) {
         modal.submitting ? 'Deleting...' : 'Delete Token',
         '</button></div></form>',
     ].join('');
-}
-
-function getDocumentInsertQueryTitle(query) {
-    return query?.displayTitle || query?.title || query?.previewSql || query?.rawSql || 'Saved query';
-}
-
-function getSelectedDocumentInsertQuery(modal) {
-    const selectedHistoryId = String(modal.selectedHistoryId ?? '');
-
-    return (modal.queries ?? []).find(query => String(query.id) === selectedHistoryId) ?? null;
-}
-
-function renderDocumentInsertQuerySelect(modal, emptyText) {
-    const queries = modal.queries ?? [];
-
-    if (modal.loading) {
-        return '<div class="border border-outline-variant/10 bg-surface-container-lowest px-4 py-3 text-sm text-on-surface-variant/65">Loading saved queries...</div>';
-    }
-
-    if (!queries.length) {
-        return `<div class="border border-outline-variant/10 bg-surface-container-lowest px-4 py-3 text-sm text-on-surface-variant/65">${escapeHtml(emptyText)}</div>`;
-    }
-
-    return `
-    <label class="block space-y-2">
-      <span class="text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">
-        Saved Query
-      </span>
-      <select
-        class="control-select w-full border border-outline-variant/20 bg-surface-container-lowest text-sm text-on-surface outline-none transition-colors focus:border-primary-container"
-        data-bind="document-insert-query-select"
-        name="historyId"
-      >
-        ${queries
-            .map(
-                query => `
-              <option
-                value="${escapeHtml(query.id)}"
-                ${String(query.id) === String(modal.selectedHistoryId) ? 'selected' : ''}
-              >
-                ${escapeHtml(getDocumentInsertQueryTitle(query))}
-              </option>
-            `,
-            )
-            .join('')}
-      </select>
-    </label>
-  `;
-}
-
-function renderDocumentInsertQueryPreview(query) {
-    if (!query) {
-        return '';
-    }
-
-    return `
-    <div class="space-y-2">
-      <div class="text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">
-        Query Preview
-      </div>
-      <pre class="max-h-44 overflow-auto border border-outline-variant/10 bg-surface-container-lowest px-4 py-3 font-mono text-xs leading-6 text-on-surface-variant/75 custom-scrollbar">${escapeHtml(
-          query.rawSql || query.previewSql || '',
-      )}</pre>
-    </div>
-  `;
-}
-
-function renderDocumentInsertTableForm(modal) {
-    const selectedQuery = getSelectedDocumentInsertQuery(modal);
-    const disabledAttribute =
-        modal.loading || modal.submitting || !(modal.queries ?? []).length ? 'disabled aria-disabled="true"' : '';
-
-    return `
-    <form class="space-y-5" data-form="document-insert-table">
-      ${renderDocumentInsertQuerySelect(modal, 'No saved queries are available for this database.')}
-      ${renderDocumentInsertQueryPreview(selectedQuery)}
-      ${renderError(modal.error)}
-      <div class="flex items-center justify-between gap-3 pt-2">
-        <button class="standard-button" data-action="close-modal" type="button">Cancel</button>
-        <button class="signature-button" type="submit" ${disabledAttribute}>
-          ${modal.submitting ? 'Inserting...' : 'Insert Table'}
-        </button>
-      </div>
-    </form>
-  `;
-}
-
-function renderDocumentInsertNoteForm(modal) {
-    const selectedQuery = getSelectedDocumentInsertQuery(modal);
-    const note = String(selectedQuery?.notes ?? '').trim();
-    const disabledAttribute =
-        modal.loading || modal.submitting || !(modal.queries ?? []).length ? 'disabled aria-disabled="true"' : '';
-
-    return `
-    <form class="space-y-5" data-form="document-insert-note">
-      ${renderDocumentInsertQuerySelect(modal, 'No saved queries with notes are available for this database.')}
-      ${
-          note
-              ? `
-            <div class="space-y-2">
-              <div class="text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">
-                Note Preview
-              </div>
-              <pre class="max-h-64 overflow-auto whitespace-pre-wrap border border-outline-variant/10 bg-surface-container-lowest px-4 py-3 text-sm leading-6 text-on-surface custom-scrollbar">${escapeHtml(
-                  note,
-              )}</pre>
-            </div>
-          `
-              : ''
-      }
-      ${renderError(modal.error)}
-      <div class="flex items-center justify-between gap-3 pt-2">
-        <button class="standard-button" data-action="close-modal" type="button">Cancel</button>
-        <button class="signature-button" type="submit" ${disabledAttribute}>
-          ${modal.submitting ? 'Inserting...' : 'Insert Query Note'}
-        </button>
-      </div>
-    </form>
-  `;
-}
-
-function getSelectedDocumentInsertChart(modal) {
-    const selectedChartId = String(modal.selectedChartId ?? '');
-
-    return (modal.charts ?? []).find(chart => String(chart.id) === selectedChartId) ?? null;
-}
-
-function renderDocumentInsertChartSelect(modal) {
-    const charts = modal.charts ?? [];
-
-    if (modal.loading) {
-        return '<div class="border border-outline-variant/10 bg-surface-container-lowest px-4 py-3 text-sm text-on-surface-variant/65">Loading charts...</div>';
-    }
-
-    if (!charts.length) {
-        return '<div class="border border-outline-variant/10 bg-surface-container-lowest px-4 py-3 text-sm text-on-surface-variant/65">No charts are available for this database.</div>';
-    }
-
-    return `
-      <label class="block space-y-2">
-        <span class="text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">
-          ${modal.relink ? 'Replacement chart' : 'Chart'}
-        </span>
-        <select
-          class="control-select w-full border border-outline-variant/20 bg-surface-container-lowest text-sm text-on-surface outline-none transition-colors focus:border-primary-container"
-          data-bind="document-insert-chart-select"
-          name="chartId"
-          ${modal.submitting ? 'disabled' : 'autofocus'}
-        >
-          ${charts
-              .map(chart => {
-                  const chartType = getQueryChartTypeLabel(chart.chartType);
-                  const context = chart.queryTitle ? ` — ${chart.queryTitle}` : '';
-
-                  return `
-                    <option
-                      value="${escapeHtml(chart.id)}"
-                      ${String(chart.id) === String(modal.selectedChartId) ? 'selected' : ''}
-                    >
-                      ${escapeHtml(`${chart.name} (${chartType})${context}`)}
-                    </option>
-                  `;
-              })
-              .join('')}
-        </select>
-      </label>
-    `;
-}
-
-function renderLinkedChartPreview(chart) {
-    if (!chart) return '';
-
-    const publicUrl = String(chart.publicUrl ?? '').trim();
-    return `
-      <div class="space-y-2">
-        <div class="text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">
-          Published PNG Preview
-        </div>
-        <div class="border border-outline-variant/10 bg-surface-container-lowest p-4" data-linked-chart>
-          ${publicUrl ? `
-            <img
-              alt="${escapeHtml(chart.name || 'Chart')}"
-              class="mx-auto max-h-72 max-w-full object-contain"
-              data-linked-chart-image
-              loading="lazy"
-              src="${escapeHtml(publicUrl)}"
-            />
-          ` : ''}
-          <p class="text-sm text-on-surface-variant" data-linked-chart-missing role="status" ${publicUrl ? 'hidden' : ''}>
-            Published PNG unavailable. Open the chart in Charts to publish a new image, or choose another chart.
-          </p>
-        </div>
-      </div>
-    `;
-}
-
-function getDocumentChartActionLabel(modal) {
-    return modal.relink ? 'Relink chart' : 'Insert Chart';
-}
-
-function renderDocumentInsertChartForm(modal) {
-    const chart = getSelectedDocumentInsertChart(modal);
-    const disabledAttribute = modal.loading || modal.submitting || !chart ? 'disabled aria-disabled="true"' : '';
-    const progressLabel = modal.relink ? 'Relinking...' : 'Inserting...';
-
-    return `
-      <form class="space-y-5" data-form="document-insert-chart">
-        <p class="text-sm leading-6 text-on-surface-variant">
-          The document shows the latest published PNG, even if SQLite Hub starts on a different port.
-          If the source chart is deleted, relink the image to another chart.
-        </p>
-        ${renderDocumentInsertChartSelect(modal)}
-        ${renderLinkedChartPreview(chart)}
-        ${renderError(modal.error)}
-        <div class="flex items-center justify-between gap-3 pt-2">
-          <button class="standard-button" data-action="close-modal" type="button">Cancel</button>
-          <button class="signature-button" type="submit" ${disabledAttribute}>
-            ${modal.submitting ? progressLabel : getDocumentChartActionLabel(modal)}
-          </button>
-        </div>
-      </form>
-    `;
-}
-
-function renderDocumentTableDefinitionSelect(modal) {
-    const tables = (modal.tables ?? []).filter(table => !table.isShadow && table.tableKind !== 'shadow');
-
-    if (modal.loading) {
-        return '<div class="border border-outline-variant/10 bg-surface-container-lowest px-4 py-3 text-sm text-on-surface-variant/65">Loading tables...</div>';
-    }
-
-    if (!tables.length) {
-        return '<div class="border border-outline-variant/10 bg-surface-container-lowest px-4 py-3 text-sm text-on-surface-variant/65">No regular or virtual tables are available for this database.</div>';
-    }
-
-    return `
-      <label class="block space-y-2">
-        <span class="text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">
-          Table
-        </span>
-        <select
-          class="control-select w-full border border-outline-variant/20 bg-surface-container-lowest text-sm text-on-surface outline-none transition-colors focus:border-primary-container"
-          data-bind="document-table-definition-select"
-          name="tableName"
-        >
-          ${tables
-              .map(table => {
-                  const label = table.isVirtual || table.tableKind === 'virtual'
-                      ? `${table.name} (virtual)`
-                      : table.name;
-
-                  return `
-                    <option
-                      value="${escapeHtml(table.name)}"
-                      ${String(table.name) === String(modal.selectedTableName) ? 'selected' : ''}
-                    >
-                      ${escapeHtml(label)}
-                    </option>
-                  `;
-              })
-              .join('')}
-        </select>
-      </label>
-    `;
-}
-
-function renderDocumentTableDefinitionCheckbox({ label, option, checked, disabled }) {
-    return `
-      <label class="standard-checkbox ${disabled ? 'is-disabled' : ''}">
-        <input
-          data-bind="document-table-definition-option"
-          data-option="${escapeHtml(option)}"
-          name="${escapeHtml(option)}"
-          type="checkbox"
-          ${checked ? 'checked' : ''}
-          ${disabled ? 'disabled' : ''}
-        />
-        <span>${escapeHtml(label)}</span>
-      </label>
-    `;
-}
-
-function renderDocumentInsertTableDefinitionForm(modal) {
-    const hasTables = Boolean((modal.tables ?? []).length);
-    const optionDisabled = modal.loading || modal.submitting || !hasTables;
-    const hasSelection = Boolean(modal.markdownTable || modal.sqlDefinition || modal.sampleData);
-    const disabledAttribute = optionDisabled || !hasSelection ? 'disabled aria-disabled="true"' : '';
-
-    return `
-      <form class="space-y-5" data-form="document-insert-table-definition">
-        ${renderDocumentTableDefinitionSelect(modal)}
-        <div class="grid gap-2">
-          ${renderDocumentTableDefinitionCheckbox({
-              label: 'Markdown Table',
-              option: 'markdownTable',
-              checked: Boolean(modal.markdownTable),
-              disabled: optionDisabled,
-          })}
-          ${renderDocumentTableDefinitionCheckbox({
-              label: 'SQL Definition',
-              option: 'sqlDefinition',
-              checked: Boolean(modal.sqlDefinition),
-              disabled: optionDisabled,
-          })}
-          ${renderDocumentTableDefinitionCheckbox({
-              label: 'Sample Data',
-              option: 'sampleData',
-              checked: Boolean(modal.sampleData),
-              disabled: optionDisabled,
-          })}
-        </div>
-        ${
-            modal.sampleData
-                ? `
-                  <label class="block space-y-2">
-                    <span class="text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">
-                      Sample Rows
-                    </span>
-                    <select
-                      class="control-select w-full border border-outline-variant/20 bg-surface-container-lowest text-sm text-on-surface outline-none transition-colors focus:border-primary-container"
-                      data-bind="document-table-definition-row-count"
-                      name="sampleRowCount"
-                      ${optionDisabled ? 'disabled' : ''}
-                    >
-                      ${[3, 5, 10]
-                          .map(count => `
-                            <option value="${count}" ${Number(modal.sampleRowCount ?? 5) === count ? 'selected' : ''}>
-                              ${count}
-                            </option>
-                          `)
-                          .join('')}
-                    </select>
-                  </label>
-                `
-                : ''
-        }
-        ${renderError(modal.error)}
-        <div class="flex items-center justify-between gap-3 pt-2">
-          <button class="standard-button" data-action="close-modal" type="button">Cancel</button>
-          <button class="signature-button" type="submit" ${disabledAttribute}>
-            ${modal.submitting ? 'Inserting...' : 'Insert Table Definition'}
-          </button>
-        </div>
-      </form>
-    `;
 }
 
 function renderQueryExportPreview(lines = []) {
@@ -2577,21 +2144,6 @@ export function renderCopyColumnModal(modal, state) {
           >
             ${modal.submitting ? 'Working...' : `Export as ${exportMetadata.extension.toUpperCase()}`}
           </button>
-          ${
-              isMarkdownTodo
-                  ? `
-          <button
-            class="standard-button"
-            name="intent"
-            type="submit"
-            value="document"
-            ${disabledAttribute}
-          >
-            ${modal.submitting ? 'Working...' : 'Export to document folder'}
-          </button>
-          `
-                  : ''
-          }
           <button
             class="signature-button"
             name="intent"
@@ -2853,45 +2405,10 @@ export function renderModal(state) {
             title: modal.replacementName ? 'Replace Draft?' : 'Discard Draft?',
             body: renderDiscardTableDraftModal(modal),
         },
-        'document-save-error': {
-            eyebrow: 'Documents // Autosave',
-            title: modal.submitting ? 'Saving document' : 'Save failed',
-            body: renderDocumentSaveErrorModal(modal),
-        },
-        'delete-document': {
-            eyebrow: 'Documents // Confirm deletion',
-            title: 'Delete Document',
-            body: renderDeleteDocumentForm(modal),
-        },
-        'create-document-folder': {
-            eyebrow: 'Documents // New folder',
-            title: 'New Folder',
-            body: renderCreateDocumentFolderForm(modal),
-        },
         'delete-api-token': {
             eyebrow: 'Settings // Confirm token deletion',
             title: 'Delete API Token',
             body: renderDeleteApiTokenForm(modal),
-        },
-        'document-insert-table': {
-            eyebrow: 'Documents // Saved query output',
-            title: 'Insert Table',
-            body: renderDocumentInsertTableForm(modal),
-        },
-        'document-insert-note': {
-            eyebrow: 'Documents // Saved query notes',
-            title: 'Insert Query Note',
-            body: renderDocumentInsertNoteForm(modal),
-        },
-        'document-insert-chart': {
-            eyebrow: 'Documents // Linked chart',
-            title: getDocumentChartActionLabel(modal),
-            body: renderDocumentInsertChartForm(modal),
-        },
-        'document-insert-table-definition': {
-            eyebrow: 'Documents // Table definition',
-            title: 'Insert Table Definition',
-            body: renderDocumentInsertTableDefinitionForm(modal),
         },
         'query-export': {
             eyebrow: 'SQL Editor // Export query result',
@@ -2926,7 +2443,7 @@ export function renderModal(state) {
         return '';
     }
 
-    const closeDisabled = modal.submitting && ['transaction-switch', 'row-update-preview', 'document-save-error'].includes(modal.kind);
+    const closeDisabled = modal.submitting && ['transaction-switch', 'row-update-preview'].includes(modal.kind);
     const modalBodyClass =
         modal.kind === 'generate-data'
             ? 'app-modal-body app-modal-body--no-scroll px-6 py-6'
@@ -2936,9 +2453,6 @@ export function renderModal(state) {
     <div class="fixed inset-0 z-50 flex items-center justify-center bg-background/85 px-4 backdrop-blur-sm">
       <div class="app-modal-shell w-full ${
           modal.kind === 'chart-editor' ||
-          modal.kind === 'document-insert-table' ||
-          modal.kind === 'document-insert-note' ||
-          modal.kind === 'document-insert-chart' ||
           modal.kind === 'row-update-preview'
               ? 'max-w-3xl'
               : modal.kind === 'generate-types' || modal.kind === 'generate-data'

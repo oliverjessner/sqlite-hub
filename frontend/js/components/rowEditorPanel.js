@@ -512,11 +512,6 @@ export function renderRowEditorPanel({
               icon: "download",
               label: "JSON file",
             },
-            {
-              action: "insert-row-editor-json-into-document",
-              icon: "description",
-              label: "Markdown document",
-            },
           ],
         })
       : "",

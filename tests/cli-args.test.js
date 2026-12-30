@@ -125,27 +125,11 @@ test("parses all query commands", () => {
   });
 });
 
-test("parses document commands", () => {
-  assert.deepEqual(command(["doc", "list", "--db", "Unit-00", "--json"]), {
-    resource: "doc",
-    action: "list",
-    arguments: [],
-    options: { db: "Unit-00", json: true },
-  });
-  assert.deepEqual(command(["doc", "show", "Research Notes", "--db", "Unit-00"]), {
-    resource: "doc",
-    action: "show",
-    arguments: ["Research Notes"],
-    options: { db: "Unit-00" },
-  });
-  assert.deepEqual(command([
-    "doc", "export", "Research Notes", "--db", "Unit-00", "--output", "notes.md",
-  ]), {
-    resource: "doc",
-    action: "export",
-    arguments: ["Research Notes"],
-    options: { db: "Unit-00", output: "notes.md" },
-  });
+test("the removed document commands are unavailable", () => {
+  for (const action of ["list", "show", "export"]) {
+    assert.throws(() => parseCliArguments(["doc", action, "--db", "Unit-00"]), /Unknown command: doc/);
+  }
+  assert.doesNotMatch(getHelpText(), /\bdoc\b/);
 });
 
 test("parses backup commands", () => {

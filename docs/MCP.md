@@ -2,7 +2,7 @@
 
 SQLite Hub ships a local MCP server so agents can inspect and automate the same imported SQLite databases that the UI, CLI, and local API use.
 
-The MCP server uses the shared SQLite Hub service layer. API, CLI, and MCP calls all go through the same database registry, query execution, type generation, backup, document, and chart logic.
+The MCP server uses the shared SQLite Hub service layer. API, CLI, and MCP calls all go through the same database registry, query execution, type generation, backup, and chart logic.
 
 ## Start the STDIO Server
 
@@ -118,7 +118,6 @@ Read-only and safe tools:
 - `get_saved_queries`: list saved SQL Editor queries for a database, equivalent to `sqlite-hub query list --db <database>`.
 - `execute_stored_query`: execute a read-only saved SQL Editor query by id, title, display title, or SQL fragment. Mutating saved queries are rejected by MCP.
 - `explain_query_plan`: run `EXPLAIN QUERY PLAN` and return structured plan rows plus index hints when a table scan appears.
-- `read_documents`: read database-scoped Markdown documents.
 
 Controlled write tools:
 

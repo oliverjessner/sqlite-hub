@@ -303,10 +303,6 @@ export function getOverview() {
   return request("/api/db/overview");
 }
 
-export function getDatabaseMetadata() {
-  return request("/api/db/overview/metadata");
-}
-
 export function getOverviewDetails(overviewId) {
   return request(`/api/db/overview/details?overviewId=${encodeURIComponent(overviewId)}`);
 }
@@ -416,7 +412,6 @@ function deletionTarget(path) {
   return {
     preview: () => request(`${path}/deletion-impact`, {
       validateData: data => Number.isSafeInteger(data?.chartCount) && data.chartCount >= 0 &&
-        Array.isArray(data.documents) && data.documents.every(doc => typeof doc?.filename === "string") &&
         typeof data.token === "string" && data.token.length > 0,
     }),
     remove: token => request(path, { method: "DELETE", headers: { "If-Match": `"${token}"` } }),
@@ -435,10 +430,6 @@ export function getChartsQueryHistory() {
 
 export function getChartsQueryHistoryDetail(historyId) {
   return request(`/api/charts/query-history/${encodeURIComponent(historyId)}`);
-}
-
-export function getQueryHistoryCharts() {
-  return request("/api/charts");
 }
 
 export function executeChartsQueryHistory(historyId) {
@@ -843,16 +834,6 @@ export function getQueryDuplicate(sql) {
   return request("/api/export/query.duplicate", { method: "POST", body: { sql } });
 }
 
-export function getQueryExport(sql, format = "csv") {
-  return request("/api/export/query", {
-    method: "POST",
-    body: {
-      sql,
-      format: normalizeTextExportFormat(format),
-    },
-  });
-}
-
 export function downloadQueryExport(sql, format = "csv", options = {}) {
   const normalizedFormat = normalizeTextExportFormat(format);
   const extension = TEXT_EXPORT_EXTENSIONS[normalizedFormat];
@@ -918,39 +899,4 @@ export function downloadTableExport(tableName, options = {}) {
 
 export function downloadTableCsv(tableName, options = {}) {
   return downloadTableExport(tableName, { ...options, format: "csv" });
-}
-
-export function getDocuments() {
-  return request("/api/documents");
-}
-
-export function createDocument(payload = {}) {
-  return request("/api/documents", {
-    method: "POST",
-    body: payload,
-  });
-}
-
-export function createDocumentFolder(payload = {}) {
-  return request("/api/documents/folders", {
-    method: "POST",
-    body: payload,
-  });
-}
-
-export function getDocument(documentId) {
-  return request(`/api/documents/${encodeURIComponent(documentId)}`);
-}
-
-export function updateDocument(documentId, payload = {}) {
-  return request(`/api/documents/${encodeURIComponent(documentId)}`, {
-    method: "PATCH",
-    body: payload,
-  });
-}
-
-export function deleteDocument(documentId) {
-  return request(`/api/documents/${encodeURIComponent(documentId)}`, {
-    method: "DELETE",
-  });
 }

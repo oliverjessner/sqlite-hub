@@ -98,7 +98,7 @@ test("user action logging is best effort", () => {
         throw new Error("logging failed");
       },
     },
-    action: "document.create",
+    action: "chart.create",
   });
 
   assert.equal(entry, null);
@@ -157,10 +157,10 @@ test(`access log schema migrates existing sources (${sources}) to include MCP`, 
 
   const entry = store.recordAccessLog({
     source: "user",
-    action: "document.create",
+    action: "chart.create",
     databaseKey: "db-one",
-    targetType: "document",
-    targetName: "notes.md",
+    targetType: "chart",
+    targetName: "Totals",
     status: "success",
   });
   const logs = store.listAccessLogs({ databaseKey: "db-one" });

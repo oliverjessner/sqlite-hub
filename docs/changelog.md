@@ -7,6 +7,12 @@
 - Use `sqlite-hub wrapped` or `sqlite-hub scan` for terminal summaries and JSON output. MCP agents can request, poll and cancel default-folder scans with `get_sqlite_wrapped` and `cancel_sqlite_wrapped`.
 - In **SQL Editor**, open **Performance details** beside **Results** and **Messages** to inspect the whole run. **Result Size** shows the size of the serialized result.
 
+### Documents removed
+
+The Markdown workspace and its API, CLI and MCP commands have been removed. Old links open Home. Markdown exports from tables and SQL results, saved query notes, row JSON and chart PNGs remain available.
+
+Existing documents and folders stay in `sqlite-hub-state.db`. New installations omit both tables. To recover older notes, close SQLite Hub and copy the app-state directory. On macOS it is `~/Library/Application Support/sqlite-hub`, on Windows `%APPDATA%\sqlite-hub` and on Linux `$XDG_STATE_HOME/sqlite-hub` or `~/.local/state/sqlite-hub`. Open the copy read-only in a SQLite viewer. Export `filename` and `content` from `database_documents` for the relevant `database_key`. If present, `folder_id` refers to `database_document_folders.id`. Keep the original app state intact.
+
 # v4.0.0
 
 - In the **SQL Editor**, use **+** or **Editor → New tab** to start a blank query. Close a tab with **×**. Use **Editor → Reopen closed tab** to recover the last closed draft until you reload or switch databases.

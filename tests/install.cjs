@@ -109,7 +109,7 @@ test("the npm tarball installs with a working CLI, frontend and SQL worker", asy
     for (const route of [
       "/js/app.js", "/styles/tailwind.generated.css", "/vendor/material-symbols/outlined.css",
       "/js/lib/featureLibraries.js", "/vendor/echarts/dist/echarts.min.js",
-      "/vendor/marked/lib/marked.umd.js", "/vendor/cytoscape/dist/cytoscape.esm.min.mjs",
+      "/vendor/cytoscape/dist/cytoscape.esm.min.mjs",
     ]) {
       assert.ok((await (await request(route)).text()).length > 0, route);
     }

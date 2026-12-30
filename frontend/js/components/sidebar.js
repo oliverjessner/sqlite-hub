@@ -40,7 +40,6 @@ const sidebarItems = [
         key: 'workspace',
         icon: 'folder_open',
         children: [
-            { label: 'DOCUMENTS', href: '#/documents', key: 'documents' },
             { label: 'BACKUPS', href: '#/backups', key: 'backups' },
             { label: 'DISCOVER', href: '#/discovery', key: 'discovery' },
         ],
@@ -78,7 +77,7 @@ function getActiveSidebarKey(routeName) {
         return 'insights';
     }
 
-    if (routeName === 'documents' || routeName === 'backups' || routeName === 'discovery') {
+    if (routeName === 'backups' || routeName === 'discovery') {
         return 'workspace';
     }
 

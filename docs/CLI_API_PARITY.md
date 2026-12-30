@@ -21,9 +21,6 @@ This document compares the public CLI (`sqlite-hub ...`) with the versioned exte
 | Get query notes only | Included in `query show` | `GET /databases/:databaseId/queries/:queryName/notes` | API only | The CLI intentionally has no notes-only action. |
 | Execute saved query | `sqlite-hub query exec QUERY --db DATABASE [--json]` | `POST /databases/:databaseId/queries/:queryName/execute` | Full | Both return result metadata and rows. |
 | Export saved query | `sqlite-hub query export QUERY --db DATABASE --format FORMAT` | `GET /databases/:databaseId/queries/:queryName/export?format=...` | Partial | Same formats; CLI writes a file while API returns content in JSON. |
-| List documents | `sqlite-hub doc list --db DATABASE [--json]` | `GET /databases/:databaseId/documents` | Full | Read-only document listing. |
-| Read document | `sqlite-hub doc show DOCUMENT --db DATABASE [--json]` | `GET /databases/:databaseId/documents/:documentName` | Full | Both use the shared document lookup. |
-| Export document | `sqlite-hub doc export DOCUMENT --db DATABASE [--output FILE]` | `GET /databases/:databaseId/documents/:documentName/export` | Partial | CLI writes Markdown to disk; API returns content and filename. |
 | Generate schema types | `sqlite-hub types generate TABLE --db DATABASE --lang LANGUAGE` | `POST /databases/:databaseId/tables/:tableName/types` | Partial | Same generator; CLI supports stdout/file output and aliases, API returns JSON. |
 | List backups | `sqlite-hub backup list --db DATABASE [--json]` | `GET /databases/:databaseId/backups` | Full | Both return managed backups for one database. |
 | Create backup | `sqlite-hub backup create --db DATABASE [--name NAME]` | `POST /databases/:databaseId/backups` | Full | Both create and verify through the same service. |
@@ -41,7 +38,6 @@ These UI features currently have no public CLI or `/api/v1` equivalent:
 - Settings/API tokens: create, delete, inspect token usage.
 - Connections: open/create databases, edit labels/paths/icons/read-only mode, remove registry entries.
 - MCP note: `add_database` can now register an existing SQLite file or create a new empty database, but this remains unavailable through the public CLI and `/api/v1`.
-- Documents mutation: create, edit, autosave, import, delete, insert saved-query tables/notes.
 - Row editing and table data mutation through the Data Browser.
 - Media Tagging setup and queue actions.
 - Overview Finder action.

@@ -162,19 +162,6 @@ test("a failed query run rolls back history creation or increment, and saving pr
   assert.equal(saved.title, "New");
 });
 
-test("document updates roll back when the final read cannot return the scoped document", (t) => {
-  const store = createStore(t);
-  const item = store.createDatabaseDocument("one", { filename: "Notes", content: "original" });
-  store.db.exec(`
-    CREATE TRIGGER remove_updated_document AFTER UPDATE ON database_documents
-    BEGIN DELETE FROM database_documents WHERE id = NEW.id; END;
-  `);
-
-  assert.throws(() => store.updateDatabaseDocument("one", item.id, { content: "changed" }), /not found/);
-  assert.deepEqual(store.getDatabaseDocument("one", item.id), item);
-  assert.equal(store.db.inTransaction, false);
-});
-
 test("history clearing restores deleted entries and their runs if a delete trigger fails", (t) => {
   const store = createStore(t);
   const run = { databaseKey: "one", status: "success" };
