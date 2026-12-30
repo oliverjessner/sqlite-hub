@@ -97,17 +97,23 @@ function discoveryTests(createBrowserSession) {
     assert.equal(await page.locator(discover).getAttribute("aria-current"), "page");
     await page.locator(start).click();
     await page.locator(start).filter({ hasText: "Cancel" }).waitFor();
-    await page.locator('nav a[href="#/connections"]').click();
+    async function returnToConnections() {
+      await page.locator('nav a[href="#/connections"]').click();
+      // The sidebar persists across routes. Let Connections finish loading before moving focus.
+      await page.locator('nav a[href="#/connections"][aria-current="page"]').waitFor();
+      await page.getByText("No Recorded SQLite Connections", { exact: true }).waitFor();
+    }
+    await returnToConnections();
     const group = page.locator('#sidebar a[data-group="workspace"]');
     assert.equal(await group.getAttribute("href"), "#/discovery");
     await group.click();
     await page.locator(start).filter({ hasText: "Cancel" }).waitFor();
-    await page.locator('nav a[href="#/connections"]').click();
+    await returnToConnections();
     await page.locator(workspace).focus();
     await page.keyboard.press("ArrowRight");
     await page.locator('#sidebar a[href="#/backups"]:focus').waitFor();
     await page.keyboard.press("Escape");
-    await page.locator(workspace + ":focus").waitFor();
+    await page.locator(workspace + '[aria-expanded="false"]:focus').waitFor();
     await page.setViewportSize({ width: 390, height: 760 });
     await page.locator('[data-action="toggle-mobile-navigation"]').click();
     await page.locator(workspace).click();
