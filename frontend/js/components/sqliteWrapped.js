@@ -192,10 +192,6 @@ export function createWrappedPanel(container) {
   panel.className = "sqlite-wrapped";
   render(panel, `
     <h2>SQLite Wrapped</h2>
-    <div class="sqlite-wrapped__intro">
-      <img src="/assets/images/logo.webp" alt="" width="96" height="96">
-      <p>See how many SQLite files are in the folders you scan, how much space they use and how many have no extension.</p>
-    </div>
     <div class="sqlite-wrapped__summary" hidden>
       <p class="sqlite-wrapped__scope"></p>
       <strong data-wrapped-count></strong>
@@ -247,7 +243,6 @@ export function createWrappedPanel(container) {
     text = view?.text;
     const running = status === "running";
     const note = find(".sqlite-wrapped__note");
-    find(".sqlite-wrapped__intro").hidden = result != null;
     find(".sqlite-wrapped__summary").hidden = !view || (!running && !text);
     share.hidden = !text;
     note.hidden = result == null || Boolean(text);

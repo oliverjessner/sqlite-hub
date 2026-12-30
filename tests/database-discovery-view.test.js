@@ -56,8 +56,12 @@ test("Discover renders settings, filters, disabled connected rows and private de
   const { createResults, appendResults } = await import("../frontend/js/lib/discovery.js");
   const { main, panel } = view.renderDiscoveryView();
   assert.equal(panel, "");
-  assert.match(main, /Find Installed Databases/);
-  assert.match(main, /Start scan/);
+  assert.match(main, /<h1[^>]*>Find SQLite databases<\/h1>/);
+  assert.match(main, /Scan local folders\. Nothing is imported until you confirm\./);
+  assert.doesNotMatch(main, /Workspace \/\/ Discover|Start scan|More locations/);
+  assert.match(main, /id="scan-scope"[\s\S]*Add custom folder[\s\S]*data-discover="start" disabled>Scan folders/);
+  assert.match(main, /class="discovery-switch"[^>]* hidden>/);
+  assert.match(main, /class="discovery-side"[^>]* hidden>/);
   assert.match(main, /data-filter="search"/);
   assert.match(main, /data-filter="sourceDirectory"/);
   const list = createResults();

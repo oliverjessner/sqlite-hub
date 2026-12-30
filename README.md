@@ -328,7 +328,7 @@ The database icon keeps its color when you rename a connection. The sidebar, Qui
 
 ### Discover and SQLite Wrapped
 
-Choose **Find Installed Databases** in **Connections** or open **Workspace → Discover**, then select **Start scan**. No active database is required. The default scan covers common app folders on macOS, Windows and Linux. Change the locations to narrow or extend the search.
+Choose **Find Installed Databases** in **Connections** or open **Workspace → Discover**. Review the selected app folders and start the scan. The scan button shows how many folders you selected. No active database is required.
 
 SQLite Hub checks file headers locally. Each matching main-file path counts once, including extensionless files and already connected databases. Symlinks and SQLite sidecars are excluded. Review private matches, preview a schema on request and confirm a selection to add read-only connections. Filtering and importing leave the totals unchanged.
 

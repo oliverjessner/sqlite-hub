@@ -6,7 +6,7 @@
     line-height: 1.5;
 }
 .discovery [hidden], .discovery [data-mobile-summary] { display: none; }
-.discovery :is(summary, button, select, input):focus-visible {
+.discovery :is(button, select, input):focus-visible {
     outline: 2px solid var(--color-primary-container);
     outline-offset: 2px;
 }
@@ -16,6 +16,9 @@
     grid-template-columns: minmax(0, 1fr) clamp(340px, 31%, 380px);
     grid-template-rows: auto minmax(0, 1fr);
     grid-template-areas: "list switch" "list side";
+}
+.discovery-layout:has(.discovery-side[hidden]) {
+    grid-template: "list" minmax(0, 1fr) / minmax(0, 1fr);
 }
 .discovery-switch, .discovery-header, .discovery-actions, .discovery-progress, .discovery-selection, .discovery [data-custom] > div {
     display: flex;
@@ -50,7 +53,7 @@
     container-type: inline-size;
 }
 .discovery-controls {
-    /* Keep expanded folder choices reachable even when taller than the viewport. */
+    /* Keep all folder choices reachable even when taller than the viewport. */
     overflow: auto;
     padding: var(--spacing-1);
     margin: calc(-1 * var(--spacing-1));
@@ -68,8 +71,8 @@
     outline-offset: -2px;
 }
 .discovery-header, .discovery-selection { justify-content: space-between; }
-.discovery-header { margin-bottom: var(--spacing-6); }
-.discovery-kicker, .discovery-scope legend, .discovery-progress strong {
+.discovery-header { margin-bottom: var(--spacing-4); }
+.discovery-kicker, .discovery-progress strong {
     color: var(--color-primary-container);
     text-transform: uppercase;
     font: 700 0.6875rem/1.5 var(--font-family-mono);
@@ -83,25 +86,32 @@
     font-size: clamp(1.375rem, 4.5cqi, 2rem);
 }
 .discovery-scope { max-width: 56rem; margin-bottom: var(--spacing-4); }
-.discovery-scope > p { max-width: 64ch; color: var(--color-on-surface-variant); font-size: 1rem; }
+.discovery-scope > p { max-width: 64ch; color: var(--color-on-surface-variant); font-size: 1rem; text-wrap: balance; }
 .discovery-scope fieldset { margin-block: var(--spacing-6); min-width: 0; }
-.discovery-scope legend { margin-bottom: var(--spacing-2); }
+.discovery-scope legend { margin-bottom: var(--spacing-2); font-weight: 650; }
 .discovery-folders, .discovery-filters, .discovery [data-details] dl {
     display: grid;
     gap: var(--spacing-2);
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
 }
-.discovery-scope summary {
-    cursor: pointer;
-    margin-block: var(--spacing-4);
-    padding-block: var(--spacing-2);
-    border-block: 1px solid var(--color-outline-variant);
-    font-weight: 650;
+.discovery-folders {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14.5rem), 1fr));
 }
-.discovery-scope summary:hover, .discovery [data-range] { color: var(--color-primary-container); }
+.discovery-scope-actions {
+    border-top: 1px solid var(--color-outline-variant);
+    margin-top: var(--spacing-4);
+    padding-top: var(--spacing-4);
+}
+.discovery-scope-actions [data-discover="start"] { margin-left: auto; }
+.discovery :is([data-discover="add"], [data-discover="start"]) {
+    font-family: var(--font-family-body);
+    font-size: 0.8125rem;
+    letter-spacing: normal;
+    text-transform: none;
+}
+.discovery [data-range] { color: var(--color-primary-container); }
 .discovery [data-custom] > div { margin-block: var(--spacing-2); }
 .discovery [data-custom] code { flex: 1; overflow-wrap: anywhere; }
-.discovery [data-discover="add"] { margin-top: var(--spacing-2); }
 .discovery-progress, .discovery-selection, .discovery-pagination {
     color: var(--color-on-surface-variant);
     font: 0.75rem/1.5 var(--font-family-mono);
@@ -204,7 +214,6 @@
     .discovery-results { padding: var(--spacing-2) var(--spacing-4); }
     .discovery-header > :first-child { flex: 1 1 10rem; }
     .discovery-header h1 { font-size: 1.125rem; margin-top: 0; }
-    .discovery-header .discovery-kicker { display: none; }
     .discovery-header, .discovery [data-mobile-summary]:not(:empty) { margin-bottom: var(--spacing-1); }
     .discovery-progress, .discovery-selection, .discovery-import { margin-block: var(--spacing-1); }
     .discovery-progress { row-gap: 0; }
