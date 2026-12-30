@@ -3,6 +3,7 @@ const APP_TITLE = 'SQLite Hub';
 const ROUTE_TITLE_SEGMENTS = {
     landing: 'Home',
     connections: 'Connections',
+    discovery: 'Discover',
     backups: 'Backups',
     overview: 'Overview',
     data: 'Tables',
