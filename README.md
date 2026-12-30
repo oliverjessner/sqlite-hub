@@ -181,7 +181,7 @@ Result column menus include copy actions for a full column, a column with header
 
 **Results** shows the last result set and its row count. **Messages** shows the executed SQL, statement updates, truncation warnings and errors. The editor remembers your tab across successful runs. Failed queries open **Messages**.
 
-Open **Performance details** using the speedometer beside the tabs. The panel shows execution time, statement count, rows returned, rows affected and result size for the latest successful run. Opening it uses the response already in the editor. Press `Escape` to close it.
+Open **Performance details** using the speedometer beside the tabs. The panel shows execution time, statement count, rows returned, rows affected and result size for the latest successful run. Opening the panel uses the response already in the editor. Press `Escape` to close it. [See the narrow-screen layout](./docs/images/sql-editor-performance-mobile.webp).
 
 For a batch, **Rows Returned** adds up the rows returned by all statements, subject to the preview limit for each result set. **Rows Affected** uses the change count reported by the backend. **Result Size** measures the serialized result payload in bytes. Execution time also appears in the status bar.
 
