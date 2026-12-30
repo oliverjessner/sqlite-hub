@@ -13,7 +13,6 @@ const ROUTE_TITLE_SEGMENTS = {
     editorResults: 'SQL Editor',
     charts: 'Charts',
     documents: 'Docs.',
-    textToStruct: 'Text2Struct',
     tableDesigner: 'Table Designer',
     mediaTaggingSetup: 'Media Tagging',
     mediaTaggingQueue: 'Tagging Queue',

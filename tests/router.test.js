@@ -44,13 +44,6 @@ test("table advisor route supports an optional table name", async () => {
   assert.equal(route.params.tableName, "users");
 });
 
-test("text-to-struct route resolves to the workspace feature", async () => {
-  const { parseHash } = await loadRouterModule();
-  const route = parseHash("#/text-to-struct");
-
-  assert.deepEqual(route, { name: "textToStruct", path: "/text-to-struct", params: {} });
-});
-
 test('Browse and Sheets use distinct top-level routes while legacy Data links remain readable', async () => {
   const { parseHash } = await loadRouterModule();
   const browse = parseHash('#/browse');

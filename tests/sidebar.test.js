@@ -154,20 +154,11 @@ test("sidebar expands insights and workspace children in their requested order",
 
   assert.match(insightsMarkup, /Insights[\s\S]*CHARTS[\s\S]*OVERVIEW/);
   assert.match(workspaceMarkup, /Workspace[\s\S]*DOCUMENTS[\s\S]*BACKUPS/);
-  assert.match(workspaceMarkup, /DOCUMENTS[\s\S]*BACKUPS[\s\S]*TEXT2STRUCT[\s\S]*DISCOVER/);
+  const workspace = workspaceMarkup.match(/id="sidebar-sublinks-workspace"\s*>([\s\S]*?)<\/div>/)[1];
+  assert.deepEqual([...workspace.matchAll(/href="([^"]+)"/g)].map(match => match[1]), [
+    "#/documents", "#/backups", "#/discovery",
+  ]);
   assert.doesNotMatch(workspaceMarkup, /<span>Backups<\/span>/);
-});
-
-test("Text2Struct is an active Workspace submenu and not a top-level item", async () => {
-  const { renderSidebar } = await loadSidebarModule();
-  const markup = renderSidebar({
-    route: { name: "textToStruct" },
-    connections: { active: null, recent: [] },
-  });
-
-  assert.match(markup, /sidebar-link is-active[^>]*href="#\/text-to-struct"[^>]*data-group="workspace"/);
-  assert.match(markup, /sidebar-sublink is-active[^>]*href="#\/text-to-struct"[\s\S]*TEXT2STRUCT/);
-  assert.doesNotMatch(markup, /<span>Text2Struct<\/span>/);
 });
 
 test("Documents and Backups keep Workspace active with their own submenu selected", async () => {

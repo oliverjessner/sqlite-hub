@@ -266,22 +266,6 @@ import {
     addCurrentTableDesignerColumn,
     applyCurrentMediaTaggingSelection,
     removeCurrentTableDesignerColumn,
-    setTextToStructInput,
-    getCurrentTextToStructControls,
-    setTextToStructParserType,
-    updateTextToStructParser,
-    addTextToStructField,
-    updateTextToStructField,
-    removeTextToStructField,
-    setTextToStructDeduplicate,
-    toggleTextToStructDeduplicateField,
-    clearTextToStructDeduplicateFields,
-    setTextToStructErrorMode,
-    setTextToStructOutput,
-    updateTextToStructOutputOptions,
-    convertCurrentTextToStruct,
-    clearTextToStruct,
-    transferTextToStructSqlToEditor,
 } from './store.js';
 import { renderChartsDetail, renderChartsView } from './views/charts.js';
 import { renderBackupDiffDrawer, renderBackupDiffProgress, renderBackupsView } from './views/backups.js';
@@ -299,7 +283,6 @@ import { renderStructureView } from './views/structure.js';
 import { renderAdvisorProgress, renderTableAdvisorView } from './views/tableAdvisor.js';
 import { renderTableDesignerView } from './views/tableDesigner.js';
 import { renderDiscoveryView, mountDiscovery } from './views/discovery.js';
-import { getInputStats, renderDeduplicatePicker, renderTextToStructView } from './views/textToStruct.js';
 import { findControl, replaceChildrenFromRenderedMarkup, replaceElementFromRenderedMarkup } from './utils/dom.js';
 import { resolveDocumentTitle } from './utils/documentTitle.js';
 import {
@@ -317,7 +300,6 @@ import {
 import { clearInputForEscape } from './utils/inputClear.js';
 import { buildDocumentExport } from './utils/documentExport.js';
 import { formatSqlQuery } from './utils/sqlFormatter.js';
-import { buildTextToStructExport } from './utils/textToStructExport.js';
 import {
     buildDataRowEditorJsonObject,
     buildEditorRowEditorJsonObject,
@@ -1523,8 +1505,6 @@ function resolveView(state) {
             return renderDocumentsView(state);
         case 'discovery':
             return renderDiscoveryView();
-        case 'textToStruct':
-            return renderTextToStructView(state);
         case 'data':
             return renderDataView(state, { deferSheetRows: true });
         case 'editor':
@@ -1927,7 +1907,6 @@ function renderApp(state, change) {
         'charts',
         'logs',
         'documents',
-        'textToStruct',
         'discovery',
         'structure',
         'tableDesigner',
@@ -2297,83 +2276,6 @@ async function copyCurrentQueryToClipboard() {
         showToast('SQL query copied.', 'success');
     } catch (error) {
         showToast('SQL query could not be copied.', 'alert');
-    }
-}
-
-function syncTextToStructInputStats(input) {
-    const statsNode = document.querySelector('[data-text-to-struct-input-stats]');
-
-    if (!statsNode) {
-        return;
-    }
-
-    const stats = getInputStats(input);
-    statsNode.textContent = `${formatNumber(stats.lines)} LINES // ${formatNumber(stats.characters)} CHARS`;
-}
-
-function syncTextToStructControls() {
-    invalidateMainRenderCache();
-    const controls = getCurrentTextToStructControls();
-    const root = shellRefs.view;
-    const validationNode = root.querySelector('[data-text-to-struct-validation]');
-    const stale = root.querySelector('[data-text-to-struct-stale]');
-    const transfer = root.querySelector('[data-action="open-text-to-struct-in-editor"]');
-
-    if (validationNode) {
-        validationNode.textContent = controls.validation.message;
-        validationNode.classList.toggle('is-visible', !controls.validation.valid);
-    }
-    if (stale) stale.hidden = !controls.stale;
-    if (transfer) transfer.disabled = !controls.canTransfer;
-    root.querySelector('[data-text-to-struct-convert]').disabled = controls.convertDisabled;
-    root.querySelector('[data-text-to-struct-convert-label]').textContent = controls.convertLabel;
-    root.querySelector('[data-action="clear-text-to-struct"]').disabled = controls.clearDisabled;
-    root.querySelector('.text-to-struct-request-error')?.remove();
-}
-
-async function copyTextToStructOutput() {
-    const textToStruct = getState().textToStruct;
-
-    if (!textToStruct.result.metadata) {
-        showToast('NO OUTPUT TO COPY', 'alert');
-        return;
-    }
-
-    if (!navigator.clipboard?.writeText) {
-        showToast('CLIPBOARD API IS NOT AVAILABLE', 'alert');
-        return;
-    }
-
-    try {
-        await navigator.clipboard.writeText(String(textToStruct.result.output ?? ''));
-        showToast('OUTPUT COPIED', 'success');
-    } catch {
-        showToast('OUTPUT COULD NOT BE COPIED', 'alert');
-    }
-}
-
-function exportTextToStructOutput() {
-    const textToStruct = getState().textToStruct;
-
-    if (!textToStruct.result.metadata) {
-        showToast('NO OUTPUT TO EXPORT', 'alert');
-        return;
-    }
-
-    const output = String(textToStruct.result.output ?? '');
-    const exportConfig = buildTextToStructExport(textToStruct.result.metadata.format ?? textToStruct.output, {
-        table: textToStruct.result.table,
-    });
-
-    try {
-        downloadTextFile({
-            text: output,
-            filename: exportConfig.filename,
-            mimeType: exportConfig.mimeType,
-        });
-        showToast(`OUTPUT EXPORTED AS ${exportConfig.label.toUpperCase()}`, 'success');
-    } catch {
-        showToast('OUTPUT COULD NOT BE EXPORTED', 'alert');
     }
 }
 
@@ -3158,34 +3060,6 @@ async function handleAction(actionNode) {
             return;
         case 'toggle-logs':
             router.toggleLogs();
-            return;
-        case 'convert-text-to-struct':
-            await convertCurrentTextToStruct();
-            return;
-        case 'clear-text-to-struct':
-            clearTextToStruct();
-            return;
-        case 'add-text-to-struct-field':
-            addTextToStructField();
-            return;
-        case 'remove-text-to-struct-field':
-            removeTextToStructField(actionNode.dataset.columnId);
-            return;
-        case 'clear-text-to-struct-deduplicate-fields':
-            clearTextToStructDeduplicateFields();
-            actionNode.closest('[data-dropdown-button]')?.removeAttribute('open');
-            return;
-        case 'copy-text-to-struct-output':
-            await copyTextToStructOutput();
-            return;
-        case 'export-text-to-struct-output':
-            exportTextToStructOutput();
-            return;
-        case 'open-text-to-struct-in-editor':
-            if (transferTextToStructSqlToEditor()) {
-                pendingQueryEditorFocus = true;
-                router.navigate('/editor');
-            }
             return;
         case 'refresh-database-status':
             await refreshDatabaseStatus();
@@ -4583,43 +4457,6 @@ document.addEventListener('input', event => {
         return;
     }
 
-    if (bindNode.dataset.bind === 'text-to-struct-input') {
-        setTextToStructInput(bindNode.value, { notify: false });
-        syncTextToStructInputStats(bindNode.value);
-        syncTextToStructControls();
-        return;
-    }
-
-    if (bindNode.dataset.bind === 'text-to-struct-parser') {
-        if (bindNode instanceof HTMLInputElement && bindNode.type === 'checkbox') {
-            return;
-        }
-        updateTextToStructParser(bindNode.dataset.field, bindNode.value, { notify: false });
-        syncTextToStructControls();
-        return;
-    }
-
-    if (bindNode.dataset.bind === 'text-to-struct-field') {
-        if (bindNode instanceof HTMLInputElement && bindNode.type === 'checkbox') {
-            return;
-        }
-        if (bindNode instanceof HTMLSelectElement) {
-            return;
-        }
-        updateTextToStructField(bindNode.dataset.columnId, bindNode.dataset.field, bindNode.value, { notify: false });
-        syncTextToStructControls();
-        return;
-    }
-
-    if (bindNode.dataset.bind === 'text-to-struct-output-option') {
-        if (bindNode instanceof HTMLInputElement && bindNode.type === 'checkbox') {
-            return;
-        }
-        updateTextToStructOutputOptions(bindNode.dataset.field, bindNode.value, { notify: false });
-        syncTextToStructControls();
-        return;
-    }
-
     if (bindNode.dataset.bind === 'type-generation-field') {
         if (bindNode instanceof HTMLInputElement && bindNode.type === 'checkbox') {
             return;
@@ -4836,63 +4673,6 @@ document.addEventListener('change', event => {
 
     if (bindNode.dataset.bind === 'advisor-sample') {
         setAdvisorSample(bindNode.checked);
-        return;
-    }
-
-    // Text fields already update on input. Replacing the whole view on blur
-    // would remove the Convert button between pointerdown and click.
-    if (bindNode instanceof HTMLInputElement && bindNode.type === 'text' &&
-        bindNode.dataset.bind.startsWith('text-to-struct-')) {
-        if (bindNode.dataset.field === 'name') {
-            const picker = shellRefs.view.querySelector('.text-to-struct-multipick');
-            if (picker) replaceElementFromRenderedMarkup(picker, renderDeduplicatePicker(getState().textToStruct));
-        }
-        return;
-    }
-
-    if (bindNode.dataset.bind === 'text-to-struct-parser-type') {
-        setTextToStructParserType(bindNode.value);
-        return;
-    }
-
-    if (bindNode.dataset.bind === 'text-to-struct-parser') {
-        const value = bindNode instanceof HTMLInputElement && bindNode.type === 'checkbox' ? bindNode.checked : bindNode.value;
-        updateTextToStructParser(bindNode.dataset.field, value);
-        return;
-    }
-
-    if (bindNode.dataset.bind === 'text-to-struct-field') {
-        const value = bindNode instanceof HTMLInputElement && bindNode.type === 'checkbox' ? bindNode.checked : bindNode.value;
-        updateTextToStructField(bindNode.dataset.columnId, bindNode.dataset.field, value);
-        return;
-    }
-
-    if (bindNode.dataset.bind === 'text-to-struct-deduplicate') {
-        setTextToStructDeduplicate(bindNode instanceof HTMLInputElement && bindNode.checked);
-        return;
-    }
-
-    if (bindNode.dataset.bind === 'text-to-struct-deduplicate-field') {
-        toggleTextToStructDeduplicateField(
-            bindNode.dataset.fieldName,
-            bindNode instanceof HTMLInputElement && bindNode.checked,
-        );
-        return;
-    }
-
-    if (bindNode.dataset.bind === 'text-to-struct-error-mode') {
-        setTextToStructErrorMode(bindNode.value);
-        return;
-    }
-
-    if (bindNode.dataset.bind === 'text-to-struct-output') {
-        setTextToStructOutput(bindNode.value);
-        return;
-    }
-
-    if (bindNode.dataset.bind === 'text-to-struct-output-option') {
-        const value = bindNode instanceof HTMLInputElement && bindNode.type === 'checkbox' ? bindNode.checked : bindNode.value;
-        updateTextToStructOutputOptions(bindNode.dataset.field, value);
         return;
     }
 

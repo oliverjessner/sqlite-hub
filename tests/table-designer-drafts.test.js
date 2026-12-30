@@ -92,7 +92,7 @@ test("a replacement import needs explicit consent and failed saves keep the draf
   assert.equal(await store.saveCurrentTableDesignerDraft(), null);
   assert.equal(designer().saveError.message, "Disk full");
   assert.equal(session.writes[0].databaseKey, "one");
-  await open("text-to-struct");
+  await open("discovery");
   await open("table-designer");
   assert.deepEqual(designer().draft, before);
   assert.equal(designer().draft.columns[1].importedValueIndex, 1);
@@ -110,11 +110,11 @@ test("a delayed successful save clears only its submitted draft without navigati
   const saving = store.saveCurrentTableDesignerDraft();
   assert.equal(await store.saveCurrentTableDesignerDraft(), null);
   assert.equal(session.writes.length, 1);
-  await open("text-to-struct");
+  await open("discovery");
   assert.equal(store.hasUnsavedTableDrafts(), true);
   resolve(ok({ savedTableName: "people", draft: existing("people") }));
   assert.equal(await saving, null);
-  assert.equal(store.getState().route.name, "textToStruct");
+  assert.equal(store.getState().route.name, "discovery");
   assert.equal(store.hasUnsavedTableDrafts(), false);
   await open("table-designer/new");
   assert.equal(designer().draft.tableName, "");

@@ -48,7 +48,7 @@ test('document title combines the active database and current menu', async () =>
   const { resolveDocumentTitle } = await loadDocumentTitleModule();
 
   assert.equal(resolveDocumentTitle(state()), 'Customers | Docs.');
-  assert.equal(resolveDocumentTitle(state({ routeName: 'textToStruct' })), 'Customers | Text2Struct');
+  assert.equal(resolveDocumentTitle(state({ routeName: 'discovery' })), 'Customers | Discover');
   assert.equal(resolveDocumentTitle(state({ routeName: 'landing' })), 'Customers | Home');
 });
 
