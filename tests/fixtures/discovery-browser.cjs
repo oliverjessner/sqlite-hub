@@ -234,6 +234,11 @@ function discoveryTests(createBrowserSession) {
     assert.ok(await page.locator(".discovery-results").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
     await screenshot("discovery-zoom");
     await checkFixedMenu();
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await page.locator('[data-discover="select"]').click();
+    await screenshot("discovery-zoom-selection");
+    await checkFixedMenu();
+    await page.locator('[data-discover="clear"]').click();
     await page.evaluate(() => { document.documentElement.style.zoom = ""; });
     for (const [width, height] of [[720, 450], [390, 844], [320, 640]]) {
       await page.setViewportSize({ width, height });

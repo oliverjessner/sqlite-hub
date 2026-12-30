@@ -196,14 +196,24 @@
     .discovery-result .standard-checkbox { grid-column: 1 / -1; }
     .discovery-selection .standard-checkbox { width: 100%; }
 }
+@container (min-width: 24rem) {
+    .discovery-import { flex-wrap: nowrap; }
+    .discovery-import .standard-button { flex: none; }
+}
 @container discovery (max-height: 34rem) or ((max-width: 39rem) and (max-height: 41rem)) {
     .discovery-results { padding: var(--spacing-2) var(--spacing-4); }
-    .discovery-header h1 { font-size: 1.125rem; }
+    .discovery-header > :first-child { flex: 1 1 10rem; }
+    .discovery-header h1 { font-size: 1.125rem; margin-top: 0; }
     .discovery-header .discovery-kicker { display: none; }
     .discovery-header, .discovery [data-mobile-summary]:not(:empty) { margin-bottom: var(--spacing-1); }
     .discovery-progress, .discovery-selection, .discovery-import { margin-block: var(--spacing-1); }
+    .discovery-progress { row-gap: 0; }
+    .discovery [data-coverage], .discovery-notice:not(:empty), .discovery-confirm {
+        padding: var(--spacing-1);
+        margin-block: var(--spacing-1);
+    }
     [data-matches]:has([data-discover="filters"][aria-expanded="false"]) .discovery-selection { display: none; }
-    .discovery [data-rows] { flex-basis: 21%; }
+    .discovery [data-rows] { flex-basis: min(21%, 3rem); }
 }
 @media (prefers-reduced-motion: reduce) {
     .discovery *, .discovery *::before, .discovery *::after { transition: none; }
