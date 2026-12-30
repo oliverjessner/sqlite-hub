@@ -37,7 +37,6 @@ test("app state no longer creates legacy sql_history for connection removal", (t
     lastModifiedAt: null,
     sizeBytes: 0,
     readOnly: false,
-    logoPath: null,
   };
   const secondConnection = {
     ...firstConnection,

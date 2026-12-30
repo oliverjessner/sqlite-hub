@@ -324,7 +324,6 @@ class DatabaseCommandService {
       filePath: connection.path,
       label: connection.label,
       id: connection.id,
-      logoPath: connection.logoPath ?? null,
       makeActive: false,
       readOnly,
     });

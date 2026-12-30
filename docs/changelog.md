@@ -1,5 +1,6 @@
 # v4.1.0
 
+- Saved connections now show automatic initials in one of 12 colors. Each connection keeps its color across restarts and label changes. SQLite Hub no longer serves previously uploaded images and leaves those files untouched.
 - **Workspace → Discover** replaces the Find Installed Databases dialog. Start a local scan without an active connection, return to it as it runs, review paged matches and confirm read-only imports.
 - Discovery results scroll independently, keeping the search and import controls in view. The sidebar now ends with the database picker. Find **Overview** under **Insights** and **Backups** under **Workspace**.
 - **SQLite Wrapped** summarizes the selected folders, including connected and extensionless files. Share the completed snapshot as a locally rendered PNG or caption without disclosing names or paths.

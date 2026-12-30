@@ -687,7 +687,6 @@ class BackupService {
         id: activeConnection.id,
         makeActive: true,
         readOnly: false,
-        logoPath: activeConnection.logoPath ?? null,
       });
 
       const db = this.connectionManager.getActiveDatabase();
@@ -726,7 +725,6 @@ class BackupService {
           id: activeConnection.id,
           makeActive: true,
           readOnly: false,
-          logoPath: activeConnection.logoPath ?? null,
         });
       } catch (reopenError) {
         console.warn(`Failed to reopen database after restore failure: ${reopenError.message}`);

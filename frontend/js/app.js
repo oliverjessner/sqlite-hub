@@ -4,6 +4,7 @@ import { renderAppShell } from './components/appShell.js';
 import { mountDocumentPreview } from './components/documentPreview.js';
 import { setupMobileNavigation } from './components/mobileNavigation.js';
 import { downloadTextFile } from './utils/download.js';
+import { connectionInitials } from './components/connectionAvatar.js';
 import { renderModal } from './components/modal.js';
 import { createModalFocus, wrapModalTab } from './components/modalFocus.js';
 import { closeMenusOutside, dismissMenuOnEscape } from './components/menuDismissal.js';
@@ -261,6 +262,7 @@ import {
     updateGenerateDataMapping,
     updateGenerateDataModal,
     updateGenerateTypesModal,
+    updateEditConnectionDraft,
     updateEditConnectionTagQuery,
     removeEditConnectionTag,
     addCurrentTableDesignerColumn,
@@ -1374,23 +1376,6 @@ function patchDocumentsTextOnlyUi(state, nextMainMarkup) {
     );
 }
 
-function readFileAsBase64(file) {
-    return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-
-        reader.onload = () => {
-            const result = String(reader.result ?? '');
-            const markerIndex = result.indexOf(',');
-            resolve(markerIndex >= 0 ? result.slice(markerIndex + 1) : result);
-        };
-        reader.onerror = () => {
-            reject(reader.error ?? new Error('The selected logo could not be read.'));
-        };
-
-        reader.readAsDataURL(file);
-    });
-}
-
 function readFileAsText(file) {
     return new Promise((resolve, reject) => {
         const reader = new FileReader();
@@ -1449,18 +1434,6 @@ function scheduleDocumentAutosave(documentId) {
 
         await saveCurrentDocument({ toast: false });
     }, DOCUMENT_AUTOSAVE_DELAY_MS);
-}
-
-async function buildConnectionLogoUpload(file) {
-    if (!(file instanceof File) || !file.size) {
-        return null;
-    }
-
-    return {
-        fileName: file.name,
-        mimeType: file.type,
-        base64: await readFileAsBase64(file),
-    };
 }
 
 function renderNotFoundView() {
@@ -4436,6 +4409,12 @@ document.addEventListener('input', event => {
         return;
     }
     const target = event.target instanceof Element ? event.target : null;
+    if (target?.matches('[data-form="edit-connection"] input:is([name="label"], [name="path"], [name="readOnly"])')) {
+        const { label, path, readOnly } = target.form.elements;
+        updateEditConnectionDraft({ label: label.value, path: path.value, readOnly: readOnly.checked });
+        target.form.querySelector('.connection-avatar').textContent = connectionInitials(label.value, path.value);
+        return;
+    }
     if (target?.matches('[data-open-database-path][aria-invalid="true"]')) {
         target.removeAttribute('aria-invalid');
         target.removeAttribute('aria-describedby');
@@ -4930,15 +4909,11 @@ document.addEventListener('submit', async event => {
         case 'edit-connection': {
             const connectionId = String(formData.get('connectionId') ?? '');
             const isActiveConnection = getState().connections.active?.id === connectionId;
-            const logoFile = formData.get('logoFile');
-            const logoUpload = await buildConnectionLogoUpload(logoFile);
 
             const updated = await submitEditConnection(connectionId, {
                 path: String(formData.get('path') ?? ''),
                 label: String(formData.get('label') ?? ''),
                 readOnly: formData.get('readOnly') === 'on',
-                clearLogo: formData.get('clearLogo') === 'on' && !logoUpload,
-                logoUpload,
                 tags: formData.getAll('tags').map(value => String(value ?? '')),
             });
             if (updated && isActiveConnection) resetStructureGraphForDatabaseChange();

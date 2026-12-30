@@ -2470,6 +2470,66 @@ test("the landing page reopens the last used file in its saved mode after anothe
   assert.equal(connectionManager.getActiveDatabase().readonly, true);
 });
 
+test("connection avatars follow label edits, tags and filters without changing color", async t => {
+  const { page, url, root, sample, other } = await createBrowserSession(t, {
+    sampleFile: "customer_data.sqlite3", withSecondConnection: true,
+  });
+  const imageDir = path.join(root, "db_logos");
+  fs.mkdirSync(imageDir);
+  fs.writeFileSync(path.join(imageDir, "private.png"), "legacy image");
+  assert.equal((await page.request.get(url + "/db_logos/private.png")).status(), 404);
+
+  await page.goto(url + "/#/connections");
+  const card = page.locator(".connection-card.is-active");
+  const avatar = card.locator(".connection-avatar");
+  await avatar.waitFor();
+  const color = await avatar.evaluate(node => getComputedStyle(node).color);
+  async function checkAvatar(parent, letters, size) {
+    const mark = parent.locator(".connection-avatar");
+    await mark.filter({ hasText: letters }).waitFor();
+    assert.deepEqual(await mark.evaluate(node => [
+      node.textContent, getComputedStyle(node).color, node.offsetWidth, node.offsetHeight,
+    ]), [letters, color, size, size]);
+  }
+
+  await checkAvatar(card, "CD", 40);
+  await checkAvatar(page.locator(".sidebar-footer-card"), "CD", 32);
+  await page.locator(".sidebar-footer-card").click();
+  await checkAvatar(page.locator(`.sidebar-db-picker-card[data-connection-id="${sample.id}"]`), "CD", 32);
+  await page.locator(".sidebar-footer-card").click();
+  await card.locator('[data-action="edit-connection"]').click();
+  const form = page.locator('[data-form="edit-connection"]');
+  await checkAvatar(form, "CD", 64);
+  assert.equal(await form.locator('input[type="file"], img').count(), 0);
+
+  await form.locator('[name="label"]').fill("Production Database");
+  await checkAvatar(form, "PD", 64);
+  await form.locator('[data-bind="edit-connection-tag-query"]').fill("Research");
+  await form.locator('[data-action="create-edit-connection-tag"]').click();
+  await checkAvatar(form, "PD", 64);
+  const [response] = await Promise.all([
+    page.waitForResponse(r => r.request().method() === "PATCH" && r.url().endsWith("/recent/" + sample.id)),
+    form.locator('[type="submit"]').click(),
+  ]);
+  assert.equal(response.status(), 200);
+  assert.deepEqual(response.request().postDataJSON(), {
+    path: sample.path, label: "Production Database", readOnly: false, tags: ["Research"],
+  });
+  const { data } = await response.json();
+  assert.equal("logoUrl" in data || "logoPath" in data, false);
+  await card.locator(".connection-user-tag").filter({ hasText: "Research" }).waitFor();
+  await checkAvatar(card, "PD", 40);
+  await page.locator(".connection-tag-filter summary").click();
+  await page.locator('[data-bind="connection-tag-filter"]').check();
+  await page.locator(".connection-card:not(.is-active)").waitFor({ state: "detached" });
+  await checkAvatar(card, "PD", 40);
+
+  await page.goto(url + "/#/");
+  await page.reload();
+  await checkAvatar(page.locator('[data-landing-database="active"]'), "PD", 56);
+  assert.equal(await page.locator(`.landing-view [data-connection-id="${other.id}"] .connection-avatar`).textContent(), "OT");
+});
+
 test("Open Database contains keyboard focus and restores the Connections trigger on Cancel and Escape", async t => {
   const { page } = await openEditor(t, { withSecondConnection: true });
   await page.locator('nav a[href="#/connections"]').click();

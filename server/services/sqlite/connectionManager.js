@@ -52,7 +52,6 @@ class ConnectionManager extends EventEmitter {
         label: recent.label,
         id: recent.id,
         readOnly: recent.readOnly,
-        logoPath: recent.logoPath ?? null,
         makeActive: true,
       });
     } catch (error) {
@@ -66,12 +65,6 @@ class ConnectionManager extends EventEmitter {
     const id =
       options.id ??
       `conn_${crypto.createHash("sha1").update(filePath).digest("hex").slice(0, 16)}`;
-    const existingConnection = this.appStateStore
-      .getRecentConnections()
-      .find((connection) => connection.id === id);
-    const logoPath = Object.prototype.hasOwnProperty.call(options, "logoPath")
-      ? options.logoPath
-      : (existingConnection?.logoPath ?? null);
 
     return {
       id,
@@ -82,8 +75,6 @@ class ConnectionManager extends EventEmitter {
       lastModifiedAt: metadata.lastModifiedAt,
       sizeBytes: metadata.sizeBytes,
       readOnly: options.readOnly ?? !isWritable(filePath),
-      logoPath,
-      logoUrl: this.appStateStore.getConnectionLogoUrl(logoPath),
     };
   }
 
@@ -116,7 +107,7 @@ class ConnectionManager extends EventEmitter {
     this.current = null;
   }
 
-  openConnection({ filePath, label, id, makeActive = true, readOnly = false, logoPath, tags, initialize }) {
+  openConnection({ filePath, label, id, makeActive = true, readOnly = false, tags, initialize }) {
     // Also covers selectActiveConnection and importing into a different database.
     if (this.current) this.assertCanSwitch?.();
     const resolvedPath = validateSqlitePath(filePath, { mustExist: true });
@@ -132,9 +123,7 @@ class ConnectionManager extends EventEmitter {
       if (getDatabaseFileId(resolvedPath) !== fileId) {
         throw new ConflictError("The file changed while opening the database. Please reopen it.");
       }
-      const options = { id, label, readOnly };
-      if (logoPath !== undefined) options.logoPath = logoPath;
-      connection = this.buildConnectionRecord(resolvedPath, options);
+      connection = this.buildConnectionRecord(resolvedPath, { id, label, readOnly });
       initialize?.(db, connection);
       if (makeActive) this.appStateStore.upsertRecentConnection(connection, { tags });
     } catch (error) {
@@ -213,7 +202,6 @@ class ConnectionManager extends EventEmitter {
       id: recent.id,
       makeActive: true,
       readOnly: recent.readOnly,
-      logoPath: recent.logoPath ?? null,
       initialize,
     });
   }
@@ -229,7 +217,7 @@ class ConnectionManager extends EventEmitter {
     return recentConnections;
   }
 
-  updateRecentConnection(id, { filePath, label, readOnly = false, logoUpload = null, clearLogo = false, tags = null }) {
+  updateRecentConnection(id, { filePath, label, readOnly = false, tags = null }) {
     if (this.current?.id === id) this.assertCanSwitch?.();
     const recentConnections = this.appStateStore.getRecentConnections();
     const existing = recentConnections.find((connection) => connection.id === id);
@@ -249,61 +237,43 @@ class ConnectionManager extends EventEmitter {
 
     const normalizedLabel = label?.trim() || path.basename(resolvedPath);
     const normalizedReadOnly = Boolean(readOnly);
-    let nextLogoPath = clearLogo ? null : existing.logoPath ?? null;
-    let createdLogoPath = null;
 
-    if (logoUpload) {
-      createdLogoPath = this.appStateStore.saveConnectionLogo(id, logoUpload);
-      nextLogoPath = createdLogoPath;
-    }
-
-    try {
-      if (this.current?.id === id) {
-        return this.openConnection({
-          filePath: resolvedPath,
-          label: normalizedLabel,
-          id,
-          makeActive: true,
-          readOnly: normalizedReadOnly,
-          logoPath: nextLogoPath,
-          tags,
-        });
-      }
-
-      const db = this.openRawDatabase(resolvedPath, {
-        fileMustExist: true,
-        readOnly: normalizedReadOnly,
-      });
-
-      db.close();
-
-      const metadata = getFileMetadata(resolvedPath);
-      const nextConnection = {
-        ...existing,
+    if (this.current?.id === id) {
+      return this.openConnection({
+        filePath: resolvedPath,
         label: normalizedLabel,
-        path: resolvedPath,
-        createdAt: metadata.createdAt,
-        lastModifiedAt: metadata.lastModifiedAt,
-        sizeBytes: metadata.sizeBytes,
+        id,
+        makeActive: true,
         readOnly: normalizedReadOnly,
-        logoPath: nextLogoPath,
-      };
-
-      this.appStateStore.updateRecentConnection(id, () => nextConnection, { tags });
-
-      return {
-        ...nextConnection,
-        logoUrl: this.appStateStore.getConnectionLogoUrl(nextLogoPath),
-        tags: this.appStateStore.getConnectionTags(id),
-        isActive: false,
-      };
-    } catch (error) {
-      if (createdLogoPath) {
-        this.appStateStore.deleteConnectionLogo(createdLogoPath);
-      }
-
-      throw error;
+        tags,
+      });
     }
+
+    const db = this.openRawDatabase(resolvedPath, {
+      fileMustExist: true,
+      readOnly: normalizedReadOnly,
+    });
+
+    db.close();
+
+    const metadata = getFileMetadata(resolvedPath);
+    const nextConnection = {
+      ...existing,
+      label: normalizedLabel,
+      path: resolvedPath,
+      createdAt: metadata.createdAt,
+      lastModifiedAt: metadata.lastModifiedAt,
+      sizeBytes: metadata.sizeBytes,
+      readOnly: normalizedReadOnly,
+    };
+
+    this.appStateStore.updateRecentConnection(id, () => nextConnection, { tags });
+
+    return {
+      ...nextConnection,
+      tags: this.appStateStore.getConnectionTags(id),
+      isActive: false,
+    };
   }
 
   getActiveConnection() {

@@ -7,7 +7,7 @@ import {
     getCopyColumnExportMetadata,
     isMarkdownTodoCopyColumnMode,
 } from '../utils/copyColumnExport.js';
-import { renderConnectionLogo } from './connectionLogo.js';
+import { renderConnectionAvatar } from './connectionAvatar.js';
 import { renderBackupAge } from './backupAge.js';
 import { renderRestorePreview } from '../views/backups.js';
 import { databaseActions } from './connectionActions.js';
@@ -82,23 +82,6 @@ function renderSqlPreviewField(value, minHeightClass = 'sql-highlight-shell--tal
         >${escapeHtml(value)}</textarea>
       </div>
     </div>
-  `;
-}
-
-function renderFileField({ label, name, accept = '', helpText = '' }) {
-    return `
-    <label class="block space-y-2">
-      <span class="text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">
-        ${escapeHtml(label)}
-      </span>
-      <input
-        accept="${escapeHtml(accept)}"
-        class="control-input block w-full border border-outline-variant/20 bg-surface-container-lowest text-sm text-on-surface file:mr-4 file:border-0 file:bg-primary-container file:px-3 file:py-2 file:text-xs file:font-bold file:text-on-primary"
-        name="${escapeHtml(name)}"
-        type="file"
-      />
-      ${helpText ? `<p class="text-[11px] leading-5 text-on-surface-variant/60">${escapeHtml(helpText)}</p>` : ''}
-    </label>
   `;
 }
 
@@ -350,40 +333,15 @@ function renderEditConnectionForm(modal, state) {
           placeholder: '/absolute/path/to/database.sqlite',
           value: connection.path ?? '',
       })}
-      ${renderField({
-          label: 'Label',
-          name: 'label',
-          placeholder: 'Optional display name',
-          value: connection.label ?? '',
-      })}
-      <div class="space-y-3">
-        <span class="block text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">
-          Database Icon
-        </span>
-        <div class="flex flex-wrap items-center gap-4 border border-outline-variant/10 bg-surface-container-lowest px-4 py-4">
-          ${renderConnectionLogo(connection, {
-              containerClass:
-                  'flex h-16 w-16 items-center justify-center overflow-hidden border border-outline-variant/20 bg-surface-container-highest',
-              imageClassName: 'h-full w-full object-cover',
-              iconClassName: 'text-2xl text-primary-container',
+      <div class="flex items-center gap-4">
+        ${renderConnectionAvatar(connection, 'h-16 w-16 border border-outline-variant/20 text-2xl')}
+        <div class="min-w-0 flex-1">
+          ${renderField({
+              label: 'Label',
+              name: 'label',
+              placeholder: 'Optional display name',
+              value: connection.label ?? '',
           })}
-          <div class="min-w-0 flex-1">
-            ${renderFileField({
-                label: 'Upload image',
-                name: 'logoFile',
-                accept: '.png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp',
-                helpText: 'Allowed formats: PNG, JPG, WEBP.',
-            })}
-            ${
-                connection.logoUrl
-                    ? renderCheckboxField({
-                          label: 'Reset icon',
-                          name: 'clearLogo',
-                          text: 'Use the default icon again',
-                      })
-                    : ''
-            }
-          </div>
         </div>
       </div>
       ${renderCheckboxField({

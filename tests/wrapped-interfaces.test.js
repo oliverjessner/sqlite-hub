@@ -68,7 +68,7 @@ test("the private HTTP scan, standalone CLI and official MCP STDIO client agree 
   const { options, files, home, run, env, expected } = fixture(t);
   const connectionManager = { listRecentConnections: () => [{ id: secret, path: files[0] }] };
   const discovery = new DatabaseDiscoveryService({ ...options, connectionManager });
-  const app = createApp({ connectionManager, databaseDiscoveryService: discovery, appStateStore: { logoDirectory: path.join(home, "logos") } });
+  const app = createApp({ connectionManager, databaseDiscoveryService: discovery });
   const { server, url } = await listen(app, 0);
   try {
     const route = url + "/api/connections/discovery/scan";

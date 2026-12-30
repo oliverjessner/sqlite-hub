@@ -6,7 +6,7 @@ const Database = require('better-sqlite3');
 const { resolveLinkedChartUrl } = require('../../../frontend/js/lib/linkedChartUrl.mjs');
 const { withWriteTransaction } = require('../sqlite/writeTransaction');
 const { ConflictError, NotFoundError, ValidationError } = require('../../utils/errors');
-const { resolvePathInsideDirectory, resolveUserPath } = require('../../utils/fileValidation');
+const { resolveUserPath } = require('../../utils/fileValidation');
 const {
     buildAutoTitle,
     buildSqlPreview,
@@ -35,10 +35,8 @@ const DEFAULT_STATE = {
     },
 };
 
-const CONNECTION_LOGO_DIRECTORY = 'db_logos';
 const LEGACY_STATE_FILENAME = 'app-state.json';
 const STATE_DATABASE_FILENAME = 'sqlite-hub-state.db';
-const MAX_CONNECTION_LOGO_SIZE_BYTES = 5 * 1024 * 1024;
 const MAX_CONNECTION_TAG_NAME_LENGTH = 40;
 const MAX_DOCUMENT_CONTENT_BYTES = 5 * 1024 * 1024;
 const MAX_DOCUMENT_FILENAME_LENGTH = 160;
@@ -63,11 +61,6 @@ function activityId(kind, id) {
 }
 
 const REMOVED_SETTING_KEYS = new Set(['maxSqlHistory']);
-const CONNECTION_LOGO_EXTENSION_BY_MIME_TYPE = {
-    'image/jpeg': 'jpg',
-    'image/png': 'png',
-    'image/webp': 'webp',
-};
 
 function normalizeDocumentDatabaseKey(databaseKey) {
     const normalizedDatabaseKey = String(databaseKey ?? '').trim();
@@ -294,12 +287,6 @@ function normalizeDocumentContent(value) {
 
     return content;
 }
-const CONNECTION_LOGO_EXTENSION_BY_FILE_EXTENSION = {
-    '.jpeg': 'jpg',
-    '.jpg': 'jpg',
-    '.png': 'png',
-    '.webp': 'webp',
-};
 
 function normalizeConnectionTagName(value) {
     const normalizedName = String(value ?? '')
@@ -475,11 +462,6 @@ class AppStateStore {
     constructor(filePath, options = {}) {
         this.filePath = normalizeStateStorePath(filePath, 'App state database path');
         this.stateDirectory = path.dirname(this.filePath);
-        this.logoDirectory = resolvePathInsideDirectory(
-            this.stateDirectory,
-            CONNECTION_LOGO_DIRECTORY,
-            'Connection logo directory',
-        );
         this.legacyFilePath = normalizeLegacyFilePath(options.legacyFilePath, {
             currentFilePath: this.filePath,
             expectedFileName: LEGACY_STATE_FILENAME,
@@ -490,7 +472,6 @@ class AppStateStore {
         this.isFreshDatabase = !fs.existsSync(this.filePath);
 
         fs.mkdirSync(this.stateDirectory, { recursive: true });
-        fs.mkdirSync(this.logoDirectory, { recursive: true });
 
         this.db = new Database(this.filePath, { fileMustExist: Boolean(options.alreadyInitialized) });
         try {
@@ -540,8 +521,7 @@ class AppStateStore {
         lastOpenedAt TEXT NOT NULL,
         lastModifiedAt TEXT,
         sizeBytes INTEGER,
-        readOnly INTEGER NOT NULL DEFAULT 0,
-        logoPath TEXT
+        readOnly INTEGER NOT NULL DEFAULT 0
       );
 
       DROP INDEX IF EXISTS idx_sql_history_executed_at;
@@ -779,17 +759,6 @@ class AppStateStore {
       ON backups(path);
     `);
 
-        const recentConnectionColumns = new Set(
-            this.db
-                .prepare('PRAGMA table_info(recent_connections)')
-                .all()
-                .map(column => column.name),
-        );
-
-        if (!recentConnectionColumns.has('logoPath')) {
-            this.db.exec('ALTER TABLE recent_connections ADD COLUMN logoPath TEXT');
-        }
-
         this.ensureQueryRunsSchema();
         this.ensureAccessLogSchema();
         // Old access_log tables are rebuilt during migration. Add these afterwards.
@@ -993,15 +962,6 @@ class AppStateStore {
                     .all()
                     .map(row => row.name),
             );
-            const recentConnectionColumns = tables.has('recent_connections')
-                ? new Set(
-                      legacyDb
-                          .prepare('PRAGMA table_info(recent_connections)')
-                          .all()
-                          .map(column => column.name),
-                  )
-                : new Set();
-            const logoPathSelection = recentConnectionColumns.has('logoPath') ? 'logoPath' : 'NULL AS logoPath';
 
             return {
                 settings: tables.has('settings')
@@ -1014,23 +974,11 @@ class AppStateStore {
                     : {},
                 recentConnections: tables.has('recent_connections')
                     ? legacyDb
-                          .prepare(
-                              [
-                                  'SELECT',
-                                  [
-                                      'id',
-                                      'label',
-                                      'path',
-                                      'lastOpenedAt',
-                                      'lastModifiedAt',
-                                      'sizeBytes',
-                                      'readOnly',
-                                      logoPathSelection,
-                                  ].join(', '),
-                                  'FROM recent_connections',
-                                  'ORDER BY lastOpenedAt DESC, id ASC',
-                              ].join(' '),
-                          )
+                          .prepare(`
+                              SELECT id, label, path, lastOpenedAt, lastModifiedAt, sizeBytes, readOnly
+                              FROM recent_connections
+                              ORDER BY lastOpenedAt DESC, id ASC
+                          `)
                           .all()
                     : [],
                 activeConnectionId: tables.has('app_meta')
@@ -1057,18 +1005,16 @@ class AppStateStore {
         lastOpenedAt,
         lastModifiedAt,
         sizeBytes,
-        readOnly,
-        logoPath
+        readOnly
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         label = excluded.label,
         path = excluded.path,
         lastOpenedAt = excluded.lastOpenedAt,
         lastModifiedAt = excluded.lastModifiedAt,
         sizeBytes = excluded.sizeBytes,
-        readOnly = excluded.readOnly,
-        logoPath = excluded.logoPath
+        readOnly = excluded.readOnly
     `);
 
         withWriteTransaction(this.db, () => {
@@ -1091,7 +1037,6 @@ class AppStateStore {
                     connection.lastModifiedAt ?? null,
                     connection.sizeBytes ?? null,
                     connection.readOnly ? 1 : 0,
-                    this.normalizeLogoPath(connection.logoPath),
                 );
             }
 
@@ -3351,8 +3296,7 @@ class AppStateStore {
     }
 
     trimRecentConnections() {
-        const logos = withWriteTransaction(this.db, () => this.#trimRecentConnections());
-        this.#deleteUnusedConnectionLogos(logos);
+        withWriteTransaction(this.db, () => this.#trimRecentConnections());
     }
 
     #trimRecentConnections() {
@@ -3363,7 +3307,7 @@ class AppStateStore {
         const staleRows = this.db
             .prepare(
                 `
-        SELECT id, logoPath
+        SELECT id
         FROM recent_connections
         ORDER BY lastOpenedAt DESC, id ASC
         LIMIT -1 OFFSET ?
@@ -3372,7 +3316,7 @@ class AppStateStore {
             .all(maxRecentConnections);
 
         if (!staleRows.length) {
-            return [];
+            return;
         }
 
         const activeConnectionId = this.getActiveConnectionId();
@@ -3384,23 +3328,6 @@ class AppStateStore {
 
         if (activeConnectionId && staleRows.some(row => row.id === activeConnectionId)) {
             this.setMetaValue('activeConnectionId', null);
-        }
-
-        return staleRows.map(row => row.logoPath);
-    }
-
-    #deleteUnusedConnectionLogos(logoPaths) {
-        // A released savepoint can still roll back. Never remove a file before the outer commit.
-        if (this.db.inTransaction) return;
-
-        for (const logoPath of new Set(logoPaths.filter(Boolean))) {
-            try {
-                const used = this.db.prepare('SELECT 1 FROM recent_connections WHERE logoPath = ?').get(logoPath);
-                if (!used) this.deleteConnectionLogo(logoPath);
-            } catch (error) {
-                // Cleanup cannot undo a commit. Do not make the caller discard the newly persisted logo.
-                console.warn(`Could not remove unused connection logo: ${error.message}`);
-            }
         }
     }
 
@@ -3551,8 +3478,7 @@ class AppStateStore {
           lastOpenedAt,
           lastModifiedAt,
           sizeBytes,
-          readOnly,
-          logoPath
+          readOnly
         FROM recent_connections
         ORDER BY lastOpenedAt DESC, id ASC
       `,
@@ -3659,18 +3585,16 @@ class AppStateStore {
           lastOpenedAt,
           lastModifiedAt,
           sizeBytes,
-          readOnly,
-          logoPath
+          readOnly
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           label = excluded.label,
           path = excluded.path,
           lastOpenedAt = excluded.lastOpenedAt,
           lastModifiedAt = excluded.lastModifiedAt,
           sizeBytes = excluded.sizeBytes,
-          readOnly = excluded.readOnly,
-          logoPath = excluded.logoPath
+          readOnly = excluded.readOnly
       `,
             )
             .run(
@@ -3681,7 +3605,6 @@ class AppStateStore {
                 connection.lastModifiedAt ?? null,
                 connection.sizeBytes ?? null,
                 connection.readOnly ? 1 : 0,
-                this.normalizeLogoPath(connection.logoPath),
             );
 
         if (Array.isArray(tags)) {
@@ -3732,8 +3655,8 @@ class AppStateStore {
     }
 
     upsertRecentConnection(connection, options = {}) {
-        const { connections, logos } = withWriteTransaction(this.db, () => {
-            const previous = this.db.prepare('SELECT path, logoPath FROM recent_connections WHERE id = ?').get(connection.id);
+        return withWriteTransaction(this.db, () => {
+            const previous = this.db.prepare('SELECT path FROM recent_connections WHERE id = ?').get(connection.id);
             this.#writeRecentConnection(connection, options.tags);
             if (options.makeActive !== false) {
                 this.setMetaValue('activeConnectionId', connection.id);
@@ -3743,18 +3666,13 @@ class AppStateStore {
                 this.#forgetOpenedConnections([connection.id]);
             }
 
-            const logos = this.#trimRecentConnections();
-            if (previous?.logoPath !== connection.logoPath) logos.push(previous?.logoPath);
-            return { connections: this.getRecentConnections(), logos };
+            this.#trimRecentConnections();
+            return this.getRecentConnections();
         });
-
-        this.#deleteUnusedConnectionLogos(logos);
-        return connections;
     }
 
     removeRecentConnection(id) {
-        const { connections, logoPath } = withWriteTransaction(this.db, () => {
-            const previous = this.db.prepare('SELECT logoPath FROM recent_connections WHERE id = ?').get(id);
+        return withWriteTransaction(this.db, () => {
             this.db.prepare('DELETE FROM recent_connections WHERE id = ?').run(id);
             this.#forgetOpenedConnections([id]);
 
@@ -3762,18 +3680,15 @@ class AppStateStore {
                 this.setMetaValue('activeConnectionId', null);
             }
 
-            return { connections: this.getRecentConnections(), logoPath: previous?.logoPath };
+            return this.getRecentConnections();
         });
-
-        this.#deleteUnusedConnectionLogos([logoPath]);
-        return connections;
     }
 
     updateRecentConnection(id, updater, options = {}) {
-        const { connections, logoPath } = withWriteTransaction(this.db, () => {
+        return withWriteTransaction(this.db, () => {
             const recent = this.getRecentConnections();
             const existing = recent.find(connection => connection.id === id);
-            if (!existing) return { connections: recent };
+            if (!existing) return recent;
 
             const next = updater(structuredClone(existing)) ?? existing;
             this.#writeRecentConnection(
@@ -3782,102 +3697,16 @@ class AppStateStore {
             );
             if (next.path !== existing.path) this.#forgetOpenedConnections([id]);
 
-            return {
-                connections: this.getRecentConnections(),
-                logoPath: existing.logoPath !== next.logoPath ? existing.logoPath : null,
-            };
-        });
-
-        this.#deleteUnusedConnectionLogos([logoPath]);
-        return connections;
-    }
-
-    getConnectionLogoUrl(logoPath) {
-        const normalizedLogoPath = this.normalizeLogoPath(logoPath);
-
-        if (!normalizedLogoPath) {
-            return null;
-        }
-
-        return `/${CONNECTION_LOGO_DIRECTORY}/${encodeURIComponent(normalizedLogoPath)}`;
-    }
-
-    saveConnectionLogo(connectionId, logoUpload = {}) {
-        const fileName = String(logoUpload.fileName ?? '').trim();
-        const mimeType = String(logoUpload.mimeType ?? '')
-            .trim()
-            .toLowerCase();
-        const base64 = String(logoUpload.base64 ?? '').trim();
-        const extension =
-            CONNECTION_LOGO_EXTENSION_BY_MIME_TYPE[mimeType] ??
-            CONNECTION_LOGO_EXTENSION_BY_FILE_EXTENSION[path.extname(fileName).toLowerCase()] ??
-            null;
-
-        if (!extension) {
-            throw new ValidationError('Connection logos must be one of: .png, .jpg, .jpeg, .webp');
-        }
-
-        if (!base64) {
-            throw new ValidationError('Connection logo upload is empty.');
-        }
-
-        const buffer = Buffer.from(base64, 'base64');
-
-        if (!buffer.length) {
-            throw new ValidationError('Connection logo upload is empty.');
-        }
-
-        if (buffer.length > MAX_CONNECTION_LOGO_SIZE_BYTES) {
-            throw new ValidationError('Connection logo must be 5 MB or smaller.');
-        }
-
-        const safeConnectionId = String(connectionId ?? 'connection').replace(/[^a-zA-Z0-9_-]/g, '_');
-        const storedFileName = `${safeConnectionId}-${crypto.randomUUID()}.${extension}`;
-        const logoFilePath = resolvePathInsideDirectory(this.logoDirectory, storedFileName, 'Connection logo path');
-
-        fs.writeFileSync(logoFilePath, buffer, { flag: 'wx' });
-
-        return storedFileName;
-    }
-
-    deleteConnectionLogo(logoPath) {
-        const normalizedLogoPath = this.normalizeLogoPath(logoPath);
-
-        if (!normalizedLogoPath) {
-            return;
-        }
-
-        fs.rmSync(resolvePathInsideDirectory(this.logoDirectory, normalizedLogoPath, 'Connection logo path'), {
-            force: true,
+            return this.getRecentConnections();
         });
     }
 
     decorateConnection(connection = {}, tags = []) {
-        const logoPath = this.normalizeLogoPath(connection.logoPath);
-
         return {
             ...connection,
             readOnly: Boolean(connection.readOnly),
-            logoPath,
-            logoUrl: this.getConnectionLogoUrl(logoPath),
             tags: Array.isArray(tags) ? tags : [],
         };
-    }
-
-    normalizeLogoPath(logoPath) {
-        const trimmedLogoPath = String(logoPath ?? '').trim();
-
-        if (!trimmedLogoPath) {
-            return null;
-        }
-
-        const baseName = path.basename(trimmedLogoPath);
-
-        if (baseName !== trimmedLogoPath || baseName === '.' || baseName === '..') {
-            return null;
-        }
-
-        return baseName;
     }
 
     setActiveConnectionId(id) {

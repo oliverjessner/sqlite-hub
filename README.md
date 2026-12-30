@@ -50,7 +50,7 @@ SQLite Hub keeps that workflow sharp:
 
 - browse tables with filters and row editing or switch to a spreadsheet-like Sheets view
 - open existing databases or create new SQLite files with a native save dialog
-- manage recent connections with labels, custom icons, and read-only mode
+- manage recent connections with labels, color-coded initials, tag filters and read-only mode
 - discover installed SQLite databases in standard macOS, Windows, and Linux application-data locations
 - inspect database health, storage metrics, and schema connectivity from one overview
 - filter, sort, page through, and export table data
@@ -354,7 +354,11 @@ If a backup restore reports that Browse, Overview, Table Advisor or a backup com
 
 [![SQLite Hub connections](./frontend/assets/mockups/connections_1.webp)](./frontend/assets/mockups/connections_1.webp)
 
-Recent connections show file size, modification time, last-opened time, and access mode. Connections can be activated, relabeled, moved to another path, opened read-only, assigned a PNG/JPG/WEBP icon, reset to the default icon, or removed from the recent-connections registry without deleting the database file.
+Recent connections show file size, modification time, last-opened time and access mode. Select **Edit** to change the path, label, tags or read-only setting. Search by label or path and filter by tag. Removing a connection leaves the database file in place.
+
+SQLite Hub shows up to two initials from the label or filename. For example, `customer_data.sqlite3` becomes **CD** and `Analytics.db` becomes **AN**. The connection ID determines the color, so renaming a connection changes its initials and keeps its color. The same initials appear on the start page, in the sidebar and in Quick Picks.
+
+[![Edit a saved connection with automatic initials, a label and tags](./frontend/assets/mockups/connections_5_edit_connection_modal.webp)](./frontend/assets/mockups/connections_5_edit_connection_modal.webp)
 
 <p>
   <a href="./frontend/assets/mockups/connections_2_create_connection_modal.webp"><img src="./frontend/assets/mockups/connections_2_create_connection_modal.webp" alt="SQLite Hub create connection modal" width="49%"></a>

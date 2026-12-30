@@ -33,7 +33,7 @@ function seed(file, sql) {
   }
 }
 
-test("a relocated pre-logo registry takes priority over JSON and is imported only once", t => {
+test("a relocated 0.3.2 registry takes priority over JSON and is imported only once", t => {
   const { legacy, json, open } = fixture(t);
   // Relevant tables from SQLite Hub 0.3.2.
   seed(legacy, `
@@ -56,7 +56,7 @@ test("a relocated pre-logo registry takes priority over JSON and is imported onl
     assert.equal(store.getActiveConnectionId(), "archive");
     const connection = store.getRecentConnection("archive");
     assert.equal(connection.readOnly, true);
-    assert.equal(connection.logoPath, null);
+    assert.equal("logoPath" in connection, false);
     assert.equal(connection.sizeBytes, 4096);
     assert.equal(store.getMetaValue("legacyImportSource"), path.join("..", "sqlite-hub-state.db"));
     store.patchSettings({ busyTimeoutMs: 8000 });
@@ -68,6 +68,43 @@ test("a relocated pre-logo registry takes priority over JSON and is imported onl
     assert.equal(store.getActiveConnectionId(), null);
   });
   assert.deepEqual(fs.readFileSync(legacy), original);
+});
+
+test("existing connections keep labels, tags and user files while retired image metadata stays private", t => {
+  const { state, open } = fixture(t);
+  const directory = path.join(path.dirname(state), "db_logos");
+  const file = path.join(directory, "old.png");
+  const saved = { id: "archive", path: "archive.sqlite3", label: "Research archive", lastOpenedAt: "2025-01-03" };
+
+  open(store => {
+    assert.equal(fs.existsSync(directory), false);
+    assert.ok(!store.db.pragma("table_info(recent_connections)").some(column => column.name === "logoPath"));
+    store.upsertRecentConnection(saved, { tags: ["Science"] });
+  });
+  fs.mkdirSync(directory);
+  fs.writeFileSync(file, "existing user file");
+  seed(state, `
+    ALTER TABLE recent_connections ADD COLUMN logoPath TEXT;
+    UPDATE recent_connections SET logoPath = 'old.png';
+  `);
+
+  open(store => {
+    const connection = store.getRecentConnection(saved.id);
+    assert.equal(connection.label, saved.label);
+    assert.equal(store.getActiveConnectionId(), saved.id);
+    assert.deepEqual(connection.tags.map(tag => tag.name), ["Science"]);
+    assert.equal("logoPath" in connection || "logoUrl" in connection, false);
+
+    store.updateRecentConnection(saved.id, current => ({ ...current, label: "Archive" }));
+    assert.equal(store.db.prepare("SELECT logoPath FROM recent_connections").pluck().get(), "old.png");
+  });
+  open(store => {
+    assert.equal(store.getRecentConnection(saved.id).label, "Archive");
+    assert.deepEqual(store.getConnectionTags(saved.id).map(tag => tag.name), ["Science"]);
+    store.removeRecentConnection(saved.id);
+    assert.equal(store.getRecentConnection(saved.id), null);
+  });
+  assert.equal(fs.readFileSync(file, "utf8"), "existing user file");
 });
 
 test("an unreadable legacy database falls back to JSON without overwriting later edits", t => {

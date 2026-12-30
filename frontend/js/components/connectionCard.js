@@ -5,7 +5,7 @@ import {
   truncateMiddle,
 } from "../utils/format.js";
 import { renderStatusBadge } from "./badges.js";
-import { renderConnectionLogo } from "./connectionLogo.js";
+import { renderConnectionAvatar } from "./connectionAvatar.js";
 
 function renderConnectionTags(tags = []) {
   const normalizedTags = Array.isArray(tags)
@@ -48,16 +48,6 @@ export function renderConnectionCard(connection, activeConnectionId) {
   const clipPath = "polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 0 100%)";
   const primaryActionLabel = isActive ? "Open Overview" : "Set Active";
   const connectionId = escapeHtml(connection.id);
-  const logoMarkup = renderConnectionLogo(connection, {
-    containerClass: [
-      "clipped-corner flex h-10 w-10 items-center justify-center overflow-hidden transition-colors",
-      isActive ? "bg-primary-container" : "bg-surface-container-highest",
-    ].join(" "),
-    containerAttributes: ['style="--clip-path: ', clipPath, ';"'].join(""),
-    imageClassName: "h-full w-full object-cover",
-    iconClassName: isActive ? "text-on-primary" : "text-outline-variant",
-  });
-
   return [
     '<article class="connection-card clipped-corner ',
     isActive ? "is-active " : "",
@@ -66,7 +56,7 @@ export function renderConnectionCard(connection, activeConnectionId) {
     clipPath,
     ';">',
     '<div class="flex-1 p-6"><div class="mb-6 flex items-start justify-between">',
-    logoMarkup,
+    renderConnectionAvatar(connection, "clipped-corner h-10 w-10 text-base"),
     '<div class="flex items-center gap-2">',
     renderStatusBadge(isActive ? "ACTIVE" : "RECENT", isActive ? "primary" : "muted"),
     connection.isNewlyImported ? renderStatusBadge("NEW", "primary") : "",

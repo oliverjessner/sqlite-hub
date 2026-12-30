@@ -1,5 +1,5 @@
 import { escapeHtml, formatCompactDateTime, truncateMiddle } from '../utils/format.js';
-import { renderConnectionLogo } from './connectionLogo.js';
+import { renderConnectionAvatar } from './connectionAvatar.js';
 
 const SIDEBAR_LAST_CHILD_STORAGE_PREFIX = 'sqlite_hub_sidebar_last_child';
 const lastVisited = new Map();
@@ -148,12 +148,7 @@ function renderQuickPickCard(connection, activeConnectionId) {
         data-connection-id="${escapeHtml(connection.id)}"
         type="button"
       >
-        ${renderConnectionLogo(connection, {
-            containerClass: 'sidebar-db-picker-card__mark overflow-hidden',
-            imageClassName: 'h-full w-full object-cover',
-            iconClassName: 'text-[15px]',
-            icon: 'database',
-        })}
+        ${renderConnectionAvatar(connection, 'h-8 w-8 text-xs')}
         <span class="sidebar-db-picker-card__body">
           <span class="sidebar-db-picker-card__label" title="${escapeHtml(label)}">
             ${escapeHtml(label)}
@@ -178,12 +173,9 @@ function renderConnectionQuickPicker(state) {
     return `
       <details class="sidebar-db-picker">
         <summary class="sidebar-footer-card" title="Switch active database">
-          ${renderConnectionLogo(activeConnection, {
-              containerClass: 'sidebar-footer-mark overflow-hidden bg-primary-container text-on-primary',
-              imageClassName: 'h-full w-full object-cover',
-              iconClassName: 'text-[15px]',
-              icon: 'memory',
-          })}
+          ${activeConnection
+              ? renderConnectionAvatar(activeConnection, 'h-8 w-8 text-xs')
+              : '<span class="sidebar-footer-mark" aria-hidden="true"><span class="material-symbols-outlined text-[15px]">memory</span></span>'}
           <span class="min-w-0 flex-1">
             <span class="block truncate text-[10px] font-bold text-on-surface">
               ${escapeHtml(activeConnection?.label ?? 'NO_ACTIVE_DATABASE')}
