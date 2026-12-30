@@ -180,6 +180,7 @@ function discoveryTests(createBrowserSession) {
     assert.deepEqual(offsets, Array.from({ length: 30 }, (_, i) => i * 200));
     assert.equal(await page.locator("[data-row]").count(), 40);
     await page.locator('button[data-pane="wrapped"][aria-pressed="true"]').waitFor();
+    assert.equal(await page.locator("[data-mobile-summary]").isVisible(), false);
     await screenshot("discovery-desktop");
     await page.locator('[data-row="local6"] [data-select]').check();
     await page.locator('[data-row="local6"] button').click();
@@ -197,6 +198,11 @@ function discoveryTests(createBrowserSession) {
     assert.equal(await page.locator("[data-wrapped-count]").textContent(), "6,000");
     await page.locator('[data-filter="search"]').fill("");
     await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.evaluate(() => { document.documentElement.style.zoom = "200%"; });
+    await page.locator('button[data-pane="results"]').click();
+    assert.ok(await page.locator(".discovery-results").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await screenshot("discovery-zoom");
+    await page.evaluate(() => { document.documentElement.style.zoom = ""; });
     for (const width of [720, 390, 320]) {
       await page.setViewportSize({ width, height: width === 720 ? 450 : 844 });
       for (const name of ["results", "details", "wrapped"]) {

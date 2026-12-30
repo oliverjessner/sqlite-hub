@@ -122,7 +122,7 @@ test("CLI selection replaces defaults, validates every directory and keeps error
   assert.match(run("scan", "--help").stdout, /sqlite-hub wrapped/);
   for (const args of [
     ["--directory"], ["--directory="], ["--directory", "   "], ["--directory", secret],
-    ["--directory", files[1]], ["--directory", "./other", "--directory", secret],
+    ["--directory", "./other "], ["--directory", files[1]], ["--directory", "./other", "--directory", secret],
     Array(9).fill("--directory=./other"), ["--" + secret], [secret],
   ]) {
     const child = run("wrapped", "--json", ...args);

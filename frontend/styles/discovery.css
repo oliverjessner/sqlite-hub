@@ -1,5 +1,5 @@
 .discovery {
-    container-type: inline-size;
+    container: discovery / inline-size;
     height: 100%;
     color: var(--color-on-surface);
     font-size: 0.875rem;
@@ -136,7 +136,7 @@
 .discovery [data-details] dd { font-weight: 650; }
 .discovery [data-details] li { font-family: var(--font-family-mono); }
 
-@container (max-width: 55rem) {
+@container discovery (max-width: 55rem) {
     .discovery-layout {
         grid-template-areas: "switch" "list";
         grid-template-columns: minmax(0, 1fr);
@@ -145,6 +145,7 @@
     .discovery-switch [data-pane="results"] { display: inline-flex; }
     .discovery [data-mobile-summary]:not(:empty) {
         display: block;
+        margin-bottom: var(--spacing-4);
         color: var(--color-primary-container);
         font-weight: 650;
     }

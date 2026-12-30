@@ -391,6 +391,7 @@ class DatabaseDiscoveryService {
     // selected real directory by resolving both to the same target here.
     for (const directory of customDirectories ?? []) {
       const safeDirectory = assertSafePathInput(directory, "Scan directory");
+      if (safeDirectory !== directory) throw new ValidationError("Scan directories cannot start or end with whitespace.");
       const resolved = path.resolve(expandHome(safeDirectory, this.homeDirectory));
       const key = comparisonKey(resolved, this.platform);
       if (!roots.some(root => comparisonKey(root.path, this.platform) === key)) {

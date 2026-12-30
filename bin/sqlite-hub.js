@@ -657,6 +657,8 @@ function scanDirectories(directories) {
     if (!directories) return {};
     try {
         const customDirectories = directories.map(directory => {
+            // Path validation normally trims input. Never silently scan a different sibling.
+            if (directory !== directory.trim()) throw new Error('Invalid directory');
             const resolved = path.resolve(resolveUserPath(directory, { label: 'Scan directory' }));
             if (!fs.lstatSync(resolved).isDirectory()) throw new Error('Invalid directory');
             fs.accessSync(resolved, fs.constants.R_OK | fs.constants.X_OK);
