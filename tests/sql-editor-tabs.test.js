@@ -36,7 +36,10 @@ function fixture(t) {
     if (url.startsWith("/api/connections/")) return ok([]);
     if (url === "/api/sql/execute" && session.execute) return session.execute();
     if (url === "/api/sql/transaction" && session.transaction) return session.transaction();
-    if (url.startsWith("/api/sql/history?")) return ok({ items: [{ id: 1, rawSql: "SELECT 42" }] });
+    if (url.startsWith("/api/sql/history?")) return ok({ items: [
+      { id: 1, rawSql: "SELECT 42", title: null, displayTitle: "SELECT 42" },
+      { id: 2, rawSql: "SELECT COUNT(*) FROM notes;", title: "Note count", isSaved: true },
+    ] });
     throw new Error(`Unexpected request: ${url}`);
   });
   let instance = 0;
@@ -84,6 +87,25 @@ test("SQL tabs flush pending edits under the old path and keep the active tab ac
   assert.equal((await load()).getState().editor.sqlText, "SELECT * FROM notes\n\nSELECT 42");
   await connect(restored, second);
   assert.equal(restored.getState().editor.sqlText, "SELECT 3");
+  assert.equal(requests.includes("/api/sql/execute"), false);
+});
+
+test("opening history saves the query title without running SQL or creating messages", async t => {
+  const { load, requests } = fixture(t);
+  const store = await load();
+  await store.setRoute({ name: "editor", path: "/editor", params: {} });
+  assert.deepEqual(store.getQueryMessages(), []);
+  assert.equal(store.openQueryHistoryInEditor(2), true);
+  assert.equal(store.getState().editor.queryTabs[0].title, "Note count");
+  assert.equal(store.openQueryHistoryInEditor(1, { append: true }), true);
+  const restored = await load();
+  const { editor } = restored.getState();
+  assert.equal(editor.queryTabs[0].title, "Note count");
+  assert.equal(editor.sqlText, "SELECT COUNT(*) FROM notes;\n\nSELECT 42");
+  assert.deepEqual(restored.getQueryMessages(), []);
+
+  assert.equal(store.openQueryHistoryInEditor(1), true);
+  assert.equal(store.getState().editor.queryTabs[0].title, "History query");
   assert.equal(requests.includes("/api/sql/execute"), false);
 });
 

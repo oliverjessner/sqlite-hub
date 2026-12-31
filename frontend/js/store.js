@@ -334,7 +334,7 @@ export function normalizeEditorResultTab(tab) {
     return tab === 'messages' ? 'messages' : 'results';
 }
 
-function readStoredEditorActiveTab(fallback = 'messages') {
+function readStoredEditorActiveTab(fallback = 'results') {
     try {
         const value = globalThis.localStorage?.getItem(UI_PREFERENCE_STORAGE_KEYS.sqlEditorActiveTab);
         if (value === null || value === undefined) return fallback;
@@ -1257,20 +1257,6 @@ function syncChartsQuerySummaryForHistory(historyId) {
             chartTypes,
         },
     };
-}
-
-function resolveQueryHistorySql(historyId) {
-    const historyIdAsString = String(historyId);
-
-    if (String(state.editor.historyDetail?.id ?? '') === historyIdAsString) {
-        return state.editor.historyDetail.rawSql;
-    }
-
-    if (String(state.charts.detail?.item?.id ?? '') === historyIdAsString) {
-        return state.charts.detail.item.rawSql;
-    }
-
-    return findQueryHistoryItem(historyId)?.rawSql ?? null;
 }
 
 function clearRouteSlices() {
@@ -5243,7 +5229,8 @@ export function clearQueryHistorySelection(options = {}) {
 }
 
 export function openQueryHistoryInEditor(historyId, options = {}) {
-    const rawSql = resolveQueryHistorySql(historyId);
+    const item = resolveQueryHistoryItem(historyId);
+    const rawSql = item?.rawSql;
 
     if (!rawSql) {
         pushToast('The selected history query could not be loaded.', 'alert');
@@ -5256,7 +5243,7 @@ export function openQueryHistoryInEditor(historyId, options = {}) {
     state.editor.sqlText = options.append ? [state.editor.sqlText.trim(), rawSql].filter(Boolean).join('\n\n') : rawSql;
     updateActiveQueryTab({
         sqlText: state.editor.sqlText,
-        ...(!options.append ? { origin: '', title: 'History query' } : {}),
+        ...(!options.append ? { origin: '', title: item.title?.trim() || 'History query' } : {}),
     });
     persistEditorTabs();
     if (options.notify !== false) {
@@ -7530,13 +7517,7 @@ export function getQueryMessages(snapshot = state) {
     }
 
     if (!snapshot.editor.result) {
-        return [
-            {
-                tone: 'muted',
-                label: 'IDLE',
-                value: 'No SQL statements have been executed yet.',
-            },
-        ];
+        return [];
     }
 
     return [

@@ -32,8 +32,10 @@ test("the modified indicator remains mounted and follows displayed SQL with the 
   state.editor.historyPanelVisible = false;
   state.editor.activeTab = "results";
   const render = () => renderEditorView(state, { isResultsRoute: true }).main;
-  assert.match(render(), /data-query-modified[^>]*hidden/);
+  assert.match(render(), /No query run yet/);
+  assert.doesNotMatch(render(), /data-query-modified|editor-splitter/);
   state.editor.result = { sql: state.editor.sqlText, columns: ["title"], rows: [], statements: [] };
+  assert.doesNotMatch(render(), /No query run yet|editor-splitter/);
   assert.match(render(), /data-query-modified[^>]*hidden/);
   state.editor.sqlText = "SELECT 2";
   const modified = render();

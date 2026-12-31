@@ -216,6 +216,15 @@ function renderEditorRowPanel(state) {
 }
 
 function renderResultsSurface(state) {
+    if (!state.connections.active && !state.editor.error) return renderMissingDatabase();
+    if (!state.editor.result && !state.editor.error) {
+        return `
+          <div class="editor-run-status" role="status">
+            ${state.editor.executing ? 'Running query…' : 'No query run yet'}
+          </div>
+        `;
+    }
+
     const activeTab = normalizeEditorResultTab(state.editor.activeTab);
     const messages = getQueryMessages(state);
     const counts = {
@@ -229,22 +238,26 @@ function renderResultsSurface(state) {
     } else {
         const editingState = getResultEditingState(state);
 
-        content = state.connections.active
-            ? renderQueryResultsPane(state.editor.result, {
-                  selectedRowIndex: state.editor.selectedRowIndex,
-                  editable: editingState.enabled,
-                  sortColumn: state.editor.resultSortColumn,
-                  sortDirection: state.editor.resultSortDirection,
-                  resultScope: 'editor',
-                  revision: state.editor.resultRevision,
-                  sortAction: 'sort-editor-results-column',
-                  scrollKey: `editor:${state.editor.result?.historyId ?? 'current'}`,
-              })
-            : renderMissingDatabase();
+        content = renderQueryResultsPane(state.editor.result, {
+            selectedRowIndex: state.editor.selectedRowIndex,
+            editable: editingState.enabled,
+            sortColumn: state.editor.resultSortColumn,
+            sortDirection: state.editor.resultSortDirection,
+            resultScope: 'editor',
+            revision: state.editor.resultRevision,
+            sortAction: 'sort-editor-results-column',
+            scrollKey: `editor:${state.editor.result?.historyId ?? 'current'}`,
+        });
     }
 
     return `
-    <div class="editor-results-surface flex h-full min-h-0 flex-col border-t border-outline-variant/10 bg-surface-container-lowest">
+    ${state.editor.editorPanelVisible ? `
+      <div class="editor-splitter" role="separator" tabindex="0" aria-label="SQL editor height"
+           aria-controls="sql-editor-input" aria-orientation="horizontal"
+           aria-valuemin="0" aria-valuemax="100" aria-valuenow="45"
+           title="Drag or use the up and down arrow keys to resize"></div>
+    ` : ''}
+    <div class="editor-results-surface flex min-h-0 min-w-0 flex-col overflow-hidden bg-surface-container-lowest">
       ${renderBottomTabs(activeTab, counts, isQueryModified(state.editor), getQueryPerformance(state))}
       <div class="min-h-0 flex-1">${content}</div>
     </div>
@@ -270,12 +283,9 @@ function renderTransactionStatus(busy) {
 
 function renderEditorWorkspace(state) {
     if (state.editor.historyCompact && state.editor.historyPanelVisible) return '';
-    const editorSectionClass = state.editor.editorPanelVisible ? 'min-h-[27.5%] max-h-[60%]' : 'flex-none';
-    const resultsSectionClass = 'flex-1';
 
     return `
-        <div class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          <section class="${editorSectionClass} flex min-h-0 flex-col">
+        <div class="editor-workspace custom-scrollbar flex min-h-0 min-w-0 flex-1 flex-col overflow-auto">
             ${renderQueryEditor({
                 query: state.editor.sqlText,
                 queryTabs: state.editor.queryTabs,
@@ -286,11 +296,8 @@ function renderEditorWorkspace(state) {
                 exporting: state.editor.exportLoading,
                 editorVisible: state.editor.editorPanelVisible,
                 historyVisible: state.editor.historyPanelVisible,
+                output: renderResultsSurface(state),
             })}
-          </section>
-          <section class="${resultsSectionClass} flex min-h-0 min-w-0 flex-col overflow-hidden">
-            ${renderResultsSurface(state)}
-          </section>
         </div>
     `;
 }

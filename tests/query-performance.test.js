@@ -32,7 +32,17 @@ test("the two editor tabs share collapsed batch metrics and the grid keeps its o
   state.editor.historyPanelVisible = false;
   assert.equal(getQueryPerformance(state), null);
   const render = () => renderEditorView(state).main;
+  assert.match(render(), /No query run yet/);
+  assert.doesNotMatch(render(), /data-query-performance|set-editor-tab|IDLE|editor-splitter/);
+  state.editor.executing = true;
+  assert.match(render(), /Running query/);
+  assert.doesNotMatch(render(), /No query run yet/);
+  state.editor.executing = false;
+  state.editor.error = { code: "QUERY_FAILED", message: "Invalid query" };
+  state.editor.activeTab = "messages";
   assert.match(render(), /Details are available after a successful run/);
+  assert.match(render(), /role="alert"/);
+  state.editor.error = null;
   state.editor.result = {
     statements: [
       { index: 0, keyword: "SELECT", kind: "resultSet", rowCount: 7 },

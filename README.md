@@ -157,7 +157,9 @@ The Row Editor adds contextual previews without changing the stored raw value:
 
 [![SQLite Hub SQL editor with Performance details open](./frontend/assets/mockups/sql_editor_1.webp)](./frontend/assets/mockups/sql_editor_1.webp)
 
-Write queries in a syntax-highlighted editor, execute them with the Run button or `Shift + Enter`, format SQL with the editor Format button, inspect results in the same workflow, and export result sets as CSV, TSV, Markdown, JSON, Parquet, or duplicate them as a table.
+Write queries in a syntax-highlighted editor. Use **Editor → Format** to format SQL and **Execute** or `Shift + Enter` to run it. Export result sets as CSV, TSV, Markdown, JSON or Parquet, or duplicate them as a table.
+
+Opening a named query from History shows its title in the tab. Before the first run, a single status line leaves room for SQL. Once results or an error appear, drag the divider or focus it and press ↑ or ↓ to resize the panes.
 
 Query drafts survive reloads, query history can be searched and saved, and direct single-table `SELECT` results can be edited or deleted from the result grid when a stable row identity is available.
 

@@ -6,6 +6,7 @@ export function renderStatusBar(state) {
   const status = state.databaseStatus;
   const mode = status?.sqlite?.journalMode?.toUpperCase() ?? (status ? "Unknown" : "Loading…");
   const result = state.editor.result;
+  const inEditor = state.route.name === "editor" || state.route.name === "editorResults";
 
   return `
     <div class="status-bar-shell">
@@ -27,9 +28,11 @@ export function renderStatusBar(state) {
           <span class="status-bar-link" data-db-journal>Journal ${escapeHtml(mode)}</span>
           ${renderDatabaseSizes(status, { compact: true })}
         ` : ""}
-        <span class="status-bar-link">
-          ${result ? `last query ${escapeHtml(String(result.timingMs ?? 0))}ms` : "no query executed"}
-        </span>
+        ${result || !inEditor ? `
+          <span class="status-bar-link">
+            ${result ? `last query ${escapeHtml(String(result.timingMs ?? 0))}ms` : "no query executed"}
+          </span>
+        ` : ""}
         ${active?.lastOpenedAt ? `<span class="status-bar-link">${escapeHtml(formatDateTime(active.lastOpenedAt))}</span>` : ""}
       </div>
     </div>

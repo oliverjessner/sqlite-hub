@@ -254,9 +254,53 @@ img {
     box-shadow: inset 0 0 0 1px var(--primary-alpha-30);
 }
 
-.query-editor-gutter-track {
-    min-height: 100%;
-    will-change: transform;
+.query-editor-shell {
+    --gutter-width: 3rem;
+    --sql-offset: calc(var(--gutter-width) + var(--spacing-6));
+    padding: var(--spacing-6) var(--spacing-6) var(--spacing-6) 0;
+    flex: var(--editor-share, 1) 0 7rem;
+}
+
+.query-editor-shell::before {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: var(--gutter-width);
+    background: var(--color-surface-lowest);
+}
+
+.query-editor-shell .query-editor-layer {
+    min-height: 0;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+
+.query-editor-shell .query-editor-input {
+    margin-left: var(--sql-offset);
+    width: calc(100% - var(--sql-offset));
+    scrollbar-gutter: stable;
+}
+
+.query-editor-shell .query-editor-highlight {
+    overflow: hidden;
+    padding-left: var(--sql-offset);
+    scrollbar-gutter: stable;
+}
+
+.query-editor-line {
+    display: block;
+    min-height: 1lh;
+    position: relative;
+}
+
+.query-editor-line::before {
+    content: attr(data-line);
+    color: var(--text-muted);
+    position: absolute;
+    left: calc(-1 * var(--sql-offset));
+    width: var(--gutter-width);
+    text-align: center;
+    font-size: 0.75rem;
+    line-height: 1lh;
 }
 
 .query-editor-input::placeholder {

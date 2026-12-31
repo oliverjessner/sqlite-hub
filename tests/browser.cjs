@@ -867,6 +867,107 @@ test("the SQL editor preserves drafts and history on reload and shows committed 
   assert.equal(await editor.inputValue(), draft);
 });
 
+test("the SQL editor opens named drafts without results and resizes real output without rerunning SQL", async t => {
+  const { page, url, sample, services } = await createBrowserSession(t);
+  page.setDefaultTimeout(7500);
+  const title = 'Notes & "ideas"';
+  const rawSql = "SELECT title FROM notes WHERE id < 0";
+  const historyId = services.appStateStore.recordQueryExecution({ databaseKey: sample.id, rawSql, status: "success" });
+  services.appStateStore.saveQueryHistoryItem(historyId, title, sample.id);
+  const queries = [];
+  page.on("request", r => {
+    if (new URL(r.url()).pathname === "/api/sql/execute") queries.push(r.postDataJSON().sql);
+  });
+  await page.goto(url + "/#/editor");
+  const editor = page.locator('[data-bind="current-query"]');
+  const idle = page.getByText("No query run yet", { exact: true });
+  const splitter = page.getByRole("separator", { name: "SQL editor height" });
+  const height = () => editor.evaluate(input => input.getBoundingClientRect().height);
+  const historyLoading = page.locator(".query-history-panel").getByText("Loading query history...", { exact: true });
+  await idle.waitFor();
+  const full = await height();
+  assert.ok((await idle.boundingBox()).height < 48);
+  assert.equal(await splitter.count(), 0);
+  assert.doesNotMatch(await page.locator(".status-bar-secondary").textContent(), /no query executed/i);
+  await page.locator('[data-action="open-query-history"]').click();
+  const tab = page.getByRole("tab", { name: title, exact: true });
+  await tab.waitFor();
+  assert.equal(await tab.getAttribute("title"), title);
+  assert.equal(await editor.inputValue(), rawSql);
+  assert.deepEqual(queries, []);
+  await editor.press("Shift+Enter");
+  // The results route refreshes History and replaces the editor before it settles.
+  await page.waitForURL("**/#/editor/results");
+  await historyLoading.waitFor({ state: "hidden" });
+  await page.locator('[data-tab="results"][aria-pressed="true"]').waitFor();
+  assert.equal(await page.locator('[data-tab="results"] span').textContent(), "0");
+  assert.equal(await idle.count(), 0);
+  const start = await height();
+  assert.ok(start < full);
+  const box = await splitter.boundingBox();
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y + 80);
+  assert.ok(await height() > start + 70);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  assert.equal(await height(), start);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y - 70);
+  await page.mouse.up();
+  const dragged = await height();
+  assert.ok(dragged < start - 60);
+  await splitter.press("ArrowDown");
+  assert.ok(await height() > dragged);
+  await splitter.press("ArrowUp");
+  assert.equal(await height(), dragged);
+  await page.locator('[data-tab="messages"]').click();
+  await page.waitForURL("**/#/editor");
+  await historyLoading.waitFor({ state: "hidden" });
+  assert.equal(await height(), dragged);
+  await page.locator('[data-action="toggle-editor-panel"]').click();
+  assert.equal(await splitter.count(), 0);
+  await page.locator('[data-action="toggle-editor-panel"]').click();
+  assert.equal(await height(), dragged);
+  await page.getByRole("button", { name: "New query tab" }).click();
+  await idle.waitFor();
+  await tab.click();
+  assert.equal(await editor.inputValue(), rawSql);
+  assert.equal(await splitter.count(), 0);
+  assert.deepEqual(queries, [rawSql]);
+});
+
+test("wrapped SQL lines stay numbered and short windows reveal output after execution", async t => {
+  const { page, editor, execute } = await openEditor(t, {
+    beforeOpen: page => page.setViewportSize({ width: 390, height: 720 }),
+  });
+  const statement = "SELECT title FROM notes WHERE title LIKE 'A long title%';";
+  await editor.fill(Array(20).fill(statement).join("\n\n"));
+  const lines = page.locator(".query-editor-line");
+  await lines.last().waitFor();
+  assert.equal(await lines.count(), 39);
+  assert.ok((await lines.first().boundingBox()).height > (await lines.nth(1).boundingBox()).height);
+  await editor.evaluate(input => { input.scrollTop = input.scrollHeight; });
+  await page.waitForFunction(() => {
+    const input = document.querySelector('[data-bind="current-query"]');
+    const last = document.querySelector('.query-editor-line[data-line="39"]');
+    return input.scrollTop > 0 && Math.abs(last.getBoundingClientRect().bottom - input.getBoundingClientRect().bottom) < 2;
+  });
+
+  await page.setViewportSize({ width: 844, height: 390 });
+  for (const [sql, target] of [
+    ["SELECT 42 AS answer", page.getByRole("cell", { name: "42" })],
+    ["SELECT * FROM unknown_table", page.getByRole("alert").filter({ hasText: "unknown_table" })],
+  ]) {
+    await execute(sql);
+    await target.waitFor();
+    const bounds = await page.locator(".editor-results-surface").boundingBox();
+    assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= 390, JSON.stringify(bounds));
+  }
+});
+
 test("SQL performance details use existing results and keep Messages and keyboard focus intact", async t => {
   const { formatBytes, formatExecutionTimeMs } = await import("../frontend/js/utils/format.js");
   const { page, execute, results } = await openEditor(t, {
@@ -880,11 +981,10 @@ test("SQL performance details use existing results and keep Messages and keyboar
   page.on("request", r => {
     if (new URL(r.url()).pathname.startsWith("/api/sql/")) requests.push(r.method() + " " + new URL(r.url()).pathname);
   });
-  await toggle.waitFor();
-  assert.equal(await page.locator('[data-action="set-editor-tab"]').count(), 2);
+  await page.getByText("No query run yet", { exact: true }).waitFor();
+  assert.equal(await page.locator('[data-action="set-editor-tab"]').count(), 0);
+  assert.equal(await toggle.count(), 0);
   assert.equal(await page.evaluate(() => localStorage.getItem("sqlite_hub_sql_editor_active_tab")), "results");
-  assert.equal(await results.getAttribute("aria-pressed"), "true");
-  assert.ok(await panel.isHidden());
 
   for (const [sql, returned, affected, statements, visible = returned] of [
     ["SELECT title FROM notes", 0, 0, 1],
@@ -897,6 +997,9 @@ test("SQL performance details use existing results and keep Messages and keyboar
     const [response] = await Promise.all([waitForSuccessfulPost(page, "/api/sql/execute"), execute(sql)]);
     const { data } = await response.json();
     await page.locator('[data-action="execute-query"]:enabled').waitFor();
+    await toggle.waitFor();
+    assert.equal(await page.locator('[data-action="set-editor-tab"]').count(), 2);
+    assert.equal(await results.getAttribute("aria-pressed"), "true");
     assert.equal(await results.locator("span").textContent(), String(visible));
     assert.match(await page.locator(".status-bar-secondary").textContent(), new RegExp("last query " + data.timingMs + "ms"));
     assert.ok(await panel.isHidden());

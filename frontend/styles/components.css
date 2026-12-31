@@ -2201,7 +2201,48 @@
     }
 }
 
+.editor-run-status {
+    background: var(--color-surface-lowest);
+    border-top: 1px solid var(--border-medium);
+    color: var(--color-on-surface-variant);
+    flex: none;
+    padding: var(--spacing-2) var(--spacing-4);
+    font-size: 0.8125rem;
+}
+
+.editor-panes:has(.editor-splitter) {
+    /* Leave room to resize even if the toolbar wraps in a short window. */
+    min-height: 22rem;
+}
+
+.editor-splitter {
+    background: var(--color-surface-low);
+    cursor: row-resize;
+    flex: 0 0 0.875rem;
+    display: grid;
+    place-items: center;
+    touch-action: none;
+    user-select: none;
+}
+
+.editor-splitter::before {
+    content: "";
+    width: 3rem;
+    height: 3px;
+    background: var(--text-subtle);
+}
+
+.editor-splitter:is(:hover, :focus-visible, :active)::before {
+    background: var(--color-primary-container);
+}
+
+.editor-splitter:focus-visible {
+    outline: 1px solid var(--color-primary-container);
+    outline-offset: -1px;
+}
+
 .editor-results-surface {
+    flex: calc(100 - var(--editor-share, 0)) 0 10rem;
     container: editor-results / size;
 }
 

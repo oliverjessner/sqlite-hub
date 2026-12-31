@@ -231,6 +231,7 @@ import { renderConnectionsView } from './views/connections.js';
 import { browsePagination, buildDataSidebarSignature, renderDataRowEditorPanel, renderDataView } from './views/data.js';
 import { dataExportLabel, describeTableCount } from './components/tableScope.js';
 import { renderEditorView } from './views/editor.js';
+import { mountEditorSplitter, renderHighlightedQuery } from './components/queryEditor.js';
 import { renderLogsView } from './views/logs.js';
 import { renderOverviewView } from './views/overview.js';
 import { renderSettingsView } from './views/settings.js';
@@ -345,14 +346,6 @@ function resetStructureGraphForDatabaseChange() {
     resetPersistedStructureGraphState();
 }
 
-function renderQueryHighlightMarkup(query) {
-    if (query) {
-        return highlightSql(query);
-    }
-
-    return '<span class="text-on-surface-variant/35">SELECT name FROM sqlite_master WHERE type = \'table\';</span>';
-}
-
 function syncQueryEditorHighlight(textarea) {
     if (!(textarea instanceof HTMLTextAreaElement)) {
         return;
@@ -365,7 +358,7 @@ function syncQueryEditorHighlight(textarea) {
         return;
     }
 
-    replaceChildrenFromRenderedMarkup(highlightNode, renderQueryHighlightMarkup(textarea.value));
+    replaceChildrenFromRenderedMarkup(highlightNode, renderHighlightedQuery(textarea.value));
 }
 
 function syncQueryEditorScroll(textarea) {
@@ -375,16 +368,16 @@ function syncQueryEditorScroll(textarea) {
 
     const layer = textarea.closest('.query-editor-layer');
     const highlightNode = layer?.querySelector('[data-query-editor-highlight]');
-    const gutterNode = textarea.closest('.query-editor-shell')?.querySelector('[data-query-editor-gutter]');
 
     if (!(highlightNode instanceof HTMLElement)) {
         return;
     }
 
-    highlightNode.style.transform = `translate(${-textarea.scrollLeft}px, ${-textarea.scrollTop}px)`;
-
-    if (gutterNode instanceof HTMLElement) {
-        gutterNode.style.transform = `translateY(${-textarea.scrollTop}px)`;
+    if (textarea.dataset.bind === 'current-query') {
+        highlightNode.scrollTop = textarea.scrollTop;
+        highlightNode.scrollLeft = textarea.scrollLeft;
+    } else {
+        highlightNode.style.transform = `translate(${-textarea.scrollLeft}px, ${-textarea.scrollTop}px)`;
     }
 }
 
@@ -1699,6 +1692,7 @@ function renderApp(state, change) {
     }
 
     if (mainChanged && !mainPatched && (state.route.name === 'editor' || state.route.name === 'editorResults')) {
+        mountEditorSplitter(shellRefs.view);
         virtualResults = mountVirtualResults(shellRefs.view, state.editor, resultPosition);
         if (virtualResults) resultPosition = null;
         else if (resultPosition) resultPosition.focus = null;
@@ -1776,7 +1770,12 @@ window.addEventListener('beforeunload', event => {
 async function executeEditorQueryAndNavigate(historyId) {
     const origin = window.location.hash;
     const success = await (historyId ? runQueryHistoryItem(historyId) : executeCurrentQuery());
-    if (!success || window.location.hash !== origin) return;
+    if (window.location.hash !== origin) return;
+    const workspace = shellRefs.view.querySelector('.editor-workspace');
+    if (workspace && workspace.scrollHeight > workspace.clientHeight) {
+        workspace.querySelector('.editor-results-surface')?.scrollIntoView({ block: 'nearest' });
+    }
+    if (!success) return;
     router.navigate(getState().editor.activeTab === 'results' ? '/editor/results' : '/editor');
 }
 
