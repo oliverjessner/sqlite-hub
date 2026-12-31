@@ -1013,6 +1013,15 @@
     table-layout: fixed;
 }
 
+[data-sheets-infinite-scroll] {
+    scroll-padding-inline-start: 4rem;
+    scroll-padding-top: 3rem;
+}
+
+.compact-data-header:has(.sheet-row-actions) {
+    padding: var(--spacing-2) var(--spacing-4);
+}
+
 [data-virtual-sheets] {
     overflow-anchor: none;
     scrollbar-gutter: stable;
@@ -1031,9 +1040,7 @@
 
 [data-sheet-row] .data-sheet-editor {
     background: var(--color-surface-container-high);
-    flex-wrap: nowrap;
     inset: 0;
-    min-width: 9rem;
     position: absolute;
     z-index: 2;
 }
@@ -1052,6 +1059,10 @@
 .data-sheet-column-header {
     min-width: 0;
     width: 100%;
+}
+
+.data-sheet-grid > thead > tr > th:has([data-data-sheet-column-menu][open]) {
+    z-index: 12;
 }
 
 .data-sheet-column-header .query-result-column-menu__toggle {
@@ -1080,6 +1091,7 @@
     position: absolute;
     right: -4px;
     top: 0;
+    touch-action: none;
     width: 8px;
     z-index: 12;
 }
@@ -1130,9 +1142,11 @@
     box-shadow: inset 0 0 0 1px rgb(var(--rgb-primary) / 0.3);
 }
 
-.data-sheet-cell:focus-visible {
-    outline: 1px solid var(--color-primary-container);
-    outline-offset: -1px;
+.data-sheet-cell:focus,
+.data-sheet-editor:focus-within {
+    background: var(--primary-alpha-12);
+    outline: 2px solid var(--color-primary-container);
+    outline-offset: -2px;
 }
 
 .data-sheet-cell:has(> .data-value-badge) {
@@ -1146,17 +1160,22 @@
 .data-sheet-editor {
     align-items: center;
     display: flex;
-    flex-wrap: wrap;
+    padding: 2px;
 }
 
 .data-sheet-editor > .control-input {
     flex: 1 1 4rem;
     height: var(--button-height);
     min-height: var(--button-height);
+    padding-inline: var(--spacing-1);
 }
 
 .data-sheet-editor > .standard-button {
     flex: 0 0 auto;
+    font: 600 11px/1.2 var(--font-family-body);
+    letter-spacing: 0;
+    padding-inline: var(--spacing-1);
+    text-transform: none;
 }
 
 .sheet-row-actions {
@@ -1168,12 +1187,35 @@
     min-width: 0;
 }
 
-#sheet-insert-reason {
+.sheet-context {
+    background: var(--color-surface-container);
+    border-top: 1px solid var(--border-medium);
     color: var(--color-on-surface-variant);
-    flex: 1 1 13rem;
+    flex-shrink: 0;
     font-size: 0.75rem;
+    max-height: 5rem;
+    min-height: 36px;
     overflow-wrap: anywhere;
-    white-space: normal;
+    overflow-y: auto;
+    padding: var(--spacing-2) var(--spacing-4);
+}
+
+[data-sheet-cell-status]:not(:empty) {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--spacing-1) var(--spacing-4);
+    justify-content: space-between;
+}
+
+[data-sheet-cell-status]:not(:empty) + .sheet-context-default {
+    display: none;
+}
+
+[data-sheet-cell-status] code {
+    color: var(--color-primary-container);
+    font-family: var(--font-family-mono);
+    max-width: 100%;
 }
 
 .connections-view .view-frame {

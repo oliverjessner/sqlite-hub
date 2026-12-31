@@ -3218,6 +3218,65 @@ test("compact Sheets reviews and updates the newly inserted row outside the acti
   assert.deepEqual(committedTitles(sample), ["keep", "outside", "Added"]);
 });
 
+test("Sheets fits columns to sample values and retains a dragged width on a narrow reload", async t => {
+  const { page, url, sample, connectionManager } = await createBrowserSession(t);
+  connectionManager.getActiveDatabase().exec(`
+    CREATE TABLE companies (
+      id INTEGER PRIMARY KEY, canonical_name TEXT NOT NULL, ticker TEXT, is_public INTEGER,
+      exchange TEXT, sector TEXT, country TEXT, currency TEXT, website TEXT, code TEXT
+    );
+    INSERT INTO companies (canonical_name, ticker, is_public, code)
+    VALUES ('Apex', 'APX', 0, 'AT1'), ('Northern Industrial Engineering Group', 'NIE', 1, 'AT2');
+  `);
+  await page.goto(url + "/" + tableHash(sample, "companies", "sheets"));
+  const grid = page.locator("[data-sheets-infinite-scroll]");
+  const header = name => grid.locator(`[data-data-sheet-header][data-column-name="${name}"]`);
+  const width = name => header(name).evaluate(node => Math.round(node.getBoundingClientRect().width));
+  const longName = grid.getByText("Northern Industrial Engineering Group", { exact: true });
+  await longName.waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  const nameWidth = await width("canonical_name");
+  const flagWidth = await width("is_public");
+  assert.ok(nameWidth > 192 && flagWidth < 192, `name: ${nameWidth}px, flag: ${flagWidth}px`);
+  assert.ok(await longName.evaluate(node => node.scrollWidth <= node.clientWidth));
+
+  const grip = await header("canonical_name").locator("[data-data-sheet-column-resizer]").boundingBox();
+  const x = grip.x + 1;
+  const y = grip.y + grip.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 48, y);
+  await page.mouse.up();
+  assert.equal(await width("canonical_name"), nameWidth + 48);
+
+  await page.setViewportSize(phoneSize);
+  await page.reload();
+  await longName.waitFor();
+  assert.equal(await width("canonical_name"), nameWidth + 48);
+  assert.equal(await width("is_public"), flagWidth);
+  const firstMenu = header("id").locator("summary");
+  await firstMenu.click();
+  const panel = header("id").locator('[role="menu"]');
+  await panel.waitFor();
+  await page.waitForFunction(() => {
+    const menu = document.querySelector('[data-data-sheet-column-menu][open] [role="menu"]');
+    return menu && menu.getBoundingClientRect().left >= menu.closest('[data-sheets-infinite-scroll]').getBoundingClientRect().left;
+  });
+  await page.keyboard.press("Escape");
+  await longName.click();
+  await grid.locator('[data-bind="data-sheet-value"]').press("Tab");
+  const ticker = grid.locator('[data-sheet-cell][data-column-name="ticker"][data-row-index="1"]');
+  await ticker.locator('input:focus').waitFor();
+  const rect = await ticker.boundingBox();
+  assert.ok(rect.x >= 0 && rect.x + rect.width <= phoneSize.width);
+  await page.keyboard.press("Escape");
+
+  await grid.evaluate(node => { node.scrollLeft = node.scrollWidth; });
+  assert.ok(await grid.evaluate(node => node.scrollLeft > 0 && document.documentElement.scrollWidth <= innerWidth));
+  const last = grid.getByText("AT2", { exact: true });
+  await last.click({ trial: true });
+});
+
 test("Sheets marks editable foreign keys as links and locks primary and generated columns", async t => {
   const { page, editor, connectionManager } = await openEditor(t);
   const db = connectionManager.getActiveDatabase();
@@ -3243,16 +3302,26 @@ test("Sheets marks editable foreign keys as links and locks primary and generate
   assert.equal(await link.getAttribute("title"), "Foreign key → accounts.id");
   assert.equal(await link.getAttribute("aria-label"), "Foreign key → accounts.id");
   assert.equal(await header("account_id").locator("[data-sheet-column-lock]").count(), 0);
+  const status = page.locator("[data-sheet-cell-status]");
   for (const name of ["id", "reference"]) {
     const lock = header(name).locator("[data-sheet-column-lock]");
     await lock.waitFor();
     assert.equal((await lock.textContent()).trim(), "lock");
     assert.equal(await cell(name).getAttribute("data-action"), null);
+    assert.equal(await cell(name).getAttribute("aria-readonly"), "true");
+    await cell(name).press("Enter");
+    assert.ok(await cell(name).evaluate(node => node.matches(":focus")));
+    assert.equal(await cell(name).evaluate(node => getComputedStyle(node).outlineWidth), "2px");
+    const reason = await lock.getAttribute("title");
+    assert.ok(reason && (await status.innerText()).includes(reason));
+    assert.equal(await cell(name).locator("input").count(), 0);
   }
 
   await checkMenuEscape(page, header("account_id").locator("[data-data-sheet-column-menu]"));
   await cell("account_id").click();
   const input = cell("account_id").locator("input");
+  assert.match(await status.innerText(), /Row 1\s*·\s*account_id/);
+  assert.doesNotMatch(await status.innerText(), /cannot be edited/i);
   await input.fill("2");
   await input.press("Enter");
   await cell("reference").getByText("A-2", { exact: true }).waitFor();

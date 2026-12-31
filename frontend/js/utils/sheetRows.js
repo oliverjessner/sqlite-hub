@@ -1,20 +1,30 @@
 export const SHEET_BATCH_SIZE = 100;
 export const SHEET_CACHE_SIZE = 5 * SHEET_BATCH_SIZE;
 
+function sheetBusyReason(browser) {
+    if (!browser.table || browser.selectedTable !== browser.table.name || browser.loading || browser.tableLoading) {
+        return 'Loading the table…';
+    }
+    if (browser.savingCell) return 'Saving the cell…';
+    if (browser.sheetInsertingRow) return 'Adding a row…';
+    if (browser.sheetOpeningRow) return 'Opening the new row…';
+    if (browser.sheetSchemaChanging) return 'Updating the table schema…';
+    if (browser.deleting) return 'Deleting a row…';
+    return browser.selectedRow ? 'Close the Row Editor first.' : '';
+}
+
 export function sheetRowActions({ dataBrowser: browser, connections }) {
     const table = browser.table;
     const active = connections?.active;
     const latest = browser.newSheetRow;
     const identity = latest && latest.tableName === table?.name && latest.connectionId === active?.id
         ? latest.identity : null;
-    const busy = !table || browser.selectedTable !== table.name || browser.loading || browser.tableLoading ||
-        browser.savingCell || browser.sheetInsertingRow || browser.sheetOpeningRow || browser.sheetSchemaChanging ||
-        browser.deleting || browser.selectedRow;
-    const readOnly = active?.readOnly || table?.readOnly || table?.isShadow;
-    const insertReason = readOnly ? 'This database or table is read-only.'
-        : table?.defaultInsertRequiresValues ? null : table?.defaultInsertBlockedReason;
-    const insertDisabled = Boolean(busy || table?.defaultInsertRequiresValues || insertReason);
-    return { identity, busy: Boolean(busy), insertDisabled, insertReason };
+    const busyReason = sheetBusyReason(browser);
+    const schemaReason = busyReason || (table?.isShadow ? 'Shadow tables are read-only.'
+        : active?.readOnly || table?.readOnly ? 'This database or table is read-only.' : '');
+    const insertReason = schemaReason || table?.defaultInsertBlockedReason ||
+        (table?.defaultInsertRequiresValues ? 'Required columns need values.' : '');
+    return { identity, busy: Boolean(busyReason), busyReason, schemaReason, insertDisabled: Boolean(insertReason), insertReason };
 }
 
 export function sheetPageStart(index) {

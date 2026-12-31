@@ -1,4 +1,4 @@
-import { focusDataCellEditor, handleDataCellKeydown, patchDataGridCells } from './components/editableDataCell.js';
+import { focusDataCellEditor, handleDataCellKeydown, patchDataGridCells, positionSheetColumnMenu, syncSheetFocus } from './components/editableDataCell.js';
 import { browsePageKey, handleBrowseRowKeydown, restoreBrowseFocus, syncBrowseRowFocus } from './components/browseRowNavigation.js';
 import { renderAppShell } from './components/appShell.js';
 import { setupMobileNavigation } from './components/mobileNavigation.js';
@@ -3256,9 +3256,13 @@ function isEditableShortcutTarget(target) {
 
 shellRefs.view.addEventListener('toggle', event => {
     if (event.target.matches('.connection-card details[open]')) positionCardMenu(event.target);
+    if (event.target.matches('[data-data-sheet-column-menu][open]')) positionSheetColumnMenu(event.target);
 }, true);
 
 shellRefs.view.addEventListener('focusout', event => {
+    if (event.target.closest('[data-sheet-cell], [data-data-sheet-header]')) {
+        shellRefs.view.querySelector('[data-sheet-cell-status]')?.replaceChildren();
+    }
     const menu = event.target.closest('.connection-card details[open]');
     if (menu && event.relatedTarget && !menu.contains(event.relatedTarget)) menu.open = false;
 });
@@ -3306,6 +3310,7 @@ window.addEventListener('focus', refreshDatabaseStatus);
 
 document.addEventListener('focusin', event => {
     syncBrowseRowFocus(event.target);
+    syncSheetFocus(event.target);
     modalFocus.rememberTrigger(event.target);
 });
 
@@ -3354,16 +3359,22 @@ document.addEventListener('pointermove', event => {
     dataSheetColumnResize.width = width;
 });
 
-document.addEventListener('pointerup', event => {
-    if (!dataSheetColumnResize || event.pointerId !== dataSheetColumnResize.pointerId) return;
-
-    setDataSheetColumnWidth(
-        dataSheetColumnResize.columnName,
-        dataSheetColumnResize.width ?? dataSheetColumnResize.startWidth,
-    );
+function finishSheetResize(event) {
+    const resize = dataSheetColumnResize;
+    if (!resize || event.pointerId !== resize.pointerId) return;
     dataSheetColumnResize = null;
     document.body.classList.remove('is-resizing-data-sheet-column');
-});
+    if (!resize.table.isConnected || resize.width == null || resize.width === resize.startWidth) return;
+    if (event.type === 'pointercancel') {
+        if (resize.col) resize.col.style.width = `${resize.startWidth}px`;
+        resize.table.style.width = `${resize.startTableWidth}px`;
+        return;
+    }
+    setDataSheetColumnWidth(resize.columnName, resize.width);
+}
+
+document.addEventListener('pointerup', finishSheetResize);
+document.addEventListener('pointercancel', finishSheetResize);
 
 // Closing a drawer can re-render the workspace, replacing the original control.
 function focusDrawerTrigger(action, key, value) {

@@ -240,24 +240,37 @@ function renderBrowseActions(state, table) {
 function renderSheetRowActions(state) {
     const browser = state.dataBrowser;
     if (!browser.table) return '';
-    const { identity, busy, insertDisabled, insertReason } = sheetRowActions(state);
+    const { identity, busy, busyReason, insertDisabled, insertReason } = sheetRowActions(state);
     return `
       <div class="sheet-row-actions">
         <button class="standard-button" data-action="insert-data-sheet-row" type="button"
                 ${insertDisabled ? 'disabled' : ''}
-                ${insertReason ? 'aria-describedby="sheet-insert-reason"' : ''}>
+                ${insertReason ? `aria-describedby="sheet-insert-reason" title="${escapeHtml(insertReason)}"` : ''}>
           <span class="material-symbols-outlined" aria-hidden="true">add</span>
           ${browser.sheetInsertingRow ? 'Adding row…' : 'Add row'}
         </button>
         ${identity ? `
           <button class="standard-button" data-action="show-new-sheet-row" type="button"
                   aria-controls="app-panel" aria-expanded="${Boolean(browser.selectedRow)}"
-                  ${busy ? 'disabled' : ''}>
+                  ${busy ? `disabled title="${escapeHtml(busyReason)}"` : ''}>
             ${browser.sheetOpeningRow ? 'Opening…' : 'Show new row'}
           </button>` : ''}
-        ${insertReason ? `<span id="sheet-insert-reason">${escapeHtml(insertReason)}</span>` : ''}
       </div>
     `;
+}
+
+function renderSheetStatus(state) {
+    const { busyReason, insertReason } = sheetRowActions(state);
+    const count = state.dataBrowser.table.columns.length;
+    return `
+      <footer class="sheet-context" role="status" aria-atomic="true">
+        <span data-sheet-cell-status></span>
+        <span class="sheet-context-default">
+          ${insertReason
+              ? `${busyReason ? '' : 'Add row · '}<span id="sheet-insert-reason">${escapeHtml(insertReason)}</span>`
+              : `${formatNumber(count)} ${count === 1 ? 'column' : 'columns'}`}
+        </span>
+      </footer>`;
 }
 
 function renderWorkspaceHeader(state) {
@@ -425,10 +438,10 @@ function renderSortableHeader(columnName, sortColumn, sortDirection, action) {
   `;
 }
 
-function renderSheetColumnHeader(columnName, sortColumn, sortDirection, indicators, disabled, busy) {
+function renderSheetColumnHeader(columnName, sortColumn, sortDirection, indicators, { schemaReason, busyReason }) {
     const isActive = columnName === sortColumn;
     const nextSortLabel = isActive && sortDirection === 'asc' ? 'Sort descending' : 'Sort ascending';
-    const disabledAttribute = disabled ? 'disabled aria-disabled="true"' : '';
+    const disabledAttribute = schemaReason ? `disabled aria-disabled="true" title="${escapeHtml(schemaReason)}"` : '';
     const itemClass = 'query-result-column-menu__item';
 
     return `
@@ -443,11 +456,12 @@ function renderSheetColumnHeader(columnName, sortColumn, sortDirection, indicato
           }
         </span>
         <details class="query-result-column-menu" data-data-sheet-column-menu>
-          <summary class="query-result-column-menu__toggle" aria-label="Column actions for ${escapeHtml(columnName)}" title="Column actions">
+          <summary class="query-result-column-menu__toggle" aria-label="Column actions for ${escapeHtml(columnName)}" title="Column actions"
+                   ${schemaReason ? `aria-description="${escapeHtml(schemaReason)}"` : ''}>
             <span class="material-symbols-outlined text-base leading-none">more_vert</span>
           </summary>
           <div class="query-result-column-menu__panel" role="menu">
-            <button class="${itemClass}" data-action="sort-data-column" data-column-name="${escapeHtml(columnName)}" type="button" ${busy ? 'disabled' : ''}>
+            <button class="${itemClass}" data-action="sort-data-column" data-column-name="${escapeHtml(columnName)}" type="button" ${busyReason ? `disabled title="${escapeHtml(busyReason)}"` : ''}>
               <span class="material-symbols-outlined text-sm">${isActive && sortDirection === 'asc' ? 'south' : 'north'}</span>${nextSortLabel}
             </button>
             <button class="${itemClass}" data-action="insert-data-sheet-column-left" data-column-name="${escapeHtml(columnName)}" type="button" ${disabledAttribute}>
@@ -581,8 +595,7 @@ export function browsePagination(browser) {
 export function dataGridDefinition(state) {
     const table = state.dataBrowser.table;
     const sheetsMode = state.dataBrowser.mode === 'sheets';
-    const sheetBusy = sheetsMode && sheetRowActions(state).busy;
-    const sheetSchemaDisabled = Boolean(state.connections.active?.readOnly || table.isShadow || sheetBusy);
+    const sheetActions = sheetsMode && sheetRowActions(state);
     const virtual = sheetsMode && table.rowCount > SHEET_BATCH_SIZE;
     // The requested order may still be loading. Describe the rows currently on screen.
     const sortColumn = table.sort?.column;
@@ -611,16 +624,15 @@ export function dataGridDefinition(state) {
                   sortColumn,
                   sortDirection,
                   renderSheetColumnIndicators(getDataColumnLock(state, columnName), sheetReferences.get(columnKey(columnName))),
-                  sheetSchemaDisabled,
-                  sheetBusy,
+                  sheetActions,
               )
             : renderSortableHeader(columnName, sortColumn, sortDirection, 'sort-data-column'),
         cellClassName: `px-4 py-2 align-top text-[11px] text-on-surface ${sheetsMode ? 'relative data-sheet-cell' : ''}`,
         getCellAttrs: (row, index) => sheetsMode
-            ? renderEditableDataCell(state, row, index, columnName, getCellWidthClass(columnName)).attrs : '',
+            ? renderEditableDataCell(state, row, index, columnName).attrs : '',
         render: (row, index) => {
             if (sheetsMode) {
-                return renderEditableDataCell(state, row, index, columnName, getCellWidthClass(columnName)).markup;
+                return renderEditableDataCell(state, row, index, columnName).markup;
             }
             const rawValue = row[columnName];
             const badge = renderDataValueBadge(rawValue);
@@ -692,10 +704,8 @@ export function dataGridDefinition(state) {
         columns,
         rowOffset: sheetsMode ? table.offset ?? 0 : 0,
         rowCount: virtual ? table.rowCount + 1 : null,
-        tableClass: `data-table data-browser-grid min-w-full text-left font-mono text-xs ${
-            state.dataBrowser.mode === 'sheets' ? 'data-sheet-grid' : ''
-        }`,
-        tableStyle: sheetsMode ? `width:${sheetTableWidth}px;min-width:100%` : '',
+        tableClass: `data-table data-browser-grid text-left font-mono text-xs ${sheetsMode ? 'data-sheet-grid' : 'min-w-full'}`,
+        tableStyle: sheetsMode ? `width:${sheetTableWidth}px` : '',
         theadClass: 'bg-surface-container-highest',
         tbodyClass: 'divide-y divide-outline-variant/5',
         getRowClass: (_, rowIndex) => {
@@ -792,7 +802,7 @@ function renderTableSurface(state, deferSheetRows) {
         ? '<div class="flex items-center justify-center gap-2 border-t border-outline-variant/10 px-6 py-4 font-mono text-[10px] uppercase tracking-[0.16em] text-on-surface-variant/55" data-sheets-loading-more><span class="material-symbols-outlined animate-spin text-sm">progress_activity</span>Loading rows</div>'
         : '';
     const paginationFooter = sheetsMode
-        ? ''
+        ? renderSheetStatus(state)
         : [
               '<footer class="data-pagination flex flex-wrap items-center justify-between gap-4 border-t border-outline-variant/10 bg-surface-container px-6 py-4">',
               '<div data-page-rows class="text-[10px] font-mono uppercase tracking-[0.16em] text-on-surface-variant/55">',

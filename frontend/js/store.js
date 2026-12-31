@@ -1,4 +1,4 @@
-import { getDataCellReadonlyReason, getAdjacentDataCell, isNullableDataColumn } from './components/editableDataCell.js';
+import { getDataCellReadonlyReason, getDataColumnLock, getAdjacentDataCell, isNullableDataColumn } from './components/editableDataCell.js';
 import { SHEET_BATCH_SIZE, SHEET_CACHE_SIZE, mergeSheetPage, sheetPageStart, sheetRow, sheetRowActions } from './utils/sheetRows.js';
 import * as api from './api.js';
 import { dataConnectionMismatch, dataTablePath } from './router.js';
@@ -61,7 +61,7 @@ const COPY_COLUMN_LINE_BREAKS_STORAGE_KEY = 'sqlitehub.copyColumn.lineBreaks';
 const DATA_SHEET_LAYOUT_STORAGE_PREFIX = 'sqlite_hub_data_sheet_layout';
 const DATA_SHEET_MIN_COLUMN_WIDTH = 96;
 const DATA_SHEET_MAX_COLUMN_WIDTH = 480;
-const DATA_SHEET_DEFAULT_COLUMN_WIDTH = 192;
+const DATA_SHEET_WIDTH_SAMPLE_SIZE = 32;
 const UI_PREFERENCE_STORAGE_KEYS = {
     sqlEditorHistoryVisible: 'sqlite_hub_sql_editor_history_visible',
     sqlEditorEditorVisible: 'sqlite_hub_sql_editor_editor_visible',
@@ -243,8 +243,33 @@ function getDataSheetLayoutStorageKey(tableName) {
 
 function normalizeDataSheetColumnWidth(value) {
     const numericValue = Math.round(Number(value));
-    if (!Number.isFinite(numericValue)) return DATA_SHEET_DEFAULT_COLUMN_WIDTH;
+    if (!Number.isFinite(numericValue)) return null;
     return Math.min(DATA_SHEET_MAX_COLUMN_WIDTH, Math.max(DATA_SHEET_MIN_COLUMN_WIDTH, numericValue));
+}
+
+function measureSheetColumns(table, manualWidths) {
+    const sample = table.rows.slice(0, DATA_SHEET_WIDTH_SAMPLE_SIZE);
+    const source = { dataBrowser: { table }, connections: state.connections };
+    const links = new Set((table.foreignKeys ?? []).flatMap(key =>
+        (key.mappings ?? []).map(mapping => mapping.from?.toLowerCase())));
+    return Object.fromEntries(table.columns.map(column => {
+        if (Object.hasOwn(manualWidths, column)) return [column, manualWidths[column]];
+
+        // The monospace grid uses about 7px per character. Reserve space for
+        // padding, the column menu and the visible header icons.
+        const icons = Number(Boolean(getDataColumnLock(source, column))) +
+            Number(links.has(column.toLowerCase())) + Number(table.sort?.column === column);
+        const header = 62 + 7 * column.length + 18 * icons;
+        let longest = 0;
+        for (const row of sample) {
+            const value = row[column];
+            const length = value === '' ? 'EMPTY STRING'.length : formatCellValue(value).length;
+            longest = Math.max(longest, length);
+            if (longest >= 48) break;
+        }
+        const cells = 36 + 7 * Math.min(longest, 48);
+        return [column, normalizeDataSheetColumnWidth(Math.max(header, cells))];
+    }));
 }
 
 function readDataSheetLayout(tableName, columns = []) {
@@ -259,9 +284,13 @@ function readDataSheetLayout(tableName, columns = []) {
         ...(Array.isArray(stored?.order) ? stored.order : []).filter(column => available.includes(column)),
         ...available.filter(column => !stored?.order?.includes?.(column)),
     ];
-    const widths = Object.fromEntries(
-        available.map(column => [column, normalizeDataSheetColumnWidth(stored?.widths?.[column])]),
-    );
+    // Older layouts also saved untouched defaults. A saved 192px width
+    // cannot be distinguished from an explicit resize, so honor it.
+    const widths = Object.create(null);
+    for (const column of available) {
+        const width = stored?.widths?.[column];
+        if (Number.isFinite(width)) widths[column] = normalizeDataSheetColumnWidth(width);
+    }
     return { order, widths };
 }
 
@@ -276,7 +305,7 @@ function storeDataSheetLayout(tableName, layout) {
 function applyDataSheetLayout(table) {
     if (!table || state.dataBrowser.mode !== 'sheets') return table;
     const layout = readDataSheetLayout(table.name, table.columns ?? []);
-    state.dataBrowser.sheetColumnWidths = layout.widths;
+    state.dataBrowser.sheetColumnWidths = measureSheetColumns(table, layout.widths);
     return { ...table, columns: layout.order };
 }
 
@@ -6546,8 +6575,9 @@ export async function loadMoreDataSheets(index, { onError } = {}) {
                 data = (await readPage(sheetPageStart(data.rowCount - 1))).data;
                 if (!current()) return false;
             }
-            // Keep the table object stable for a concurrent cell save.
-            Object.assign(table, applyDataSheetLayout(mergeSheetPage(table, data)));
+            // A new virtual page keeps the mounted column order and widths
+            // as well as the table object used by an in-flight cell save.
+            Object.assign(table, mergeSheetPage(table, data), { columns: table.columns });
             browser.sheetsHasMore = table.offset + table.rows.length < table.rowCount;
             browser.sheetRevision++;
             return true;
@@ -6600,12 +6630,12 @@ export async function sortDataTableByColumn(columnName) {
 export function setDataSheetColumnWidth(columnName, width) {
     const browser = state.dataBrowser;
     const table = browser.table;
-    const normalizedColumn = String(columnName ?? '').trim();
-    if (browser.mode !== 'sheets' || !table?.columns?.includes(normalizedColumn)) return false;
+    if (browser.mode !== 'sheets' || !table?.columns?.includes(columnName)) return false;
     const normalizedWidth = normalizeDataSheetColumnWidth(width);
+    if (normalizedWidth == null) return false;
     const layout = readDataSheetLayout(table.name, table.columns);
-    layout.widths[normalizedColumn] = normalizedWidth;
-    browser.sheetColumnWidths = layout.widths;
+    layout.widths[columnName] = normalizedWidth;
+    browser.sheetColumnWidths[columnName] = normalizedWidth;
     storeDataSheetLayout(table.name, layout);
     return normalizedWidth;
 }
@@ -6633,7 +6663,6 @@ export async function insertDataSheetColumn(columnName, direction = 'right') {
         const layout = readDataSheetLayout(table.name, table.columns);
         const targetIndex = Math.max(0, layout.order.indexOf(targetColumn));
         layout.order.splice(targetIndex + (direction === 'left' ? 0 : 1), 0, savedName);
-        layout.widths[savedName] = DATA_SHEET_DEFAULT_COLUMN_WIDTH;
         storeDataSheetLayout(table.name, layout);
         pushToast(response.message || `Column ${savedName} added.`, 'success');
         await loadDataTable(++routeLoadVersion);
@@ -6691,8 +6720,11 @@ export async function submitRenameDataSheetColumn(newColumnName) {
         scheduleDatabaseStatusRefresh();
         const layout = readDataSheetLayout(modal.tableName, state.dataBrowser.table?.columns ?? []);
         layout.order = layout.order.map(column => column === modal.columnName ? nextName : column);
-        layout.widths[nextName] = layout.widths[modal.columnName] ?? DATA_SHEET_DEFAULT_COLUMN_WIDTH;
-        delete layout.widths[modal.columnName];
+        if (Object.hasOwn(layout.widths, modal.columnName)) {
+            const width = layout.widths[modal.columnName];
+            delete layout.widths[modal.columnName];
+            layout.widths[nextName] = width;
+        }
         storeDataSheetLayout(modal.tableName, layout);
         if (state.dataBrowser.searchColumn === modal.columnName) state.dataBrowser.searchColumn = nextName;
         if (state.dataBrowser.sortColumn === modal.columnName) state.dataBrowser.sortColumn = nextName;
