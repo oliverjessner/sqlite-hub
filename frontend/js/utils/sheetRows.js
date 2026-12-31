@@ -27,6 +27,48 @@ export function sheetRowActions({ dataBrowser: browser, connections }) {
     return { identity, busy: Boolean(busyReason), busyReason, schemaReason, insertDisabled: Boolean(insertReason), insertReason };
 }
 
+function columnKey(name) {
+    // SQLite folds ASCII case in identifiers but keeps spaces in quoted names.
+    return name.replace(/[A-Z]/g, letter => letter.toLowerCase());
+}
+
+function displayIdentifier(name) {
+    return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : `"${name.replaceAll('"', '""')}"`;
+}
+
+// Schema restrictions apply to columns, independently of whether a cell is editable.
+export function sheetColumnActions(table) {
+    const metadata = table.columnMeta ?? [];
+    const keys = new Set(table.identityStrategy?.type === 'primaryKey'
+        ? table.identityStrategy.columns
+        : metadata.filter(column => column.primaryKeyPosition > 0).map(column => column.name));
+    const visible = metadata.length ? metadata.filter(column => column.visible).length : table.columns.length;
+    const columns = new Map();
+    const names = new Map();
+    for (const name of table.columns) {
+        const reason = keys.has(name)
+            ? (keys.size > 1 ? 'Part of a composite primary key.' : 'This column is the primary key.')
+            : visible <= 1 ? 'A table must keep at least one visible column.' : '';
+        names.set(columnKey(name), name);
+        columns.set(name, { reason, sources: new Set(), targets: new Set() });
+    }
+    for (const { sourceTable, sourceColumn, targetColumn } of table.incomingReferences ?? []) {
+        const column = columns.get(targetColumn);
+        if (column) column.sources.add(`${displayIdentifier(sourceTable)}.${displayIdentifier(sourceColumn)}`);
+    }
+    for (const { referencedTable, mappings } of table.foreignKeys ?? []) {
+        const tableName = displayIdentifier(referencedTable);
+        for (const mapping of mappings ?? []) {
+            if (mapping.from == null) continue;
+            const target = mapping.to ?? mapping.resolvedTo;
+            columns.get(names.get(columnKey(mapping.from)))?.targets.add(
+                target == null ? `${tableName} (primary key)` : `${tableName}.${displayIdentifier(target)}`,
+            );
+        }
+    }
+    return columns;
+}
+
 export function sheetPageStart(index) {
     return Math.max(0, Math.floor(index / SHEET_BATCH_SIZE) * SHEET_BATCH_SIZE);
 }

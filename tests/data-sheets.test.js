@@ -1424,6 +1424,80 @@ test('Sheets persists bounded column widths and applies column settings operatio
   assert.deepEqual(JSON.parse(localStorage.getItem(layoutKey)).widths, { id: 192, payload: 253, name: 96, score: 480 });
 });
 
+async function assertSheetDeleteBlocked({ store, requests }, column) {
+  const { renderDataView } = await import(moduleUrl('views/data.js'));
+  const header = sheetHeader(renderDataView(store.getState()).main, column);
+  assert.match(header, /<button\b(?=[^>]*data-action="open-delete-data-sheet-column-modal")[^>]*\sdisabled\b/);
+  const count = requests.length;
+  store.openDeleteDataSheetColumnModal(column);
+  assert.equal(store.getState().modal, null);
+  assert.equal(await store.submitDeleteDataSheetColumn(), false);
+  assert.equal(requests.length, count);
+  return header;
+}
+
+test('Sheets protects each key column and names incoming references in declared key order', async t => {
+  const context = await fixture(t);
+  const { db, store } = context;
+  db.exec(`CREATE TABLE parents (label TEXT, code TEXT, sku TEXT, PRIMARY KEY (code, label));
+    CREATE UNIQUE INDEX sku_idx ON parents(sku);
+    CREATE TABLE children (first_key TEXT, second_key TEXT,
+      FOREIGN KEY (first_key, second_key) REFERENCES parents);
+    CREATE TABLE "other<&>" (product TEXT REFERENCES PARENTS(SKU));`);
+  await store.setRoute({ name: 'data', path: '/sheets/parents', params: { mode: 'sheets', tableName: 'parents' } });
+  const code = await assertSheetDeleteBlocked(context, 'code');
+  const label = await assertSheetDeleteBlocked(context, 'label');
+  assert.match(code, /primary[- ]key/i);
+  assert.match(code, /children\.first_key/);
+  assert.doesNotMatch(code, /second_key/);
+  assert.match(label, /children\.second_key/);
+  assert.doesNotMatch(label, /first_key/);
+  const sku = await assertSheetDeleteBlocked(context, 'sku');
+  assert.match(sku, /other&lt;&amp;&gt;/);
+  assert.match(sku, /product/);
+  assert.doesNotMatch(sku, /other<&>/);
+  assert.throws(() => context.service.deleteTableColumn('parents', 'code'), /primary key/i);
+  assert.throws(() => context.service.deleteTableColumn('parents', 'sku'), /foreign key/i);
+  assert.deepEqual(db.pragma('table_info(parents)').map(column => column.name), ['label', 'code', 'sku']);
+});
+
+test('Sheets blocks deletion of the primary key and last visible column before any write', async t => {
+  const context = await fixture(t);
+  const { db, store, service } = context;
+  db.exec('CREATE TABLE labels (name TEXT)');
+  await store.setRoute({ name: 'data', path: '/sheets', params: { mode: 'sheets' } });
+  await assertSheetDeleteBlocked(context, 'id');
+  await store.setRoute({ name: 'data', path: '/sheets/labels', params: { mode: 'sheets', tableName: 'labels' } });
+  await assertSheetDeleteBlocked(context, 'name');
+  assert.throws(() => service.deleteTableColumn('labels', 'name'), /at least one column/i);
+});
+
+test('Sheets refuses column deletion on read-only connections', async t => {
+  const context = await fixture(t, { readOnly: true });
+  await context.store.setRoute({ name: 'data', path: '/sheets', params: { mode: 'sheets' } });
+  await assertSheetDeleteBlocked(context, 'score');
+});
+
+test('Sheets rechecks references at deletion time if the schema changed while confirming', async t => {
+  const { db, store } = await fixture(t);
+  await store.setRoute({ name: 'data', path: '/sheets', params: { mode: 'sheets' } });
+  store.openDeleteDataSheetColumnModal('score');
+  db.exec('CREATE UNIQUE INDEX score_key ON items(score); CREATE TABLE ratings (value INTEGER REFERENCES items(score))');
+  assert.equal(await store.submitDeleteDataSheetColumn(), false);
+  assert.match(store.getState().modal.error.message, /foreign key/i);
+  assert.equal(db.prepare('SELECT score FROM items WHERE id = 1').pluck().get(), 5);
+});
+
+test('Sheets can drop a generated column even though its cells cannot be edited', async t => {
+  const { store, db } = await fixture(t);
+  await store.setRoute({ name: 'data', path: '/sheets', params: { mode: 'sheets' } });
+  assert.equal(store.startDataCellEdit(0, 'derived'), false);
+  store.openDeleteDataSheetColumnModal('derived');
+  assert.equal(await store.submitDeleteDataSheetColumn(), true);
+  assert.deepEqual(db.pragma('table_xinfo(items)').map(column => column.name), ['id', 'name', 'score', 'payload']);
+  assert.deepEqual(db.prepare('SELECT name FROM items ORDER BY id').pluck().all(), ['Alpha', 'Beta']);
+});
+
 test('Sheets rejects invalid column renames before contacting the server', async t => {
   const { store, requests } = await fixture(t);
   await store.setRoute({ name: 'data', path: '/sheets', params: { mode: 'sheets' } });

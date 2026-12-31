@@ -147,9 +147,16 @@ export function syncSheetFocus(target) {
 export function positionSheetColumnMenu(menu) {
     const panel = menu.querySelector('[role="menu"]');
     const scroll = menu.closest('[data-sheets-infinite-scroll]');
-    const end = menu.getBoundingClientRect().right - scroll.getBoundingClientRect().left;
+    const bounds = scroll.getBoundingClientRect();
+    const end = menu.getBoundingClientRect().right - bounds.left;
+    const available = bounds.top + scroll.clientHeight - panel.getBoundingClientRect().top;
+    panel.style.maxHeight = `${Math.max(0, available)}px`;
+    panel.style.maxWidth = `${scroll.clientWidth}px`;
     const right = Math.max(panel.offsetWidth, Math.min(end, scroll.clientWidth));
     panel.style.right = `${end - right}px`;
+    // A disabled menu item is skipped by Tab. Keep its reason reachable in short windows.
+    const reason = panel.querySelector('.data-sheet-column-menu__reason');
+    if (reason) reason.tabIndex = panel.scrollHeight > panel.clientHeight ? 0 : -1;
 }
 
 // Keep the existing grid and scroll container mounted when only cell content changed.

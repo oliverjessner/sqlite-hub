@@ -1287,17 +1287,22 @@ function renderRenameDataSheetColumnForm(modal) {
 }
 
 function renderDeleteDataSheetColumnForm(modal) {
+    const count = modal.totalRowCount;
+    const scope = count === 0 ? 'This permanently removes the column. The table has 0 rows.'
+        : count === 1 ? 'This permanently removes the column and its value from 1 row.'
+        : `This permanently removes the column and its values from ${count == null ? 'all' : `all ${formatNumber(count)}`} rows.`;
+    const targets = modal.targets?.map(name => `<code>${escapeHtml(name)}</code>`).join(', ');
     return `
       <form class="space-y-5" data-form="delete-data-sheet-column">
-        <div class="space-y-3">
-          <p class="text-sm leading-7 text-on-surface">Delete column <span class="font-bold text-primary-container">${escapeHtml(modal.columnName ?? '')}</span> from <span class="font-bold text-primary-container">${escapeHtml(modal.tableName ?? '')}</span>?</p>
-          <p class="text-sm leading-7 text-on-surface-variant/65">The column and all of its values will be permanently deleted.</p>
+        <div id="delete-column-scope" class="space-y-2 text-sm leading-6 text-on-surface">
+          <p>${scope}</p>
+          ${targets ? `<p>References ${targets}.</p>` : ''}
         </div>
-        ${renderError(modal.error)}
-        <div class="flex items-center justify-between gap-3 pt-2">
-          <button class="standard-button" data-action="close-modal" type="button">Cancel</button>
-          <button class="delete-button" type="submit" ${modal.submitting ? 'disabled aria-disabled="true"' : ''}>
-            ${modal.submitting ? 'Deleting...' : 'Delete Column'}
+        ${modal.error ? `<p role="alert" class="text-sm text-error">${escapeHtml(modal.error.message)}</p>` : ''}
+        <div class="flex items-center justify-between gap-3">
+          <button class="standard-button" data-action="close-modal" type="button" autofocus ${modal.submitting ? 'disabled' : ''}>Cancel</button>
+          <button class="delete-button" type="submit" ${modal.submitting ? 'disabled' : ''}>
+            ${modal.submitting ? 'Deleting…' : 'Delete column'}
           </button>
         </div>
       </form>
@@ -2277,9 +2282,11 @@ export function renderModal(state) {
             body: modal.kind === 'rename-data-sheet-column' ? renderRenameDataSheetColumnForm(modal) : '',
         },
         'delete-data-sheet-column': {
-            eyebrow: 'Sheets // Confirm column deletion',
-            title: 'Delete Column',
-            body: renderDeleteDataSheetColumnForm(modal),
+            title: 'Delete',
+            identifier: [modal.tableName, modal.columnName],
+            question: true,
+            descriptionId: 'delete-column-scope',
+            body: modal.kind === 'delete-data-sheet-column' ? renderDeleteDataSheetColumnForm(modal) : '',
         },
         'row-update-preview': {
             eyebrow: 'Mutation // Review row update',
@@ -2338,7 +2345,12 @@ export function renderModal(state) {
         return '';
     }
 
-    const closeDisabled = modal.submitting && ['transaction-switch', 'row-update-preview', 'generate-data', 'data-export', 'rename-data-sheet-column'].includes(modal.kind);
+    const columnTitle = config.identifier
+        ? ` <span class="sheet-column-title"><code>${config.identifier.map(escapeHtml).join('.<wbr>')}</code>${config.question ? '?' : ''}</span>`
+        : '';
+    const closeDisabled = modal.submitting && [
+        'transaction-switch', 'row-update-preview', 'generate-data', 'data-export', 'rename-data-sheet-column', 'delete-data-sheet-column',
+    ].includes(modal.kind);
     const modalBodyClass =
         modal.kind === 'generate-data'
             ? 'app-modal-body app-modal-body--no-scroll px-6 py-6'
@@ -2357,6 +2369,7 @@ export function renderModal(state) {
                   : 'max-w-xl'
       } border border-outline-variant/20 bg-surface-container shadow-[0_24px_80px_rgba(0,0,0,0.45)]"
            role="dialog" aria-modal="true" aria-labelledby="app-modal-title"
+           ${config.descriptionId ? `aria-describedby="${config.descriptionId}"` : ''}
            tabindex="-1" data-modal-kind="${escapeHtml(modal.kind)}">
         <div class="shrink-0 flex items-start justify-between gap-4 border-b border-outline-variant/10 bg-surface-container-low px-6 py-5">
           <div>
@@ -2364,7 +2377,7 @@ export function renderModal(state) {
               ${escapeHtml(config.eyebrow)}
             </div>` : ''}
             <h2 id="app-modal-title" class="mt-2 font-body text-3xl font-black uppercase tracking-tight text-primary-container">
-              ${escapeHtml(config.title)}${config.identifier ? ` <code>${config.identifier.map(escapeHtml).join('.<wbr>')}</code>` : ''}
+              ${escapeHtml(config.title)}${columnTitle}
             </h2>
           </div>
           <button

@@ -65,6 +65,7 @@ function createDataRouter({ dataBrowserService, browseJobs, tableAdvisorJobs, ap
         }));
       }
       checkConnection(req.query.connectionId);
+      if (req.query.includeReferences === "1") options.includeReferences = "1";
       const data = dataBrowserService.getTableData(req.params.tableName, options);
 
       res.json(
@@ -219,6 +220,7 @@ function createDataRouter({ dataBrowserService, browseJobs, tableAdvisorJobs, ap
   router.delete(
     "/:tableName/columns/:columnName",
     route((req, res) => {
+      checkConnection(req.body?.connectionId);
       const data = dataBrowserService.deleteTableColumn(
         req.params.tableName,
         req.params.columnName

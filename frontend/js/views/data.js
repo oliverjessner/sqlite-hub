@@ -10,7 +10,7 @@ import { escapeHtml, formatCellValue, formatNumber, isBlobPreview, truncateMiddl
 import { detectEmailValue } from '../utils/emailPreview.js';
 import { compactPathForDisplay, detectFilePathValue } from '../utils/filePathPreview.js';
 import { dataConnectionMismatch } from '../router.js';
-import { SHEET_BATCH_SIZE, sheetRowActions } from '../utils/sheetRows.js';
+import { SHEET_BATCH_SIZE, sheetColumnActions, sheetRowActions } from '../utils/sheetRows.js';
 
 function getSelectedRow(state) {
     if (state.dataBrowser.selectedRow) {
@@ -375,30 +375,6 @@ function getSortIcon(columnName, sortColumn, sortDirection) {
     return sortDirection === 'desc' ? 'south' : 'north';
 }
 
-function columnKey(name) {
-    // SQLite folds ASCII case in identifiers but keeps spaces in quoted names.
-    return name.replace(/[A-Z]/g, letter => letter.toLowerCase());
-}
-
-function displayIdentifier(name) {
-    return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : `"${name.replaceAll('"', '""')}"`;
-}
-
-function getSheetReferences(foreignKeys) {
-    const references = new Map();
-    for (const { referencedTable, mappings } of foreignKeys) {
-        const tableName = displayIdentifier(referencedTable);
-        for (const mapping of mappings ?? []) {
-            if (mapping.from == null) continue;
-            const key = columnKey(mapping.from);
-            const target = mapping.to ?? mapping.resolvedTo;
-            if (!references.has(key)) references.set(key, new Set());
-            references.get(key).add(target == null ? `${tableName} (primary key)` : `${tableName}.${displayIdentifier(target)}`);
-        }
-    }
-    return references;
-}
-
 function renderSheetColumnIndicators(lock, targets) {
     const icons = [];
     if (targets?.size) {
@@ -438,17 +414,21 @@ function renderSortableHeader(columnName, sortColumn, sortDirection, action) {
   `;
 }
 
-function renderSheetColumnHeader(columnName, sortColumn, sortDirection, indicators, { schemaReason, busyReason }) {
+function renderSheetColumnHeader(columnName, sortColumn, sortDirection, lock, { schemaReason, busyReason }, column, index) {
     const isActive = columnName === sortColumn;
     const nextSortLabel = isActive && sortDirection === 'asc' ? 'Sort descending' : 'Sort ascending';
     const disabledAttribute = schemaReason ? `disabled aria-disabled="true" title="${escapeHtml(schemaReason)}"` : '';
     const itemClass = 'query-result-column-menu__item';
+    const reason = schemaReason || column.reason;
+    const sources = [...column.sources].map(name => `<code>${escapeHtml(name)}</code>`).join(', ');
+    const protectedColumn = reason || sources;
+    const hintId = `sheet-delete-reason-${index}`;
 
     return `
       <div class="data-sheet-column-header flex min-w-0 items-center gap-1" data-column-name="${escapeHtml(columnName)}">
         <span class="flex min-w-0 flex-1 flex-wrap items-center gap-1">
           <span class="max-w-full truncate" title="${escapeHtml(columnName)}">${escapeHtml(columnName)}</span>
-          ${indicators}
+          ${renderSheetColumnIndicators(lock, column.targets)}
           ${
               isActive
                   ? `<span class="material-symbols-outlined shrink-0 text-sm leading-none" aria-hidden="true">${getSortIcon(columnName, sortColumn, sortDirection)}</span>`
@@ -473,9 +453,13 @@ function renderSheetColumnHeader(columnName, sortColumn, sortDirection, indicato
             <button class="${itemClass}" data-action="open-rename-data-sheet-column-modal" data-column-name="${escapeHtml(columnName)}" type="button" ${disabledAttribute}>
               <span class="material-symbols-outlined text-sm">edit</span>Rename column
             </button>
-            <button class="${itemClass} data-sheet-column-menu__danger" data-action="open-delete-data-sheet-column-modal" data-column-name="${escapeHtml(columnName)}" type="button" ${disabledAttribute}>
+            <button class="${itemClass} data-sheet-column-menu__danger" data-action="open-delete-data-sheet-column-modal" data-column-name="${escapeHtml(columnName)}" type="button"
+                    ${protectedColumn ? `disabled aria-describedby="${hintId}"` : ''}>
               <span class="material-symbols-outlined text-sm">delete</span>Delete column
             </button>
+            ${protectedColumn ? `<div id="${hintId}" class="data-sheet-column-menu__reason">
+              ${escapeHtml(reason)}${sources ? `<div>Referenced by ${sources}</div>` : ''}
+            </div>` : ''}
           </div>
         </details>
         <span class="data-sheet-column-resizer" data-data-sheet-column-resizer data-column-name="${escapeHtml(columnName)}" role="separator" aria-label="Resize ${escapeHtml(columnName)} column" aria-orientation="vertical"></span>
@@ -604,8 +588,8 @@ export function dataGridDefinition(state) {
         columns: table.columnMeta ?? [],
         foreignKeys: table.foreignKeys ?? [],
     };
-    const sheetReferences = sheetsMode ? getSheetReferences(tableMeta.foreignKeys) : null;
-    const dataColumns = (table.columns ?? []).map(columnName => {
+    const columnActions = sheetsMode && sheetColumnActions(table);
+    const dataColumns = (table.columns ?? []).map((columnName, index) => {
         const sheetColumnWidth = state.dataBrowser.sheetColumnWidths?.[columnName] ?? 192;
 
         return {
@@ -623,8 +607,10 @@ export function dataGridDefinition(state) {
                   columnName,
                   sortColumn,
                   sortDirection,
-                  renderSheetColumnIndicators(getDataColumnLock(state, columnName), sheetReferences.get(columnKey(columnName))),
+                  getDataColumnLock(state, columnName),
                   sheetActions,
+                  columnActions.get(columnName),
+                  index,
               )
             : renderSortableHeader(columnName, sortColumn, sortDirection, 'sort-data-column'),
         cellClassName: `px-4 py-2 align-top text-[11px] text-on-surface ${sheetsMode ? 'relative data-sheet-cell' : ''}`,

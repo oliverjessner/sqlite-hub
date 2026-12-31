@@ -1,5 +1,5 @@
 import { getDataCellReadonlyReason, getDataColumnLock, getAdjacentDataCell, isNullableDataColumn } from './components/editableDataCell.js';
-import { SHEET_BATCH_SIZE, SHEET_CACHE_SIZE, mergeSheetPage, sheetPageStart, sheetRow, sheetRowActions } from './utils/sheetRows.js';
+import { SHEET_BATCH_SIZE, SHEET_CACHE_SIZE, mergeSheetPage, sheetColumnActions, sheetPageStart, sheetRow, sheetRowActions } from './utils/sheetRows.js';
 import * as api from './api.js';
 import { dataConnectionMismatch, dataTablePath } from './router.js';
 import { formatCellValue, formatVersionCheck, inferStatusTone, truncateMiddle } from './utils/format.js';
@@ -2370,7 +2370,7 @@ async function loadDataTable(version, options = {}) {
             filterValue: state.dataBrowser.searchQuery,
         };
         let response = await api.getDataTable(tableName, {
-            ...request, signal: controller.signal, stream: !sheetsMode,
+            ...request, signal: controller.signal, stream: !sheetsMode, includeReferences: sheetsMode,
         });
 
         if (version !== routeLoadVersion || controller.signal.aborted) return;
@@ -2378,7 +2378,7 @@ async function loadDataTable(version, options = {}) {
         // A filtered edit can remove the last row of the previous window.
         if (sheetsMode && request.offset && !response.data.rows.length) {
             request.offset = sheetPageStart(response.data.rowCount - 1);
-            response = await api.getDataTable(tableName, { ...request, signal: controller.signal });
+            response = await api.getDataTable(tableName, { ...request, signal: controller.signal, includeReferences: true });
             if (version !== routeLoadVersion || controller.signal.aborted) return;
         }
         // Refresh only the bounded range, even near the end of a large sheet.
@@ -3925,7 +3925,7 @@ export function openClearQueryHistoryModal() {
 }
 
 export function closeModal() {
-    if (state.modal?.submitting && ['row-update-preview', 'data-export', 'rename-data-sheet-column'].includes(state.modal.kind)) return;
+    if (state.modal?.submitting && ['row-update-preview', 'data-export', 'rename-data-sheet-column', 'delete-data-sheet-column'].includes(state.modal.kind)) return;
     closeModalInternal();
 }
 
@@ -6716,14 +6716,24 @@ export function updateRenameDataSheetColumnDraft(value) {
     return modal;
 }
 
-export function openDeleteDataSheetColumnModal(columnName) {
+function deletableSheetColumn(columnName) {
     const table = state.dataBrowser.table;
-    const normalizedColumn = String(columnName ?? '').trim();
-    if (state.dataBrowser.mode !== 'sheets' || sheetRowActions(state).busy || !table?.columns?.includes(normalizedColumn)) return;
+    if (state.dataBrowser.mode !== 'sheets' || !state.connections.active?.id || sheetRowActions(state).schemaReason) return;
+    const column = sheetColumnActions(table).get(columnName);
+    if (column && !column.reason && !column.sources.size) return column;
+}
+
+export function openDeleteDataSheetColumnModal(columnName) {
+    const column = deletableSheetColumn(columnName);
+    if (!column) return;
+    const table = state.dataBrowser.table;
     state.modal = {
         kind: 'delete-data-sheet-column',
+        connectionId: state.connections.active.id,
         tableName: table.name,
-        columnName: normalizedColumn,
+        columnName,
+        targets: [...column.targets],
+        totalRowCount: table.totalRowCount ?? (table.filter ? null : table.rowCount),
         error: null,
         submitting: false,
     };
@@ -6766,10 +6776,15 @@ export async function submitRenameDataSheetColumn(newColumnName) {
 
 export async function submitDeleteDataSheetColumn() {
     const modal = state.modal;
-    if (modal?.kind !== 'delete-data-sheet-column') return false;
+    if (modal?.kind !== 'delete-data-sheet-column' || modal.submitting) return false;
+    if (modal.connectionId !== state.connections.active?.id || modal.tableName !== state.dataBrowser.table?.name ||
+        !deletableSheetColumn(modal.columnName)) {
+        withModalError({ message: 'The table changed. Close this dialog and check the column again.' });
+        return false;
+    }
     startModalSubmission();
     try {
-        const response = await api.deleteDataTableColumn(modal.tableName, modal.columnName);
+        const response = await api.deleteDataTableColumn(modal.tableName, modal.columnName, modal.connectionId);
         scheduleDatabaseStatusRefresh();
         const layout = readDataSheetLayout(modal.tableName, state.dataBrowser.table?.columns ?? []);
         layout.order = layout.order.filter(column => column !== modal.columnName);

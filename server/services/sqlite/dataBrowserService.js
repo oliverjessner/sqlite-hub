@@ -44,6 +44,25 @@ function getBrowserForeignKeys(db, foreignKeys) {
   return foreignKeys;
 }
 
+// Resolve REFERENCES parent without a column list by key position, not table order.
+// Only inspect schema metadata. A filtered sheet may not contain any matching rows.
+function getIncomingReferences(db, table) {
+  const keySize = table.identityStrategy.type === "primaryKey" ? table.identityStrategy.columns.length : 0;
+  return db.prepare(`
+    WITH links AS (
+      SELECT child.name AS sourceTable, fk."from" AS sourceColumn, fk."to" AS target, fk.seq,
+             count(*) OVER (PARTITION BY child.name, fk.id) AS keySize
+      FROM main.sqlite_schema AS child CROSS JOIN pragma_foreign_key_list(child.name, 'main') AS fk
+      WHERE child.type = 'table' AND fk."table" = ? COLLATE NOCASE
+    )
+    SELECT DISTINCT sourceTable, sourceColumn, col.name AS targetColumn
+    FROM links JOIN pragma_table_xinfo(?, 'main') AS col
+      ON col.name = links.target COLLATE NOCASE
+      OR (links.target IS NULL AND links.keySize = ? AND col.pk = links.seq + 1)
+    ORDER BY sourceTable, sourceColumn
+  `).all(table.name, table.name, keySize);
+}
+
 function buildRowIdentity(tableDetail, row) {
   if (tableDetail.identityStrategy?.type === "rowid") {
     return {
@@ -247,6 +266,7 @@ function getTableData(db, tableName, options = {}, onPage = null) {
     columns,
     columnMeta: tableDetail.columns,
     foreignKeys: getBrowserForeignKeys(db, tableDetail.foreignKeys),
+    ...(options.includeReferences === "1" ? { incomingReferences: getIncomingReferences(db, tableDetail) } : {}),
     rows,
     identityStrategy: tableDetail.identityStrategy,
     notSafelyUpdatable: tableDetail.notSafelyUpdatable,
@@ -524,6 +544,13 @@ class DataBrowserService {
 
       if (tableDetail.columns.filter((column) => column.visible).length <= 1) {
         throw new ValidationError("A table must keep at least one column.");
+      }
+      if (tableDetail.columns.some(column => column.name === currentColumnName && column.primaryKeyPosition > 0)) {
+        throw new ValidationError("A primary key column cannot be deleted.");
+      }
+      // Recheck inside the write transaction in case another connection changed the schema.
+      if (getIncomingReferences(db, tableDetail).some(link => link.targetColumn === currentColumnName)) {
+        throw new ValidationError("A foreign key references this column.");
       }
 
       db.exec(

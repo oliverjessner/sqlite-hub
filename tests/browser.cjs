@@ -3331,6 +3331,58 @@ test("Sheets validates column names before writing and keeps the filtered column
   assert.deepEqual(db.prepare("SELECT * FROM notes ORDER BY id").all(), [{ id: 1, [name]: "keep" }, { id: 2, [name]: "other" }]);
 });
 
+test("Sheets protects a referenced key and confirms column deletion across all rows despite a filter", async t => {
+  const { page, url, sample, connectionManager } = await createBrowserSession(t);
+  const db = connectionManager.getActiveDatabase();
+  // Keep the fixture's UNIQUE constraint on the surviving column.
+  db.exec(`
+    ALTER TABLE notes RENAME COLUMN title TO body;
+    ALTER TABLE notes ADD COLUMN title TEXT;
+    INSERT INTO notes (body, title) VALUES ('First', 'visible'), ('Second', 'hidden');
+    CREATE TABLE mentions (note_id INTEGER REFERENCES notes(id));
+    INSERT INTO mentions VALUES (1);
+  `);
+  const deletes = [];
+  page.on("request", request => {
+    if (request.method() === "DELETE") deletes.push(new URL(request.url()).pathname);
+  });
+  await page.goto(url + "/" + tableHash(sample));
+  await page.locator('[data-bind="data-search-column"]').selectOption("title");
+  await page.locator('[data-bind="data-search-query"]').fill("visible");
+  await page.locator("[data-table-scope]").filter({ hasText: /1 of 2 rows/i }).waitFor();
+  await page.locator('nav a[href="#/sheets"]').click();
+  const header = name => page.locator(`[data-data-sheet-header][data-column-name="${name}"]`);
+  const remove = '[data-action="open-delete-data-sheet-column-modal"]';
+  await header("id").locator("summary").click();
+  const menu = header("id").getByRole("menu");
+  assert.ok(await menu.locator(remove).isDisabled());
+  assert.ok(await menu.locator('[data-action="open-rename-data-sheet-column-modal"]').isEnabled());
+  assert.match(await menu.innerText(), /primary key/i);
+  await menu.getByText("mentions.note_id").first().waitFor();
+  await page.keyboard.press("Escape");
+
+  const trigger = header("title").locator("summary");
+  const dialog = page.getByRole("dialog", { name: /^Delete notes\.title\s*\??$/i });
+  async function openDelete() {
+    await trigger.click();
+    await header("title").locator(remove).click();
+    assert.match(await dialog.innerText(), /all 2 rows/i);
+  }
+  await openDelete();
+  const cancel = dialog.getByRole("button", { name: "Cancel" });
+  assert.ok(await cancel.evaluate(node => node.matches(":focus")));
+  await cancel.click();
+  assert.ok(await trigger.evaluate(node => node.matches(":focus")));
+  assert.deepEqual(deletes, []);
+  await openDelete();
+  await dialog.getByRole("button", { name: "Delete column" }).click();
+  await page.locator('[data-sheet-cell][data-column-name="body"]').getByText("Second", { exact: true }).waitFor();
+  assert.equal(await header("title").count(), 0);
+  assert.deepEqual(deletes, ["/api/data/notes/columns/title"]);
+  assert.deepEqual(db.pragma("table_info(notes)").map(column => column.name), ["id", "body"]);
+  assert.deepEqual(db.prepare("SELECT * FROM notes ORDER BY id").all(), [{ id: 1, body: "First" }, { id: 2, body: "Second" }]);
+});
+
 test("Sheets marks editable foreign keys as links and locks primary and generated columns", async t => {
   const { page, editor, connectionManager } = await openEditor(t);
   const db = connectionManager.getActiveDatabase();

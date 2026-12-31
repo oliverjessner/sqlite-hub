@@ -553,6 +553,7 @@ export function getDataTables() {
 
 export function getDataTable(tableName, options = {}) {
   const params = new URLSearchParams();
+  if (options.includeReferences) params.set("includeReferences", "1");
 
   if (options.limit !== undefined) {
     params.set("limit", String(options.limit));
@@ -690,9 +691,10 @@ export function renameDataTableColumn(tableName, columnName, payload) {
   });
 }
 
-export function deleteDataTableColumn(tableName, columnName) {
+export function deleteDataTableColumn(tableName, columnName, connectionId) {
   return request(`/api/data/${encodeURIComponent(tableName)}/columns/${encodeURIComponent(columnName)}`, {
     method: "DELETE",
+    body: { connectionId },
   });
 }
 
