@@ -5,7 +5,7 @@ import { setupMobileNavigation } from './components/mobileNavigation.js';
 import { downloadTextFile } from './utils/download.js';
 import { connectionInitials } from './components/connectionAvatar.js';
 import { cardPrimaryForClick, positionCardMenu } from './components/connectionCard.js';
-import { getGenerateDataStatus, renderModal } from './components/modal.js';
+import { getColumnRenameFeedback, getGenerateDataStatus, renderModal } from './components/modal.js';
 import { createModalFocus, wrapModalTab } from './components/modalFocus.js';
 import { closeMenusOutside, dismissMenuOnEscape } from './components/menuDismissal.js';
 import { protectDraftOnEscape } from './components/draftEscape.js';
@@ -176,6 +176,7 @@ import {
     insertDataSheetRow,
     showNewSheetRow,
     openRenameDataSheetColumnModal,
+    updateRenameDataSheetColumnDraft,
     openDeleteDataSheetColumnModal,
     setDataSheetColumnWidth,
     submitRenameDataSheetColumn,
@@ -3587,6 +3588,18 @@ document.addEventListener('compositionend', event => {
 });
 
 document.addEventListener('input', event => {
+    if (event.target.id === 'rename-column-name') {
+        const input = event.target;
+        const draft = updateRenameDataSheetColumnDraft(input.value);
+        if (!draft) return;
+        const feedback = getColumnRenameFeedback(draft);
+        const status = input.form.querySelector('#rename-column-feedback');
+        input.setAttribute('aria-invalid', String(feedback.invalid));
+        status.classList.toggle('font-mono', feedback.preview);
+        status.textContent = feedback.text;
+        input.form.querySelector('button[type="submit"]').disabled = feedback.disabled;
+        return;
+    }
     if (event.target?.matches?.('[data-bind="data-export-filename"]')) {
         updateDataExportDraft(event.target.value);
         return;

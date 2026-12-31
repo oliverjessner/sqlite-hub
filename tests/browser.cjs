@@ -3277,6 +3277,60 @@ test("Sheets fits columns to sample values and retains a dragged width on a narr
   await last.click({ trial: true });
 });
 
+test("Sheets validates column names before writing and keeps the filtered column in place", async t => {
+  const { page, url, sample, connectionManager } = await createBrowserSession(t);
+  const db = connectionManager.getActiveDatabase();
+  db.exec("INSERT INTO notes (title) VALUES ('keep'), ('other')");
+  await page.goto(url + "/" + tableHash(sample));
+  await page.locator('[data-bind="data-search-column"]').selectOption("title");
+  await page.locator('[data-bind="data-search-query"]').fill("keep");
+  const scope = page.locator("[data-table-scope]");
+  await scope.filter({ hasText: /1 of 2 rows/i }).waitFor();
+  await page.locator('nav a[href="#/sheets"]').click();
+  const header = page.locator('[data-data-sheet-header][data-column-name="title"]');
+  const trigger = header.locator("summary");
+  const dialog = page.getByRole("dialog", { name: "Rename notes.title" });
+  const input = dialog.getByLabel("New column name");
+  const submit = dialog.getByRole("button", { name: "Rename column" });
+  const feedback = dialog.getByRole("status");
+  const writes = [];
+  page.on("request", request => {
+    if (request.method() === "PATCH") writes.push(request.postDataJSON());
+  });
+  async function openRename() {
+    await trigger.click();
+    await header.locator('[data-action="open-rename-data-sheet-column-modal"]').click();
+    assert.ok(await input.evaluate(node => node.matches(":focus")));
+    assert.equal(await input.inputValue(), "title");
+    assert.ok(await submit.isDisabled());
+  }
+  await openRename();
+  await dialog.getByText("This changes the database schema.").waitFor();
+  for (const [name, reason] of [["   ", /enter a column name/i], ["title", /different/i], ["ID", /already exists/i]]) {
+    await input.fill(name);
+    assert.match(await feedback.textContent(), reason);
+    assert.equal(await input.getAttribute("aria-invalid"), "true");
+    assert.ok(await submit.isDisabled());
+    await input.press("Enter");
+  }
+  await input.fill("discard");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  assert.ok(await trigger.evaluate(node => node.matches(":focus")));
+  assert.deepEqual(writes, []);
+
+  await openRename();
+  const name = 'Display "Name"';
+  await input.fill(name);
+  assert.equal(await feedback.textContent(), "title → " + name);
+  assert.equal(await input.getAttribute("aria-invalid"), "false");
+  assert.ok(await submit.isEnabled());
+  await input.press("Enter");
+  await scope.filter({ hasText: name + " contains keep" }).waitFor();
+  assert.deepEqual(writes, [{ name }]);
+  assert.deepEqual(await page.locator("[data-data-sheet-header]").evaluateAll(nodes => nodes.map(n => n.dataset.columnName)), ["id", name]);
+  assert.deepEqual(db.prepare("SELECT * FROM notes ORDER BY id").all(), [{ id: 1, [name]: "keep" }, { id: 2, [name]: "other" }]);
+});
+
 test("Sheets marks editable foreign keys as links and locks primary and generated columns", async t => {
   const { page, editor, connectionManager } = await openEditor(t);
   const db = connectionManager.getActiveDatabase();

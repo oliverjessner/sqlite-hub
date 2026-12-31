@@ -1424,6 +1424,69 @@ test('Sheets persists bounded column widths and applies column settings operatio
   assert.deepEqual(JSON.parse(localStorage.getItem(layoutKey)).widths, { id: 192, payload: 253, name: 96, score: 480 });
 });
 
+test('Sheets rejects invalid column renames before contacting the server', async t => {
+  const { store, requests } = await fixture(t);
+  await store.setRoute({ name: 'data', path: '/sheets', params: { mode: 'sheets' } });
+  store.openRenameDataSheetColumnModal('name');
+  const count = requests.length;
+  for (const candidate of ['', '   ', 'name', ' name ', 'score', ' ScOrE ', 'a\0b', '__identity', '__rowid__']) {
+    assert.equal(await store.submitRenameDataSheetColumn(candidate), false, JSON.stringify(candidate));
+    assert.equal(store.getState().modal.columnName, 'name');
+    assert.equal(requests.length, count);
+  }
+});
+
+test('Sheets protects rowid aliases while allowing the same names in WITHOUT ROWID tables', async t => {
+  const { store, db, requests } = await fixture(t);
+  db.exec('CREATE TABLE labels (label TEXT); CREATE TABLE codes (code TEXT PRIMARY KEY, label TEXT) WITHOUT ROWID');
+  await store.setRoute({ name: 'data', path: '/sheets/labels', params: { mode: 'sheets', tableName: 'labels' } });
+  store.openRenameDataSheetColumnModal('label');
+  const count = requests.length;
+  for (const candidate of ['RowID', '_rowid_', 'OID']) {
+    assert.equal(await store.submitRenameDataSheetColumn(candidate), false);
+    assert.match(store.getState().modal.nameError, /identify rows/);
+  }
+  assert.equal(requests.length, count);
+  store.closeModal();
+  await store.setRoute({ name: 'data', path: '/sheets/codes', params: { mode: 'sheets', tableName: 'codes' } });
+  store.openRenameDataSheetColumnModal('label');
+  assert.equal(await store.submitRenameDataSheetColumn('RowID'), true);
+});
+
+test('Sheets cannot open or submit a column rename on a read-only connection', async t => {
+  const { store, requests } = await fixture(t, { readOnly: true });
+  await store.setRoute({ name: 'data', path: '/sheets', params: { mode: 'sheets' } });
+  const count = requests.length;
+  store.openRenameDataSheetColumnModal('name');
+  assert.equal(store.getState().modal, null);
+  assert.equal(await store.submitRenameDataSheetColumn('title'), false);
+  assert.equal(requests.length, count);
+});
+
+test('Sheets keeps the layout, filter and sort when renaming a column with spaces and quotes', async t => {
+  const localStorage = sheetLayoutStorage();
+  const layoutKey = 'sqlite_hub_data_sheet_layout:test:items';
+  localStorage.setItem(layoutKey, JSON.stringify({ order: ['name', 'id'], widths: { name: 234 } }));
+  const { store } = await fixture(t, { localStorage });
+  await store.setDataSearchColumn('name');
+  await store.setDataSearchQuery('Alpha');
+  await store.sortDataTableByColumn('name');
+  await store.setRoute({ name: 'data', path: '/sheets', params: { mode: 'sheets' } });
+  const [, ...remaining] = store.getState().dataBrowser.table.columns;
+  const quoted = 'Display "Name"';
+  for (const [from, to] of [['name', quoted], [quoted, 'name']]) {
+    store.openRenameDataSheetColumnModal(from);
+    assert.equal(await store.submitRenameDataSheetColumn(to), true);
+    const { table, sheetColumnWidths } = store.getState().dataBrowser;
+    assert.deepEqual(table.columns, [to, ...remaining]);
+    assert.deepEqual(JSON.parse(localStorage.getItem(layoutKey)).widths, { [to]: 234 });
+    assert.equal(sheetColumnWidths[to], 234);
+    assert.equal(table.filter.column, to);
+    assert.equal(table.sort.column, to);
+    assert.deepEqual(table.rows.map(row => row[to]), ['Alpha']);
+  }
+});
+
 function sheetHeaderAction(html, action) {
   const headers = html.match(/<header\b[^>]*>[\s\S]*?<\/header>/g) ?? [];
   const buttons = headers.join('').match(/<button\b[^>]*>[\s\S]*?<\/button>/g) ?? [];

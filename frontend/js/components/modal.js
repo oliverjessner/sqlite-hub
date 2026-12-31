@@ -1249,25 +1249,37 @@ function renderDeleteRowConfirmForm(modal) {
     ].join('');
 }
 
+export function getColumnRenameFeedback(modal) {
+    const error = modal.nameError || modal.error?.message;
+    const changed = modal.newColumnName !== modal.columnName;
+    const preview = changed && !error;
+    return {
+        invalid: Boolean(error),
+        disabled: modal.submitting || !changed || Boolean(modal.nameError),
+        preview,
+        text: error || (preview ? `${modal.columnName} → ${modal.newColumnName.trim()}` : 'Enter a different column name.'),
+    };
+}
+
 function renderRenameDataSheetColumnForm(modal) {
+    const feedback = getColumnRenameFeedback(modal);
     return `
       <form class="space-y-5" data-form="rename-data-sheet-column">
-        <label class="block space-y-2">
-          <span class="text-[10px] font-mono uppercase tracking-[0.18em] text-on-surface-variant/55">Column name</span>
+        <p id="rename-column-scope" class="text-sm text-on-surface-variant">This changes the database schema.</p>
+        <div class="space-y-2">
+          <label for="rename-column-name" class="block text-sm font-semibold">New column name</label>
           <input
-            class="control-input w-full border border-outline-variant/20 bg-surface-container-lowest px-3 text-sm text-on-surface outline-none"
-            name="columnName"
-            value="${escapeHtml(modal.newColumnName ?? modal.columnName ?? '')}"
-            autocomplete="off"
-            required
-            autofocus
+            class="control-input w-full border border-outline-variant/20 bg-surface-container-lowest font-mono text-sm text-on-surface outline-none"
+            id="rename-column-name" name="columnName" value="${escapeHtml(modal.newColumnName)}"
+            aria-describedby="rename-column-scope rename-column-feedback" aria-invalid="${feedback.invalid}"
+            autocomplete="off" autocapitalize="off" spellcheck="false" required autofocus ${modal.submitting ? 'readonly' : ''}
           />
-        </label>
-        ${renderError(modal.error)}
-        <div class="flex items-center justify-between gap-3 pt-2">
-          <button class="standard-button" data-action="close-modal" type="button">Cancel</button>
-          <button class="signature-button" type="submit" ${modal.submitting ? 'disabled aria-disabled="true"' : ''}>
-            ${modal.submitting ? 'Renaming...' : 'Rename Column'}
+          <p id="rename-column-feedback" role="status" class="${feedback.preview ? 'font-mono' : ''}">${escapeHtml(feedback.text)}</p>
+        </div>
+        <div class="flex items-center justify-between gap-3">
+          <button class="standard-button" data-action="close-modal" type="button" ${modal.submitting ? 'disabled' : ''}>Cancel</button>
+          <button class="signature-button" type="submit" ${feedback.disabled ? 'disabled' : ''}>
+            ${modal.submitting ? 'Renaming…' : 'Rename column'}
           </button>
         </div>
       </form>
@@ -2260,9 +2272,9 @@ export function renderModal(state) {
             body: renderDeleteRowConfirmForm(modal),
         },
         'rename-data-sheet-column': {
-            eyebrow: 'Sheets // Column settings',
-            title: 'Rename Column',
-            body: renderRenameDataSheetColumnForm(modal),
+            title: 'Rename',
+            identifier: [modal.tableName, modal.columnName],
+            body: modal.kind === 'rename-data-sheet-column' ? renderRenameDataSheetColumnForm(modal) : '',
         },
         'delete-data-sheet-column': {
             eyebrow: 'Sheets // Confirm column deletion',
@@ -2326,7 +2338,7 @@ export function renderModal(state) {
         return '';
     }
 
-    const closeDisabled = modal.submitting && ['transaction-switch', 'row-update-preview', 'generate-data', 'data-export'].includes(modal.kind);
+    const closeDisabled = modal.submitting && ['transaction-switch', 'row-update-preview', 'generate-data', 'data-export', 'rename-data-sheet-column'].includes(modal.kind);
     const modalBodyClass =
         modal.kind === 'generate-data'
             ? 'app-modal-body app-modal-body--no-scroll px-6 py-6'
@@ -2352,7 +2364,7 @@ export function renderModal(state) {
               ${escapeHtml(config.eyebrow)}
             </div>` : ''}
             <h2 id="app-modal-title" class="mt-2 font-body text-3xl font-black uppercase tracking-tight text-primary-container">
-              ${escapeHtml(config.title)}
+              ${escapeHtml(config.title)}${config.identifier ? ` <code>${config.identifier.map(escapeHtml).join('.<wbr>')}</code>` : ''}
             </h2>
           </div>
           <button

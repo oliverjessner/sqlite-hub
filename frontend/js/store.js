@@ -3925,7 +3925,7 @@ export function openClearQueryHistoryModal() {
 }
 
 export function closeModal() {
-    if (state.modal?.submitting && ['row-update-preview', 'data-export'].includes(state.modal.kind)) return;
+    if (state.modal?.submitting && ['row-update-preview', 'data-export', 'rename-data-sheet-column'].includes(state.modal.kind)) return;
     closeModalInternal();
 }
 
@@ -6678,17 +6678,42 @@ export async function insertDataSheetColumn(columnName, direction = 'right') {
 
 export function openRenameDataSheetColumnModal(columnName) {
     const table = state.dataBrowser.table;
-    const normalizedColumn = String(columnName ?? '').trim();
-    if (state.dataBrowser.mode !== 'sheets' || sheetRowActions(state).busy || !table?.columns?.includes(normalizedColumn)) return;
+    if (state.dataBrowser.mode !== 'sheets' || sheetRowActions(state).schemaReason || !table?.columns?.includes(columnName)) return;
     state.modal = {
         kind: 'rename-data-sheet-column',
         tableName: table.name,
-        columnName: normalizedColumn,
-        newColumnName: normalizedColumn,
+        columnName,
+        newColumnName: columnName,
+        nameError: '',
         error: null,
         submitting: false,
     };
     emitChange();
+}
+
+function sheetColumnNameError(value, currentName, table) {
+    const name = value.trim();
+    if (!name) return 'Enter a column name.';
+    if (name.includes('\0')) return 'Column names cannot contain null characters.';
+    if (value === currentName || name === currentName) return 'Enter a different column name.';
+    const key = name.toLowerCase();
+    const columns = table.columnMeta ?? table.columns;
+    if (columns.some(column => (column.name ?? column).toLowerCase() === key)) return 'A column with this name already exists.';
+    // Data rows carry these keys separately from the visible SQLite columns.
+    if (name === '__identity' || name === '__rowid__') return 'Sheets uses this name to identify rows.';
+    if (table.identityStrategy?.type === 'rowid' && ['rowid', '_rowid_', 'oid'].includes(key)) {
+        return 'SQLite uses this name to identify rows.';
+    }
+    return '';
+}
+
+export function updateRenameDataSheetColumnDraft(value) {
+    const { modal, dataBrowser } = state;
+    if (modal?.kind !== 'rename-data-sheet-column' || modal.submitting || dataBrowser.table?.name !== modal.tableName) return;
+    modal.newColumnName = String(value ?? '');
+    modal.nameError = sheetColumnNameError(modal.newColumnName, modal.columnName, dataBrowser.table);
+    modal.error = null;
+    return modal;
 }
 
 export function openDeleteDataSheetColumnModal(columnName) {
@@ -6706,14 +6731,14 @@ export function openDeleteDataSheetColumnModal(columnName) {
 }
 
 export async function submitRenameDataSheetColumn(newColumnName) {
-    const modal = state.modal;
-    if (modal?.kind !== 'rename-data-sheet-column') return false;
-    const nextName = String(newColumnName ?? '').trim();
-    if (!nextName) {
-        modal.error = { message: 'Column name is required.' };
+    const modal = updateRenameDataSheetColumnDraft(newColumnName);
+    if (!modal) return false;
+    modal.nameError ||= sheetRowActions(state).schemaReason;
+    if (modal.nameError) {
         emitChange();
         return false;
     }
+    const nextName = modal.newColumnName.trim();
     startModalSubmission();
     try {
         const response = await api.renameDataTableColumn(modal.tableName, modal.columnName, { name: nextName });
