@@ -177,15 +177,18 @@ const browseDestinations = [
 
 function renderBrowseActions(state, table) {
     const generateDisabled = !table || table.isShadow;
-    const exportDisabled = state.dataBrowser.tableLoading || table?.name !== state.dataBrowser.selectedTable;
-    const exportLabel = state.dataBrowser.exportLoading ? 'Exporting...' : 'Export';
+    const { tableLoading, exportLoading, selectedTable } = state.dataBrowser;
+    const exportDisabled = !table || tableLoading || exportLoading || table.name !== selectedTable;
+    const duplicateDisabled = exportDisabled || state.editor?.executing || state.connections?.resolvingTransaction;
+    const duplicateLabel = exportLoading && !state.modal ? 'Duplicating…' : 'Duplicate table…';
     if (state.dataBrowser.compact) {
         return renderDropdownButton({
             label: 'More',
             title: 'Table actions',
             items: [
                 { action: 'refresh-view', icon: 'refresh', label: 'Reload Data' },
-                { action: 'open-data-export-modal', icon: 'download', label: exportLabel, disabled: !table || exportDisabled },
+                { action: 'open-data-export-modal', icon: 'download', label: 'Export', disabled: exportDisabled },
+                { action: 'duplicate-data-table', icon: 'content_copy', label: duplicateLabel, disabled: duplicateDisabled },
                 { action: 'open-generate-data-modal', icon: 'auto_awesome', label: 'Generate', disabled: generateDisabled },
                 ...buildWorkspaceOpenItems({ tableName: table?.name, destinations: browseDestinations }),
             ],
@@ -199,7 +202,7 @@ function renderBrowseActions(state, table) {
           : 'Generate synthetic test rows for this table';
 
     return `
-      <div class="flex flex-wrap items-center justify-end gap-3">
+      <div class="browse-table-actions flex flex-wrap items-center justify-end gap-2">
         <button
           class="standard-button"
           data-action="open-generate-data-modal"
@@ -219,8 +222,13 @@ function renderBrowseActions(state, table) {
             table
                 ? `<button class="standard-button" data-action="open-data-export-modal" type="button"
                            ${exportDisabled ? 'disabled' : ''}>
-                    <span class="material-symbols-outlined text-sm">download</span>
-                    ${exportLabel}
+                    <span class="material-symbols-outlined text-sm" aria-hidden="true">download</span>
+                    Export
+                  </button>
+                  <button class="standard-button" data-action="duplicate-data-table" type="button"
+                          ${duplicateDisabled ? 'disabled' : ''}>
+                    <span class="material-symbols-outlined text-sm" aria-hidden="true">content_copy</span>
+                    ${duplicateLabel}
                   </button>`
                 : ''
         }
@@ -1036,6 +1044,10 @@ export function renderDataView(state, { deferSheetRows = false } = {}) {
           }
           <section class="flex min-h-0 flex-col overflow-hidden" data-data-workspace ${chooserOpen ? 'inert' : ''}>
             ${renderWorkspaceHeader(state)}
+            ${state.dataBrowser.mode !== 'sheets' && state.dataBrowser.table && state.connections?.transactionId ? `
+              <p role="status" class="px-6 py-2 text-sm text-primary-container">
+                Transaction open. Exports and table duplicates may include uncommitted changes.
+              </p>` : ''}
             ${chooserOpen ? '' : renderWorkspaceError(state)}
             ${renderTableSurface(state, deferSheetRows)}
           </section>

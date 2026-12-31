@@ -105,11 +105,34 @@ test("query source controls respect busy states and stay out of Browse exports",
     assert.match(html, /data-transaction-export-warning/);
     assertSources(html, "displayed", ["displayed", "run"]);
   }
-  state.modal = { kind: "data-export", filename: "notes" };
+  state.modal = { kind: "data-export", filename: "notes.csv", format: "csv" };
   const browse = renderModal(state);
   assert.doesNotMatch(browse, /data-query-export-source|set-query-export-source|data-query-export-modified/);
   assert.match(browse, /data-transaction-export-warning/);
-  assert.match(browse, /data-action="export-data-format"/);
+});
+
+test("Browse places file formats before the filename and blocks export while busy or missing a table", async () => {
+  const { renderModal } = await import("../frontend/js/components/modal.js");
+  const state = await fixture();
+  state.modal = { kind: "data-export", filename: "notes & ideas.json", format: "json" };
+  state.dataBrowser.selectedTable = "notes";
+  state.dataBrowser.table = { name: "notes", rowCount: 1 };
+  const browse = renderModal(state);
+  assert.match(browse, /<form[^>]*data-form="data-export"[^>]*data-export-modal/);
+  assert.match(browse, /<select[^>]*name="format"[\s\S]*?<\/select>[\s\S]*?<input[^>]*name="filename"[^>]*value="notes &amp; ideas\.json"/);
+  assert.deepEqual([...browse.matchAll(/<option\b[^>]*value="([^"]+)"/g)].map(match => match[1]),
+    ["csv", "tsv", "md", "json", "parquet"]);
+  assert.match(browse, /<option value="json" selected>/);
+  assert.doesNotMatch(browse, /<button[^>]*type="submit"[^>]*disabled/);
+  for (const busy of ["executing", "resolving", "submitting", "loading", "changed", "missing"]) {
+    state.editor.executing = busy === "executing";
+    state.connections.resolvingTransaction = busy === "resolving";
+    state.modal.submitting = busy === "submitting";
+    state.dataBrowser.tableLoading = busy === "loading";
+    state.dataBrowser.selectedTable = busy === "changed" ? "other" : "notes";
+    if (busy === "missing") state.dataBrowser.table = null;
+    assert.match(renderModal(state), /<button[^>]*type="submit"[^>]*disabled/, busy);
+  }
 });
 
 test("the modified indicator and unrelated dialogs do not scan result cells for BLOB previews", async () => {

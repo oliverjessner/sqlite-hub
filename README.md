@@ -124,7 +124,9 @@ Use `Generate` in Browse to create local synthetic test rows from the current ta
 
 [![SQLite Hub synthetic data generator](./frontend/assets/mockups/browse_3_generate_data_modal.webp)](./frontend/assets/mockups/browse_3_generate_data_modal.webp)
 
-Browse also supports duplicating exports as a new table, searchable and hideable table navigation, page sizes up to 250 rows, and advanced filters with column/operator/value controls. Text filters support case-insensitive `contains`, `not contains`, and exact `equals` matching. Browse and Sheets remember hidden table navigation independently.
+In Browse, choose **Export**, select a format and edit the file name. The extension follows the format. The export button shows the row count when available. **Duplicate table…** opens a separate draft in Table Designer. Both actions include all matching rows across all pages in the current sort order. On narrow screens, find both actions under **More**.
+
+Browse also supports searchable and hideable table navigation, page sizes up to 250 rows, and advanced filters with column/operator/value controls. Text filters support case-insensitive `contains`, `not contains`, and exact `equals` matching. Browse and Sheets remember hidden table navigation independently.
 
 Browse waits 200 ms after you stop typing. Press **Enter** to search immediately or clear the value to restore all rows. Changing the filter or leaving the page cancels the previous search. Results and totals come from the same read-only snapshot. You can use **Next** while Browse is still counting matches.
 
@@ -238,7 +240,7 @@ Create bar, line, pie/donut, and scatter charts from chartable `SELECT` query-hi
 
 Create and edit SQLite tables from the UI. The Table Designer includes a searchable table list, validation and migration warnings, and controls for column names, SQLite types, `NOT NULL`, `UNIQUE`, primary keys, SQL defaults, foreign-key tables/columns, and check constraints. Existing composite unique constraints are surfaced as schema metadata.
 
-**Duplicate as table** opens a draft from the chosen SQL editor result or the filtered, sorted Browse export. It preserves SQLite values and their order, including `NULL`, empty strings, whitespace and numeric-looking text. Mixed columns use BLOB affinity so SQLite can store different types in the same column. The draft copies values and column names. It does not recreate source indexes, keys or constraints.
+Use **Duplicate** in SQL Editor for the chosen query result or **Duplicate table…** in Browse for all rows matching the current filter. The draft preserves SQLite values and their order, including `NULL`, empty strings, whitespace and numeric-looking text. Mixed columns use BLOB affinity so SQLite can store different types in the same column. The draft copies values and column names. It does not recreate source indexes, keys or constraints.
 
 Compare the source and target row counts before saving. Turn off **Fill** to create an empty table. If a displayed BLOB is incomplete, choose **Run and export all** for a fresh read of the full value. The original data stays untouched. Saving a draft is subject to the 10 MiB JSON request limit.
 

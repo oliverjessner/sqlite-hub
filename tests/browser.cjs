@@ -4,6 +4,7 @@ const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 const Database = require("better-sqlite3");
+const { ParquetReader } = require("parquetjs-lite");
 const { chromium } = require("playwright");
 const { createRuntime } = require("../server/bootstrap/createRuntime");
 const { listen } = require("../server/bootstrap/listen");
@@ -374,9 +375,12 @@ async function checkExportSource(page, selected) {
 }
 
 async function downloadCsv(page, source = "query") {
+  const action = source === "data"
+    ? '[data-export-modal] button[type="submit"]'
+    : '[data-action="export-query-format"][data-export-format="csv"]';
   const [download] = await Promise.all([
     page.waitForEvent("download"),
-    page.locator(`[data-action="export-${source}-format"][data-export-format="csv"]`).click(),
+    page.locator(action).click(),
   ]);
   assert.match(download.suggestedFilename(), /\.csv$/i);
   const csv = fs.readFileSync(await download.path(), "utf8");
@@ -1619,7 +1623,7 @@ for (const size of [phoneSize, { width: 768, height: 800 }]) {
     await checkControl(page.locator('select[data-bind="data-page-size"]'));
 
     await actions.click();
-    for (const action of ["open-generate-data-modal", "open-data-export-modal", "refresh-view"]) {
+    for (const action of ["open-generate-data-modal", "open-data-export-modal", "duplicate-data-table", "refresh-view"]) {
       await checkControl(page.locator(`details[open] [data-action="${action}"]`));
     }
     await page.keyboard.press("Escape");
@@ -1850,6 +1854,119 @@ test("Browse debounces typing for 200 ms, applies Enter immediately once and res
   }
 });
 
+test("Browse exports all pages in each file format and opens duplication as a separate draft", async t => {
+  const { page, url, sample, connectionManager } = await createBrowserSession(t);
+  const db = connectionManager.getActiveDatabase();
+  db.exec(`
+    WITH RECURSIVE seq(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM seq WHERE id < 53)
+    INSERT INTO notes (id, title) SELECT id, 'Note ' || id FROM seq;
+  `);
+  const expected = db.prepare("SELECT id, title FROM notes ORDER BY id").all();
+  const tables = () => db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").pluck().all();
+  await page.goto(url + "/" + tableHash(sample));
+  await page.locator("[data-table-scope]").filter({ hasText: /53 rows/i }).waitFor();
+  assert.equal(await page.locator('[data-action="select-data-row"]').count(), 50);
+
+  const requests = [];
+  const downloads = [];
+  page.on("request", request => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith("/api/export/table")) requests.push(path);
+  });
+  page.on("download", download => downloads.push(download.suggestedFilename()));
+  const open = page.locator('[data-action="open-data-export-modal"]');
+  const modal = page.locator("[data-export-modal]");
+  const format = modal.locator('select[name="format"]');
+  const filename = modal.locator('input[name="filename"]');
+  const submit = modal.locator('button[type="submit"]');
+  const formats = ["csv", "tsv", "md", "json", "parquet"];
+  await open.click();
+  await modal.locator('select[name="format"]:focus').waitFor();
+  assert.deepEqual(await format.locator("option").evaluateAll(options => options.map(o => o.value)), formats);
+  assert.equal(await modal.locator('[data-action="duplicate-data-table"]').count(), 0);
+  await page.keyboard.press("Tab");
+  await modal.locator('input[name="filename"]:focus').waitFor();
+  await filename.fill("cancel.csv");
+  await page.keyboard.press("Escape");
+  assert.equal(await filename.inputValue(), "");
+  await page.keyboard.press("Escape");
+  await modal.waitFor({ state: "detached" });
+  assert.ok(await open.evaluate(button => button.matches(":focus")));
+
+  for (const [index, ext] of formats.entries()) {
+    await open.click();
+    await filename.fill("notes.archive.csv");
+    await format.selectOption(ext);
+    assert.equal(await filename.inputValue(), `notes.archive.${ext}`);
+    assert.match(await submit.textContent(), /Export 53 rows/);
+    assert.equal(requests.length, index);
+    assert.equal(downloads.length, index);
+    assert.deepEqual(tables(), ["notes"]);
+    const [download] = await Promise.all([page.waitForEvent("download"), submit.click()]);
+    await modal.waitFor({ state: "detached" });
+    assert.equal(requests[index], `/api/export/table.${ext}`);
+    assert.equal(download.suggestedFilename(), `notes.archive.${ext}`);
+    const bytes = fs.readFileSync(await download.path());
+    if (ext === "parquet") {
+      const reader = await ParquetReader.openBuffer(bytes);
+      try {
+        const cursor = reader.getCursor();
+        const rows = [];
+        let row;
+        while ((row = await cursor.next())) rows.push({ ...row, id: Number(row.id) });
+        assert.deepEqual(rows, expected);
+      } finally {
+        await reader.close();
+      }
+    } else if (ext === "json") {
+      assert.deepEqual(JSON.parse(bytes.toString("utf8")), expected);
+    } else {
+      const lines = bytes.toString("utf8").replace(/^\uFEFF/, "").trimEnd().split(/\r?\n/);
+      const delimiter = ext === "csv" ? "," : "\t";
+      assert.deepEqual(lines, ext === "md"
+        ? ["| id | title |", "| --- | --- |", ...expected.map(({ id, title }) => `| ${id} | ${title} |`)]
+        : [`id${delimiter}title`, ...expected.map(({ id, title }) => `${id}${delimiter}${title}`)]);
+    }
+  }
+
+  await Promise.all([
+    waitForSuccessfulPost(page, "/api/export/table.duplicate"),
+    page.locator('[data-action="duplicate-data-table"]').click(),
+  ]);
+  await page.waitForURL("**/#/table-designer/new");
+  assert.match(await page.locator("[data-duplicate-counts]").innerText(), /\b53\s+source rows\b/i);
+  assert.equal(downloads.length, formats.length);
+  assert.deepEqual(tables(), ["notes"]);
+});
+
+test("Browse keeps the format and filename after a failed export and returns focus to More on retry", async t => {
+  const { page, url, sample } = await createBrowserSession(t);
+  await page.setViewportSize({ width: 390, height: 720 });
+  await page.route("**/api/export/table.json", route => route.fulfill({
+    status: 500, json: { success: false, error: { code: "EXPORT_FAILED", message: "Export failed. Try again." } },
+  }), { times: 1 });
+  await page.goto(url + "/" + tableHash(sample));
+  const more = page.locator('summary[title="Table actions"]');
+  await more.click();
+  await page.locator('[data-action="open-data-export-modal"]').click();
+  const form = page.locator('[data-form="data-export"]');
+  const format = form.locator('select[name="format"]');
+  const filename = form.locator('input[name="filename"]');
+  await format.selectOption("json");
+  await filename.fill("notes backup.json");
+  await filename.press("Enter");
+  await form.getByText("Export failed. Try again.").waitFor();
+  assert.equal(await format.inputValue(), "json");
+  assert.equal(await filename.inputValue(), "notes backup.json");
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    form.locator('button[type="submit"]').click(),
+  ]);
+  assert.equal(download.suggestedFilename(), "notes backup.json");
+  await form.waitFor({ state: "detached" });
+  assert.ok(await more.evaluate(button => button.matches(":focus")));
+});
+
 test("Browse exports all filtered rows in order and Sheets shows and clears the same filter", async t => {
   const { page, editor, connectionManager, sample, services } = await openEditor(t);
   connectionManager.getActiveDatabase().exec(`
@@ -1904,6 +2021,7 @@ test("Browse exports all filtered rows in order and Sheets shows and clears the 
   await checkFilter(page.locator("[data-data-export-scope]"));
   assert.equal(await filename.inputValue(), "filtered-notes.csv");
   assert.match(await page.locator("[data-export-modal]").innerText(), /all matching rows across all pages/i);
+  assert.match(await page.locator('[data-export-modal] button[type="submit"]').textContent(), /Export 51 matching rows/);
   const csv = await downloadCsv(page, "data");
   const expected = Array.from({ length: 51 }, (_, i) => `${51 - i},keep-${51 - i}`);
   assert.deepEqual(csv.split("\n"), ["id,title", ...expected]);
@@ -2321,6 +2439,7 @@ test("Query and Browse exports warn while the editor has uncommitted changes", a
 
   await page.locator('nav a[data-group="data"]').click();
   await waitForTableUrl(page, sample);
+  await page.getByText(/table duplicates may include uncommitted changes/i).waitFor();
   await page.locator('[data-action="open-data-export-modal"]').click();
   await warning.waitFor();
   assert.match(await warning.innerText(), /uncommitted/i);

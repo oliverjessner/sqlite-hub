@@ -70,22 +70,47 @@ test('a new search stays editable while Browse loads and the scope refers to the
   assert.doesNotMatch(loading, /<input[^>]*(?:disabled|readonly)[^>]*>/);
   assert.match(loading, /name contains Item</);
   assert.match(loading, /data-action="open-data-export-modal"[^>]*disabled/);
+  assert.match(loading, /data-action="duplicate-data-table"[^>]*disabled/);
   assert.doesNotMatch(loading, /data-action="select-data-row"/);
   assert.match(loading, /data-page="2"[^>]*disabled/);
   assert.match(loading, /data-page="4"[^>]*disabled/);
 });
 
-test('Export and Duplicate still include all filtered rows when a count is pending or unavailable', async () => {
-  const { table, dialog } = await fixture();
+function exportLabel(html) {
+  const buttons = html.match(/<button\b[^>]*type="submit"[^>]*>[\s\S]*?<\/button>/g) ?? [];
+  assert.equal(buttons.length, 1);
+  return buttons[0].replace(/<[^>]*>/g, '').trim();
+}
+
+test('Browse can export and duplicate across pages while counts are pending or unavailable', async () => {
+  const { table, browser, view, dialog } = await fixture();
   for (const failed of [false, true]) {
+    browser.compact = failed;
     Object.assign(table, { countsPending: !failed, countsFailed: failed });
+    const actions = view();
+    assert.match(actions, /data-action="duplicate-data-table"/);
+    assert.doesNotMatch(actions, /data-action="(?:duplicate-data-table|open-data-export-modal)"[^>]*disabled/);
     const html = dialog();
     assert.match(html, /data-data-export-scope/);
     assert.match(html, failed ? /Row count unavailable/ : /Counting rows…/);
     assert.match(html, /name contains Item</);
     assert.match(html, /id ascending/);
-    assert.match(html, /Export and Duplicate include all matching rows across all pages/);
-    assert.match(html, /data-export-format="table"/);
-    assert.doesNotMatch(html, /data-action="export-data-format"[^>]*disabled|0 matching rows/);
+    assert.match(html, /all matching rows across all pages/i);
+    assert.equal(exportLabel(html), 'Export matching rows');
+    assert.doesNotMatch(html, /<button[^>]*type="submit"[^>]*disabled|0 matching rows/);
+    const filter = table.filter;
+    table.filter = null;
+    assert.equal(exportLabel(dialog()), 'Export all rows');
+    table.filter = filter;
   }
+});
+
+test('Browse export labels use the whole result count, including zero and singular rows', async () => {
+  const { table, dialog } = await fixture();
+  Object.assign(table, { countsPending: false, rowCount: 83, totalRowCount: 100 });
+  assert.equal(exportLabel(dialog()), 'Export 83 matching rows');
+  Object.assign(table, { filter: null, rowCount: 1, totalRowCount: 1 });
+  assert.equal(exportLabel(dialog()), 'Export 1 row');
+  Object.assign(table, { rowCount: 0, totalRowCount: 0 });
+  assert.equal(exportLabel(dialog()), 'Export 0 rows');
 });

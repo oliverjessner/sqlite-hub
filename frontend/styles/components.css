@@ -241,6 +241,10 @@
     min-width: 0;
 }
 
+.workspace-header .table-scope:has(+ .browse-table-actions) {
+    flex-basis: 12rem;
+}
+
 .sidebar-footer {
     margin-top: auto;
     padding: 0 var(--spacing-6);
@@ -506,6 +510,7 @@
     scrollbar-gutter: stable;
 }
 
+[data-modal-kind="data-export"] #app-modal-title,
 [data-modal-kind="generate-data"] #app-modal-title {
     font-size: 22px;
     font-weight: 700;
@@ -561,6 +566,7 @@
     border-color: var(--color-error);
 }
 
+[data-form="data-export"] :is(.standard-button, .signature-button),
 .generate-data-modal-form :is(.standard-button, .signature-button) {
     font: 600 13px/1.25 var(--font-family-body);
     height: auto;
@@ -740,6 +746,7 @@
 }
 
 @media (width < 560px) {
+    [data-modal-kind="data-export"] > div,
     [data-modal-kind="generate-data"] > div {
         padding: var(--spacing-4);
     }
@@ -787,6 +794,13 @@
     font-weight: 700;
     letter-spacing: 0.14em;
     text-transform: uppercase;
+}
+
+.browse-table-actions .standard-button {
+    font: 600 13px/1.25 var(--font-family-body);
+    letter-spacing: 0;
+    padding-inline: var(--spacing-2);
+    text-transform: none;
 }
 
 .panel-toggle-button.is-active,

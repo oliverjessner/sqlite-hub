@@ -82,6 +82,7 @@ import {
     previewRestoreBackup,
     openDeleteQueryChartModal,
     openDataExportModal,
+    updateDataExportDraft,
     openGenerateDataModal,
     openQueryExportModal,
     openEditConnectionModal,
@@ -227,7 +228,7 @@ import { renderChartsDetail, renderChartsView } from './views/charts.js';
 import { renderBackupDiffDrawer, renderBackupDiffProgress, renderBackupsView } from './views/backups.js';
 import { renderConnectionsView } from './views/connections.js';
 import { browsePagination, buildDataSidebarSignature, renderDataRowEditorPanel, renderDataView } from './views/data.js';
-import { describeTableCount } from './components/tableScope.js';
+import { dataExportLabel, describeTableCount } from './components/tableScope.js';
 import { renderEditorView } from './views/editor.js';
 import { renderLogsView } from './views/logs.js';
 import { renderOverviewView } from './views/overview.js';
@@ -595,6 +596,8 @@ function patchBrowseCounts(browser) {
         label.dataset.rowCountState = countState;
         label.textContent = countLabel;
     }
+    const submit = shellRefs.modal.querySelector('[data-form="data-export"] button[type="submit"]');
+    if (submit && !submit.disabled) submit.textContent = dataExportLabel(browser.table);
     rows.textContent = rowsText;
     number.textContent = pageText;
     return true;
@@ -2956,23 +2959,9 @@ async function handleAction(actionNode) {
             if (restoreFocus && document.activeElement === document.body) actionNode.focus({ preventScroll: true });
             return;
         }
-        case 'export-data-format': {
-            const format = actionNode.dataset.exportFormat;
-            const filename = getExportFilenameFromAction(actionNode);
-
-            if (format === 'table') {
-                const imported = await duplicateCurrentDataTableAsTable(filename);
-
-                if (imported) {
-                    router.navigate('/table-designer/new');
-                }
-
-                return;
-            }
-
-            await exportCurrentDataTableFormat(format, filename);
+        case 'duplicate-data-table':
+            if (await duplicateCurrentDataTableAsTable()) router.navigate('/table-designer/new');
             return;
-        }
         case 'toggle-data-tables':
         case 'close-data-tables':
             toggleTableChooser();
@@ -3587,6 +3576,10 @@ document.addEventListener('compositionend', event => {
 });
 
 document.addEventListener('input', event => {
+    if (event.target?.matches?.('[data-bind="data-export-filename"]')) {
+        updateDataExportDraft(event.target.value);
+        return;
+    }
     if (event.target?.matches?.('[data-bind="data-sheet-value"]')) {
         updateDataCellDraft(event.target.value);
         return;
@@ -3777,6 +3770,12 @@ document.addEventListener('change', event => {
     const bindNode = event.target.closest('[data-bind]');
 
     if (!bindNode) {
+        return;
+    }
+
+    if (bindNode.dataset.bind === 'data-export-format') {
+        const { filename } = bindNode.form.elements;
+        filename.value = updateDataExportDraft(filename.value, bindNode.value) ?? filename.value;
         return;
     }
 
@@ -4056,6 +4055,9 @@ document.addEventListener('submit', async event => {
             if (await submitRowUpdatePreviewConfirmation()) {
                 shellRefs.view.querySelector('[data-action="show-new-sheet-row"]')?.focus({ preventScroll: true });
             }
+            return;
+        case 'data-export':
+            await exportCurrentDataTableFormat(formData.get('format'), formData.get('filename'));
             return;
         case 'generate-data':
             await submitGenerateDataRows();

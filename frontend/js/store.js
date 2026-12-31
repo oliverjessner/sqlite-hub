@@ -3247,15 +3247,28 @@ function getExportableDataTable() {
 }
 
 export function openDataExportModal() {
-    if (!getExportableDataTable()) return;
+    if (state.dataBrowser.exportLoading || !getExportableDataTable()) return;
 
     state.modal = {
         kind: 'data-export',
+        format: 'csv',
         filename: getCurrentDataTableExportFilename('csv'),
         error: null,
         submitting: false,
     };
     emitChange();
+}
+
+export function updateDataExportDraft(filename, format) {
+    const { modal } = state;
+    if (modal?.kind !== 'data-export' || modal.submitting) return;
+    if (format && Object.hasOwn(TEXT_EXPORT_FORMAT_LABELS, format)) {
+        modal.format = format;
+        modal.filename = getCurrentDataTableExportFilename(format, filename);
+    } else {
+        modal.filename = filename;
+    }
+    return modal.filename;
 }
 
 function getGenerateDataModalColumn(modal, columnName) {
@@ -3883,7 +3896,7 @@ export function openClearQueryHistoryModal() {
 }
 
 export function closeModal() {
-    if (state.modal?.kind === 'row-update-preview' && state.modal.submitting) return;
+    if (state.modal?.submitting && ['row-update-preview', 'data-export'].includes(state.modal.kind)) return;
     closeModalInternal();
 }
 
@@ -7265,6 +7278,10 @@ function getCurrentDataTableExportOptions({ filter, sort }, format = 'csv') {
     };
 }
 
+function dataExportBusy() {
+    return state.dataBrowser.exportLoading || state.editor.executing || state.connections.resolvingTransaction;
+}
+
 function beginCurrentDataTableExport() {
     state.dataBrowser.exportLoading = true;
     if (state.modal?.kind === 'data-export') {
@@ -7280,8 +7297,7 @@ function reportCurrentDataTableExportError(error) {
         return;
     }
 
-    state.dataBrowser.error = normalizeError(error);
-    emitChange();
+    pushToast(normalizeError(error).message, 'alert');
 }
 
 function finishCurrentDataTableExport() {
@@ -7293,12 +7309,14 @@ function finishCurrentDataTableExport() {
 }
 
 export async function exportCurrentDataTableFormat(format = 'csv', filename = '') {
+    const normalizedFormat = String(format ?? 'csv').toLowerCase();
+    if (dataExportBusy() || !Object.hasOwn(TEXT_EXPORT_FORMAT_LABELS, normalizedFormat)) return false;
     const table = getExportableDataTable();
     if (!table) return false;
     const tableName = table.name;
 
-    const normalizedFormat = String(format ?? 'csv').toLowerCase();
-    const label = TEXT_EXPORT_FORMAT_LABELS[normalizedFormat] ?? TEXT_EXPORT_FORMAT_LABELS.csv;
+    const modal = state.modal;
+    const label = TEXT_EXPORT_FORMAT_LABELS[normalizedFormat];
     const exportFilename = getCurrentDataTableExportFilename(normalizedFormat, filename || state.modal?.filename);
 
     if (state.modal?.kind === 'data-export') {
@@ -7312,27 +7330,23 @@ export async function exportCurrentDataTableFormat(format = 'csv', filename = ''
             ...getCurrentDataTableExportOptions(table, normalizedFormat),
             filename: exportFilename,
         });
-        closeModalInternal();
-        pushToast(`${label} export started for ${tableName}.`, 'success');
-        return true;
+        if (modal?.kind === 'data-export' && state.modal === modal) state.modal = null;
     } catch (error) {
         reportCurrentDataTableExportError(error);
         return false;
     } finally {
         finishCurrentDataTableExport();
     }
+    pushToast(`${label} export started for ${tableName}.`, 'success');
+    return true;
 }
 
-export async function duplicateCurrentDataTableAsTable(filename = '') {
+export async function duplicateCurrentDataTableAsTable() {
+    if (state.modal || dataExportBusy()) return null;
     const table = getExportableDataTable();
     if (!table) return null;
     const tableName = table.name;
-
-    const exportFilename = getCurrentDataTableExportFilename('csv', filename || state.modal?.filename);
-
-    if (state.modal?.kind === 'data-export') {
-        state.modal.filename = exportFilename;
-    }
+    const exportFilename = getCurrentDataTableExportFilename();
 
     beginCurrentDataTableExport();
 
@@ -7345,7 +7359,6 @@ export async function duplicateCurrentDataTableAsTable(filename = '') {
         const imported = await queueTableDuplicate(response.data, exportFilename, tableName);
         if (!imported) return null;
 
-        closeModalInternal();
         pushToast(
             `Table draft created from ${imported.importedRowCount} row${imported.importedRowCount === 1 ? '' : 's'}.`,
             'success',

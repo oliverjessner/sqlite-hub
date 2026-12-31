@@ -13,7 +13,7 @@ import { renderRestorePreview } from '../views/backups.js';
 import { databaseActions } from './connectionActions.js';
 import { renderDataValueBadge } from './badges.js';
 import { renderTextInput } from './formControls.js';
-import { renderTableScope } from './tableScope.js';
+import { dataExportLabel, renderTableScope } from './tableScope.js';
 import {
     analyzeQueryChartResult,
     getQueryChartTypeLabel,
@@ -1825,17 +1825,22 @@ function getExportOptions() {
     ];
 }
 
+function renderTransactionExportWarning(transactionOpen) {
+    if (!transactionOpen) return '';
+    return `
+        <p class="border border-primary-container/25 bg-primary-container/10 px-4 py-3 text-sm text-primary-container"
+           data-transaction-export-warning role="status">
+          Transaction open. This export may include uncommitted changes. A rollback cannot remove them from downloaded files.
+        </p>
+    `;
+}
+
 function renderTextExportModal(modal, action, { transactionOpen, sqlBusy, sourceMarkup = '', sourceUnavailable = false }) {
     const disabledAttribute = modal.submitting || sqlBusy || sourceUnavailable ? 'disabled aria-disabled="true"' : '';
 
     return `
     <div class="space-y-5" data-export-modal>
-      ${transactionOpen ? `
-        <p class="border border-primary-container/25 bg-primary-container/10 px-4 py-3 text-sm text-primary-container"
-           data-transaction-export-warning role="status">
-          Transaction open. This export may include uncommitted changes. A rollback cannot remove them from downloaded files.
-        </p>
-      ` : ''}
+      ${renderTransactionExportWarning(transactionOpen)}
       ${sourceMarkup}
       <label class="block space-y-2">
         <span class="text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">
@@ -1959,20 +1964,40 @@ function renderQueryExportModal(modal, options, state) {
     });
 }
 
-function renderDataExportModal(modal, options, browser) {
+function renderDataExportModal(modal, { transactionOpen, sqlBusy }, browser) {
     const table = browser?.table;
-    const sourceMarkup = table ? `
-      <div class="space-y-2 border border-outline-variant/20 bg-surface-container-low px-4 py-3">
+    const unavailable = !table || browser.tableLoading || table.name !== browser.selectedTable;
+    const disabled = modal.submitting || sqlBusy || unavailable ? 'disabled' : '';
+    const formats = getExportOptions().filter(option => option.format !== 'table');
+    return `
+    <form data-form="data-export" data-export-modal class="space-y-5 text-sm">
+      ${renderTransactionExportWarning(transactionOpen)}
+      <div class="space-y-2">
         ${renderTableScope(table, { forExport: true })}
-        <p class="text-sm text-on-surface-variant">
-          Export and Duplicate include ${table.filter ? 'all matching rows across all pages' : 'all rows in the table'}.
-        </p>
-      </div>` : '';
-    return renderTextExportModal(modal, 'export-data-format', {
-        ...options,
-        sourceMarkup,
-        sourceUnavailable: !table || browser.tableLoading || table.name !== browser.selectedTable,
-    });
+        ${table ? `<p class="text-on-surface-variant">Includes ${table.filter ? 'all matching rows across all pages' : 'all rows in the table'}.</p>` : ''}
+      </div>
+      <label class="block space-y-2">
+        <span class="block">Format</span>
+        <select class="control-select w-full border border-outline-variant/20 bg-surface-container-lowest text-on-surface"
+                name="format" data-bind="data-export-format" ${disabled}>
+          ${formats.map(({ format, label }) =>
+              `<option value="${format}" ${format === modal.format ? 'selected' : ''}>${label}</option>`
+          ).join('')}
+        </select>
+      </label>
+      <label class="block space-y-2">
+        <span class="block">File name</span>
+        <input class="control-input w-full border border-outline-variant/20 bg-surface-container-lowest font-mono text-on-surface"
+               name="filename" data-bind="data-export-filename" type="text" autocomplete="off" spellcheck="false"
+               value="${escapeHtml(modal.filename ?? '')}" ${disabled} />
+      </label>
+      ${sqlBusy ? '<p class="text-on-surface-variant" role="status">Waiting for the current database operation to finish.</p>' : ''}
+      ${modal.error ? `<div role="alert">${renderError(modal.error)}</div>` : ''}
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <button class="standard-button" data-action="close-modal" type="button" ${modal.submitting ? 'disabled' : ''}>Cancel</button>
+        <button class="signature-button ml-auto" type="submit" ${disabled}>${modal.submitting ? 'Exporting…' : dataExportLabel(table)}</button>
+      </div>
+    </form>`;
 }
 
 function getCopyColumnResult(state, modal) {
@@ -2285,8 +2310,7 @@ export function renderModal(state) {
             body: modal.kind === 'query-export' ? renderQueryExportModal(modal, exportOptions, state) : '',
         },
         'data-export': {
-            eyebrow: 'Tables // Export table data',
-            title: 'Export Table',
+            title: 'Export table',
             body: modal.kind === 'data-export' ? renderDataExportModal(modal, exportOptions, state.dataBrowser) : '',
         },
         'copy-column': {
@@ -2302,7 +2326,7 @@ export function renderModal(state) {
         return '';
     }
 
-    const closeDisabled = modal.submitting && ['transaction-switch', 'row-update-preview', 'generate-data'].includes(modal.kind);
+    const closeDisabled = modal.submitting && ['transaction-switch', 'row-update-preview', 'generate-data', 'data-export'].includes(modal.kind);
     const modalBodyClass =
         modal.kind === 'generate-data'
             ? 'app-modal-body app-modal-body--no-scroll px-6 py-6'
@@ -2316,7 +2340,7 @@ export function renderModal(state) {
               ? 'max-w-3xl'
               : modal.kind === 'generate-types' || modal.kind === 'generate-data'
                 ? 'max-w-6xl'
-                : modal.kind === 'query-export' || modal.kind === 'data-export' || modal.kind === 'backup-safety' || modal.kind === 'backup-restore-preview'
+                : modal.kind === 'query-export' || modal.kind === 'backup-safety' || modal.kind === 'backup-restore-preview'
                   ? 'max-w-4xl'
                   : 'max-w-xl'
       } border border-outline-variant/20 bg-surface-container shadow-[0_24px_80px_rgba(0,0,0,0.45)]"
@@ -2324,9 +2348,9 @@ export function renderModal(state) {
            tabindex="-1" data-modal-kind="${escapeHtml(modal.kind)}">
         <div class="shrink-0 flex items-start justify-between gap-4 border-b border-outline-variant/10 bg-surface-container-low px-6 py-5">
           <div>
-            <div class="text-[10px] font-mono uppercase tracking-[0.26em] text-primary-container/70">
+            ${config.eyebrow ? `<div class="text-[10px] font-mono uppercase tracking-[0.26em] text-primary-container/70">
               ${escapeHtml(config.eyebrow)}
-            </div>
+            </div>` : ''}
             <h2 id="app-modal-title" class="mt-2 font-body text-3xl font-black uppercase tracking-tight text-primary-container">
               ${escapeHtml(config.title)}
             </h2>
