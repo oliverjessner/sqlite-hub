@@ -511,6 +511,7 @@
 }
 
 [data-modal-kind$="-data-sheet-column"] #app-modal-title,
+[data-modal-kind="query-export"] #app-modal-title,
 [data-modal-kind="data-export"] #app-modal-title,
 [data-modal-kind="generate-data"] #app-modal-title {
     font-size: 22px;
@@ -622,7 +623,7 @@
 
 [data-form="delete-data-sheet-column"] :is(.standard-button, .delete-button),
 [data-form="rename-data-sheet-column"] :is(.standard-button, .signature-button),
-[data-form="data-export"] :is(.standard-button, .signature-button),
+[data-export-modal] :is(.standard-button, .signature-button),
 .generate-data-modal-form :is(.standard-button, .signature-button) {
     font: 600 13px/1.25 var(--font-family-body);
     height: auto;
@@ -630,6 +631,35 @@
     overflow-wrap: anywhere;
     padding-block: var(--spacing-2);
     text-transform: none;
+}
+
+/* Keep the actions in view on short screens. Tall phones have room to stack the example. */
+@media (width >= 640px) or (height < 740px) {
+    .query-export-fields {
+        grid-template-columns: minmax(0, 1fr) clamp(8.75rem, 40vw, 11rem);
+    }
+
+    [data-query-export-example] {
+        grid-column: 2;
+        grid-row: 1 / span 2;
+    }
+}
+
+@media (width < 440px) and (height < 740px) {
+    .query-export-fields .control-select,
+    [data-query-export-example] pre {
+        padding-inline: var(--spacing-1);
+    }
+
+    [data-query-export-example] pre {
+        font-size: 12px;
+    }
+}
+
+@media (width < 360px) {
+    [data-run-format] {
+        display: block;
+    }
 }
 
 .synthetic-preview-heading {
@@ -807,6 +837,7 @@
     }
 
     [data-modal-kind$="-data-sheet-column"] > div,
+    [data-modal-kind="query-export"] > div,
     [data-modal-kind="data-export"] > div,
     [data-modal-kind="generate-data"] > div {
         padding: var(--spacing-4);

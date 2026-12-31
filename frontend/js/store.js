@@ -26,7 +26,7 @@ import {
     suggestQueryChartType,
     validateQueryChartConfig,
 } from './lib/queryCharts.js';
-import { buildTextExportFilename } from './utils/exportFilenames.js';
+import { buildTextExportFilename, TEXT_EXPORT_FORMAT_LABELS } from './utils/exportFilenames.js';
 import { trackResultNumbers, trackEditedNumbers } from './utils/tableDuplicate.js';
 import { downloadTextFile } from './utils/download.js';
 import { displayedParquetPayload, displayedTextExport, hasDisplayedRows, isQueryModified } from './utils/queryExport.js';
@@ -91,13 +91,6 @@ const TYPE_GENERATION_NAMING = new Set(['preserve', 'camel', 'pascal', 'snake'])
 const TYPE_GENERATION_NULLABLE = new Set(['native', 'optional']);
 const TYPE_GENERATION_JSON_TYPES = new Set(['unknown', 'record', 'json-value']);
 const COPY_COLUMN_MODES = new Set(['column', 'column-with-header', 'first-10', 'markdown-todo']);
-const TEXT_EXPORT_FORMAT_LABELS = {
-    csv: 'CSV',
-    tsv: 'TSV',
-    md: 'Markdown',
-    json: 'JSON',
-    parquet: 'Parquet',
-};
 const MISSING_DATABASE_ERROR = {
     code: 'ACTIVE_DATABASE_REQUIRED',
     message: 'No active SQLite database selected.',
@@ -3232,6 +3225,7 @@ export function openQueryExportModal() {
     state.modal = {
         kind: 'query-export',
         source,
+        format: 'csv',
         filename: getCurrentQueryExportFilename('csv', '', source),
         error: null,
         submitting: false,
@@ -3245,8 +3239,8 @@ export function setQueryExportSource(source, filename) {
     if (!canUseQueryExportSource(source)) return;
 
     const currentName = filename ?? modal.filename;
-    modal.filename = currentName === getCurrentQueryExportFilename('csv', '', modal.source)
-        ? getCurrentQueryExportFilename('csv', '', source) : currentName;
+    modal.filename = currentName === getCurrentQueryExportFilename(modal.format, '', modal.source)
+        ? getCurrentQueryExportFilename(modal.format, '', source) : currentName;
     modal.source = source;
     modal.error = null;
     emitChange();
@@ -3274,12 +3268,14 @@ export function openDataExportModal() {
     emitChange();
 }
 
-export function updateDataExportDraft(filename, format) {
+export function updateExportDraft(filename, format) {
     const { modal } = state;
-    if (modal?.kind !== 'data-export' || modal.submitting) return;
+    if (!['data-export', 'query-export'].includes(modal?.kind) || modal.submitting) return;
     if (format && Object.hasOwn(TEXT_EXPORT_FORMAT_LABELS, format)) {
         modal.format = format;
-        modal.filename = getCurrentDataTableExportFilename(format, filename);
+        modal.filename = modal.kind === 'query-export'
+            ? getCurrentQueryExportFilename(format, filename, modal.source)
+            : getCurrentDataTableExportFilename(format, filename);
     } else {
         modal.filename = filename;
     }
@@ -3911,7 +3907,7 @@ export function openClearQueryHistoryModal() {
 }
 
 export function closeModal() {
-    if (state.modal?.submitting && ['row-update-preview', 'data-export', 'rename-data-sheet-column', 'delete-data-sheet-column'].includes(state.modal.kind)) return;
+    if (state.modal?.submitting && ['row-update-preview', 'data-export', 'query-export', 'rename-data-sheet-column', 'delete-data-sheet-column'].includes(state.modal.kind)) return;
     closeModalInternal();
 }
 
@@ -7231,10 +7227,12 @@ function beginCurrentQueryExport(format, filename) {
         return null;
     }
 
-    const exportFilename = getCurrentQueryExportFilename(format, filename || modal?.filename, source);
+    const duplicating = format === 'table';
+    const exportFilename = getCurrentQueryExportFilename(duplicating ? 'csv' : format, filename || modal?.filename, source);
     editor.exportLoading = true;
     if (modal) {
-        modal.filename = exportFilename;
+        if (!duplicating) modal.filename = exportFilename;
+        modal.duplicating = duplicating;
         modal.source = source;
         modal.submitting = true;
         modal.error = null;
@@ -7257,13 +7255,15 @@ function finishCurrentQueryExport() {
     state.editor.exportLoading = false;
     if (state.modal?.kind === 'query-export') {
         state.modal.submitting = false;
+        state.modal.duplicating = false;
     }
     emitChange();
 }
 
 export async function exportCurrentQueryFormat(format = 'csv', filename = '') {
     const normalizedFormat = String(format ?? 'csv').toLowerCase();
-    const label = TEXT_EXPORT_FORMAT_LABELS[normalizedFormat] ?? TEXT_EXPORT_FORMAT_LABELS.csv;
+    if (!Object.hasOwn(TEXT_EXPORT_FORMAT_LABELS, normalizedFormat)) return false;
+    const label = TEXT_EXPORT_FORMAT_LABELS[normalizedFormat];
     const request = beginCurrentQueryExport(normalizedFormat, filename);
     if (!request) return false;
     const { source, exportFilename, sql, result, modal } = request;
@@ -7289,7 +7289,7 @@ export async function exportCurrentQueryFormat(format = 'csv', filename = '') {
 }
 
 export async function duplicateCurrentQueryAsTable(filename = '') {
-    const request = beginCurrentQueryExport('csv', filename);
+    const request = beginCurrentQueryExport('table', filename);
     if (!request) return null;
     const { source, exportFilename, sql, result, modal } = request;
 

@@ -50,8 +50,11 @@ test("export offers a new read-only run by default only when there is no result 
   const state = await fixture();
   const initial = renderModal(state);
   assertSources(initial, "run", ["displayed"]);
-  assert.match(initial, /Export displayed rows/);
-  assert.match(initial, /Run and export all/);
+  assert.match(initial, /Displayed rows/);
+  assert.match(initial, /Run full query/);
+  assert.match(initial, /<form data-form="query-export" data-export-modal/);
+  assert.match(initial, /Run query &amp; export <span data-run-format>CSV</);
+  assert.doesNotMatch(initial, /data-export-format=|1,Acme/);
   assert.match(initial, /Notes &amp; &lt;Ideas&gt; in read-only mode without the preview limit/);
   assert.doesNotMatch(initial, /data-query-export-modified/);
 
@@ -59,10 +62,31 @@ test("export offers a new read-only run by default only when there is no result 
   const empty = renderModal(state);
   assertSources(empty, "displayed");
   assert.match(empty, /0 rows in result order/);
+  assert.match(empty, /type="submit"[^>]*>Export 0 rows</);
+  assert.doesNotMatch(empty, /data-run-format/);
   state.editor.sqlText = "";
   const cleared = renderModal(state);
   assertSources(cleared, "displayed", ["run"]);
   assert.match(cleared, /data-query-export-modified/);
+});
+
+test("the format example uses the configured CSV delimiter and never includes query data", async () => {
+  const { renderModal } = await import("../frontend/js/components/modal.js");
+  const state = await fixture();
+  const result = { sql: state.editor.sqlText, columns: ["secret"], rows: [{ secret: "private value" }] };
+  const snapshot = {
+    ...state,
+    editor: { ...state.editor, result },
+    settings: { data: { csvDelimiter: ";" } },
+  };
+  const html = renderModal(snapshot);
+  assert.match(html, /data-query-export-example aria-live="polite"/);
+  assert.match(html, /id;city\n1;Oslo/);
+  assert.doesNotMatch(html, /secret|private value/);
+  snapshot.settings.data.csvDelimiter = "<b>";
+  assert.match(renderModal(snapshot), /id&lt;b&gt;city/);
+  snapshot.modal = { ...snapshot.modal, format: "tsv" };
+  assert.match(renderModal(snapshot), /id\tcity\n1\tOslo/);
 });
 
 test("displayed export explains sorting, truncation and BLOB previews alongside modified SQL", async () => {
@@ -88,10 +112,20 @@ test("displayed export explains sorting, truncation and BLOB previews alongside 
   state.modal.source = "run";
   const rerun = renderModal(state);
   assertSources(rerun, "run");
-  const formats = buttons(rerun, "export-query-format");
-  assert.deepEqual(formats, buttons(displayed, "export-query-format"));
-  assert.deepEqual(formats.map(tag => tag.match(/data-export-format="([^"]+)"/)[1]),
-    ["csv", "tsv", "md", "json", "parquet", "table"]);
+  assert.match(displayed, /type="submit"[^>]*>Export 5,000 rows</);
+  for (const html of [displayed, rerun]) {
+    assert.match(html, /<select[^>]*name="format"[\s\S]*?<\/select>[\s\S]*?<input[^>]*name="filename"/);
+    assert.deepEqual([...html.matchAll(/<option value="([^"]+)"/g)].map(match => match[1]),
+      ["csv", "tsv", "md", "json", "parquet"]);
+    assert.equal(buttons(html, "duplicate-query-as-table").length, 1);
+    assert.equal(html.match(/type="submit"/g).length, 1);
+  }
+  for (const [format, label] of [["csv", "CSV"], ["tsv", "TSV"], ["md", "Markdown"], ["json", "JSON"], ["parquet", "Parquet"]]) {
+    state.modal.format = format;
+    const html = renderModal(state);
+    assert.ok(html.includes(`<option value="${format}" selected>`));
+    assert.ok(html.includes(`Run query &amp; export <span data-run-format>${label}</span>`));
+  }
 });
 
 test("query source controls respect busy states and stay out of Browse exports", async () => {
@@ -109,7 +143,7 @@ test("query source controls respect busy states and stay out of Browse exports",
   }
   state.modal = { kind: "data-export", filename: "notes.csv", format: "csv" };
   const browse = renderModal(state);
-  assert.doesNotMatch(browse, /data-query-export-source|set-query-export-source|data-query-export-modified/);
+  assert.doesNotMatch(browse, /data-query-export-source|set-query-export-source|data-query-export-modified|data-query-export-example/);
   assert.match(browse, /data-transaction-export-warning/);
 });
 

@@ -167,7 +167,8 @@ All app modals use the shared shell in `frontend/js/components/modal.js` through
 
 - Keep the `Query modified` indicator with the result tabs so it stays visible when the editor is collapsed.
 - Use two `standard-button panel-toggle-button` controls with `aria-pressed` for the export source. Describe the displayed row count, sort order and preview limits separately from the fresh read-only run on the active database.
-- Default to displayed rows for any result set, including one with zero rows. Otherwise select the current SQL. All formats, including Duplicate, use the same selection.
+- Default to **Displayed rows** for any result set, including one with zero rows. Otherwise select **Run full query**. Use the Browse file export form and show either the row count or the new run and format on the primary action. Keep table duplication as a separate action using the selected source.
+- Update the format example in place using synthetic rows and the configured CSV delimiter. Show an example schema for binary Parquet files. Changing the format must preserve focus and never run SQL.
 
 ## Table Designer drafts
 

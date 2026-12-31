@@ -1,5 +1,7 @@
 import { escapeHtml, formatDateTime, formatNumber, highlightSql, truncateMiddle } from '../utils/format.js';
 import { getQueryExportState } from '../utils/queryExport.js';
+import { renderTextExport } from '../lib/rowExport.mjs';
+import { TEXT_EXPORT_FORMAT_LABELS } from '../utils/exportFilenames.js';
 import {
     buildCopyColumnText,
     buildCopyColumnPreviewText,
@@ -1803,45 +1805,6 @@ export function renderDeleteApiTokenForm(modal) {
     ].join('');
 }
 
-function renderQueryExportPreview(lines = []) {
-    return lines.map(line => `<span class="block whitespace-pre">${escapeHtml(line)}</span>`).join('');
-}
-
-function getExportOptions() {
-    return [
-        { label: 'CSV', format: 'csv', icon: 'table_rows', meta: '.csv', preview: ['id,name', '1,Acme'] },
-        { label: 'TSV', format: 'tsv', icon: 'view_column', meta: '.tsv', preview: ['id\tname', '1\tAcme'] },
-        {
-            label: 'Markdown',
-            format: 'md',
-            icon: 'article',
-            meta: '.md',
-            preview: ['| id | name |', '| --- | --- |'],
-        },
-        {
-            label: 'JSON',
-            format: 'json',
-            icon: 'data_object',
-            meta: '.json',
-            preview: ['[', '  {"id":1,"name":"Acme"}', ']'],
-        },
-        {
-            label: 'Parquet',
-            format: 'parquet',
-            icon: 'dataset',
-            meta: '.parquet',
-            preview: ['columnar binary', 'typed row groups'],
-        },
-        {
-            label: 'Duplicate',
-            format: 'table',
-            icon: 'table_chart',
-            meta: 'as table',
-            preview: ['Typed SQLite values', 'NULLs preserved'],
-        },
-    ];
-}
-
 function renderTransactionExportWarning(transactionOpen) {
     if (!transactionOpen) return '';
     return `
@@ -1852,73 +1815,64 @@ function renderTransactionExportWarning(transactionOpen) {
     `;
 }
 
-function renderTextExportModal(modal, action, { transactionOpen, sqlBusy, sourceMarkup = '', sourceUnavailable = false }) {
-    const disabledAttribute = modal.submitting || sqlBusy || sourceUnavailable ? 'disabled aria-disabled="true"' : '';
+export function renderQueryExportExample(format, csvDelimiter) {
+    const schema = format === 'parquet';
+    const rows = [{ id: 1, city: 'Oslo' }, { id: 2, city: 'Vienna' }, { id: 3, city: 'Paris' }];
+    const example = schema ? 'id    INT64\ncity  UTF8' : renderTextExport({
+        columns: ['id', 'city'],
+        rows: format === 'json' ? rows.slice(0, 1) : rows,
+        format,
+        csvDelimiter,
+    });
+    return `
+      <figcaption>${schema ? 'Example schema' : 'Format example'}</figcaption>
+      <pre class="min-h-28 flex-1 whitespace-pre-wrap break-words bg-surface-container-low px-3 py-2 font-mono text-[13px] leading-4 text-on-surface-variant">${escapeHtml(example)}</pre>
+    `;
+}
+
+function renderFileExportForm(modal, { transactionOpen, sqlBusy }, { context, unavailable, submitLabel, duplicateLabel, example }) {
+    const disabled = modal.submitting || sqlBusy || unavailable ? 'disabled' : '';
+    const format = modal.format ?? 'csv';
+    const submit = modal.submitting && !modal.duplicating ? 'Exporting…' : submitLabel;
 
     return `
-    <div class="space-y-5" data-export-modal>
+    <form data-form="${escapeHtml(modal.kind)}" data-export-modal class="${duplicateLabel ? 'space-y-3 sm:space-y-5' : 'space-y-5'} text-sm">
       ${renderTransactionExportWarning(transactionOpen)}
-      ${sourceMarkup}
-      <label class="block space-y-2">
-        <span class="text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">
-          Filename
-        </span>
-        <input
-          autocomplete="off"
-          class="control-input w-full border border-outline-variant/20 bg-surface-container-lowest text-sm text-on-surface outline-none transition-colors focus:border-primary-container"
-          name="filename"
-          spellcheck="false"
-          type="text"
-          value="${escapeHtml(modal.filename ?? '')}"
-          ${disabledAttribute}
-        />
-      </label>
-      ${sqlBusy ? '<p class="text-sm text-on-surface-variant" role="status">Waiting for the current database operation to finish.</p>' : ''}
-      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3">
-        ${getExportOptions()
-            .map(
-                option => `
-              <button
-                class="group flex min-h-36 flex-col justify-between border border-outline-variant/20 bg-surface-container-low px-5 py-5 text-left text-on-surface transition-colors hover:border-primary-container/45 hover:bg-surface-container-high focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-container disabled:cursor-wait disabled:opacity-60"
-                data-action="${escapeHtml(action)}"
-                data-export-format="${escapeHtml(option.format)}"
-                type="button"
-                ${disabledAttribute}
-              >
-                <span class="flex w-full items-start justify-between gap-4">
-                  <span class="flex min-w-0 items-center gap-3">
-                    <span class="flex h-10 w-10 shrink-0 items-center justify-center border border-outline-variant/20 bg-surface-container-highest text-primary-container group-hover:border-primary-container/35">
-                      <span class="material-symbols-outlined text-xl">${escapeHtml(option.icon)}</span>
-                    </span>
-                    <span class="min-w-0">
-                      <span class="block truncate font-body text-lg font-black uppercase tracking-normal text-primary-container">
-                        ${escapeHtml(option.label)}
-                      </span>
-                      <span class="mt-1 block font-mono text-[10px] uppercase tracking-[0.18em] text-on-surface-variant/55">
-                        ${escapeHtml(option.meta)}
-                      </span>
-                    </span>
-                  </span>
-                  <span class="material-symbols-outlined mt-1 text-base text-on-surface-variant/35 group-hover:text-primary-container">
-                    arrow_forward
-                  </span>
-                </span>
-                <span class="mt-5 block w-full overflow-hidden border border-outline-variant/10 bg-surface-container-lowest px-3 py-3 font-mono text-[11px] leading-5 text-on-surface-variant/70">
-                  ${renderQueryExportPreview(option.preview)}
-                </span>
-              </button>
-            `,
-            )
-            .join('')}
+      ${context}
+      <div class="${example ? 'query-export-fields grid gap-x-2 gap-y-3 sm:gap-x-4 sm:gap-y-5' : 'space-y-5'}">
+        <label class="block min-w-0 space-y-2">
+          <span class="block">Format</span>
+          <select class="control-select w-full border border-outline-variant/20 bg-surface-container-lowest text-on-surface"
+                  name="format" data-bind="export-format" ${disabled}>
+            ${Object.entries(TEXT_EXPORT_FORMAT_LABELS).map(([value, label]) =>
+                `<option value="${value}" ${value === format ? 'selected' : ''}>${label}</option>`
+            ).join('')}
+          </select>
+        </label>
+        ${example ? `
+          <figure class="flex min-w-0 flex-col gap-2"
+                  data-query-export-example aria-live="polite" aria-atomic="true">${example}</figure>
+        ` : ''}
+        <label class="block min-w-0 space-y-2">
+          <span class="block">File name</span>
+          <input class="control-input w-full border border-outline-variant/20 bg-surface-container-lowest font-mono text-on-surface"
+                 name="filename" data-bind="export-filename" type="text" autocomplete="off" spellcheck="false"
+                 value="${escapeHtml(modal.filename ?? '')}" ${disabled} />
+        </label>
       </div>
-      ${renderError(modal.error)}
-      <div class="flex justify-start">
-        <button class="standard-button" data-action="close-modal" type="button">
-          Cancel
-        </button>
+      ${sqlBusy ? '<p class="text-on-surface-variant" role="status">Waiting for the current database operation to finish.</p>' : ''}
+      ${modal.error ? `<div role="alert">${renderError(modal.error)}</div>` : ''}
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        ${duplicateLabel ? `
+          <button class="standard-button mr-auto w-full sm:w-auto" type="button" data-action="duplicate-query-as-table"
+                  title="Opens a draft in Table Designer. SQLite types and NULLs are preserved." ${disabled}>
+            ${modal.duplicating ? 'Duplicating…' : escapeHtml(duplicateLabel)}
+          </button>
+        ` : ''}
+        <button class="standard-button" data-action="close-modal" type="button" ${modal.submitting ? 'disabled' : ''}>Cancel</button>
+        <button class="signature-button ${duplicateLabel ? 'max-sm:flex-1' : 'ml-auto'}" type="submit" aria-live="polite" ${disabled}>${submit}</button>
       </div>
-    </div>
-  `;
+    </form>`;
 }
 
 function renderQueryExportSource(source, label, description, selected, disabled) {
@@ -1954,7 +1908,7 @@ function renderQueryExportModal(modal, options, state) {
               query.truncated && `The preview is limited to ${formatNumber(query.rowLimit ?? query.count)} rows.`,
               query.hasBlobPreviews && 'In downloaded files, BLOB values are exported as previews only.',
           ].filter(Boolean).join(' ')
-        : 'No query result is available yet.';
+        : 'No results yet.';
     const runDetails = !connections.active
         ? 'Open a database to run SQL.'
         : !query.canRun
@@ -1967,54 +1921,35 @@ function renderQueryExportModal(modal, options, state) {
             <strong>Query modified.</strong> The displayed rows come from an earlier query.
           </p>
         ` : ''}
-        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          ${renderQueryExportSource('displayed', 'Export displayed rows', displayedDetails, source === 'displayed', busy || !query.hasResult)}
-          ${renderQueryExportSource('run', 'Run and export all', runDetails, source === 'run', busy || !canRun)}
+        <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-4">
+          ${renderQueryExportSource('displayed', 'Displayed rows', displayedDetails, source === 'displayed', busy || !query.hasResult)}
+          ${renderQueryExportSource('run', 'Run full query', runDetails, source === 'run', busy || !canRun)}
         </div>
       </div>
     `;
 
-    return renderTextExportModal(modal, 'export-query-format', {
-        ...options,
-        sourceMarkup,
-        sourceUnavailable: source === 'displayed' ? !query.hasResult : !canRun,
+    return renderFileExportForm(modal, options, {
+        context: sourceMarkup,
+        example: renderQueryExportExample(modal.format ?? 'csv', state.settings.data.csvDelimiter),
+        unavailable: source === 'displayed' ? !query.hasResult : !canRun,
+        submitLabel: source === 'displayed'
+            ? `Export ${formatNumber(query.count)} ${query.count === 1 ? 'row' : 'rows'}`
+            : `<span>Run query &amp; export <span data-run-format>${TEXT_EXPORT_FORMAT_LABELS[modal.format ?? 'csv']}</span></span>`,
+        duplicateLabel: source === 'displayed' ? 'Duplicate as table' : 'Run query & duplicate as table',
     });
 }
 
-function renderDataExportModal(modal, { transactionOpen, sqlBusy }, browser) {
+function renderDataExportModal(modal, options, browser) {
     const table = browser?.table;
-    const unavailable = !table || browser.tableLoading || table.name !== browser.selectedTable;
-    const disabled = modal.submitting || sqlBusy || unavailable ? 'disabled' : '';
-    const formats = getExportOptions().filter(option => option.format !== 'table');
-    return `
-    <form data-form="data-export" data-export-modal class="space-y-5 text-sm">
-      ${renderTransactionExportWarning(transactionOpen)}
-      <div class="space-y-2">
-        ${renderTableScope(table, { forExport: true })}
-        ${table ? `<p class="text-on-surface-variant">Includes ${table.filter ? 'all matching rows across all pages' : 'all rows in the table'}.</p>` : ''}
-      </div>
-      <label class="block space-y-2">
-        <span class="block">Format</span>
-        <select class="control-select w-full border border-outline-variant/20 bg-surface-container-lowest text-on-surface"
-                name="format" data-bind="data-export-format" ${disabled}>
-          ${formats.map(({ format, label }) =>
-              `<option value="${format}" ${format === modal.format ? 'selected' : ''}>${label}</option>`
-          ).join('')}
-        </select>
-      </label>
-      <label class="block space-y-2">
-        <span class="block">File name</span>
-        <input class="control-input w-full border border-outline-variant/20 bg-surface-container-lowest font-mono text-on-surface"
-               name="filename" data-bind="data-export-filename" type="text" autocomplete="off" spellcheck="false"
-               value="${escapeHtml(modal.filename ?? '')}" ${disabled} />
-      </label>
-      ${sqlBusy ? '<p class="text-on-surface-variant" role="status">Waiting for the current database operation to finish.</p>' : ''}
-      ${modal.error ? `<div role="alert">${renderError(modal.error)}</div>` : ''}
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <button class="standard-button" data-action="close-modal" type="button" ${modal.submitting ? 'disabled' : ''}>Cancel</button>
-        <button class="signature-button ml-auto" type="submit" ${disabled}>${modal.submitting ? 'Exporting…' : dataExportLabel(table)}</button>
-      </div>
-    </form>`;
+    return renderFileExportForm(modal, options, {
+        unavailable: !table || browser.tableLoading || table.name !== browser.selectedTable,
+        submitLabel: dataExportLabel(table),
+        context: `
+          <div class="space-y-2">
+            ${renderTableScope(table, { forExport: true })}
+            ${table ? `<p class="text-on-surface-variant">Includes ${table.filter ? 'all matching rows across all pages' : 'all rows in the table'}.</p>` : ''}
+          </div>`,
+    });
 }
 
 function getCopyColumnResult(state, modal) {
@@ -2324,8 +2259,7 @@ export function renderModal(state) {
             body: renderDeleteApiTokenForm(modal),
         },
         'query-export': {
-            eyebrow: 'SQL Editor // Export query result',
-            title: 'Export Query',
+            title: 'Export query result',
             body: modal.kind === 'query-export' ? renderQueryExportModal(modal, exportOptions, state) : '',
         },
         'data-export': {
@@ -2349,7 +2283,7 @@ export function renderModal(state) {
         ? ` <span class="sheet-column-title"><code>${config.identifier.map(escapeHtml).join('.<wbr>')}</code>${config.question ? '?' : ''}</span>`
         : '';
     const closeDisabled = modal.submitting && [
-        'transaction-switch', 'row-update-preview', 'generate-data', 'data-export', 'rename-data-sheet-column', 'delete-data-sheet-column',
+        'transaction-switch', 'row-update-preview', 'generate-data', 'data-export', 'query-export', 'rename-data-sheet-column', 'delete-data-sheet-column',
     ].includes(modal.kind);
     const modalBodyClass =
         modal.kind === 'generate-data'
@@ -2364,7 +2298,7 @@ export function renderModal(state) {
               ? 'max-w-3xl'
               : modal.kind === 'generate-types' || modal.kind === 'generate-data'
                 ? 'max-w-6xl'
-                : modal.kind === 'query-export' || modal.kind === 'backup-safety' || modal.kind === 'backup-restore-preview'
+                : modal.kind === 'backup-safety' || modal.kind === 'backup-restore-preview'
                   ? 'max-w-4xl'
                   : 'max-w-xl'
       } border border-outline-variant/20 bg-surface-container shadow-[0_24px_80px_rgba(0,0,0,0.45)]"

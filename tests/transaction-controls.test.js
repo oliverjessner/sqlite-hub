@@ -68,7 +68,7 @@ for (const scope of ["query", "data"]) {
     state.editor.sqlText = "SELECT 1";
     state.modal = { kind: `${scope}-export`, filename: "notes" };
     function assertExportControls(html, disabled) {
-      if (scope === "query") return assertControls(html, "export-query-format", disabled);
+      if (scope === "query") assertControls(html, "duplicate-query-as-table", disabled);
       const controls = html.match(/<(?:select|input|button)\b[^>]*(?:name="format"|name="filename"|type="submit")[^>]*>/g) ?? [];
       assert.equal(controls.length, 3);
       for (const tag of controls) assert.equal(/\sdisabled[\s>]/.test(tag), disabled, tag);

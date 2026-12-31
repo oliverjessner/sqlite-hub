@@ -167,18 +167,18 @@ Use **+** beside the SQL tabs or **Editor → New tab** to start a blank query. 
 
 Use **×** to close a SQL tab. Closing the last tab leaves an empty editor. **Editor → Reopen closed tab** restores the last nonempty draft you closed. This option is available until you reload the page or switch databases.
 
-For results over 100 rows, the grid renders a window of rows as you scroll. Use ↑, ↓, Home and End to move between rows. Enter opens an editable row and Escape returns to it. Sorting, column actions and **Export displayed rows** use the entire loaded result. The browser’s Find command can only search rows currently in the page.
+For results over 100 rows, the grid renders a window of rows as you scroll. Use ↑, ↓, Home and End to move between rows. Enter opens an editable row and Escape returns to it. Sorting, column actions and exports from **Displayed rows** use the entire loaded result. The browser’s Find command can only search rows currently in the page.
 
 You can navigate to another view while a query runs. Leaving the editor does not cancel the query. The server runs SQL, chart queries, and exports in submission order on a background worker. The editor keeps its transaction and temporary tables across runs until you switch or close the database. The data browser uses a separate connection and sees committed changes.
 
 While **Transaction open** is visible, use **COMMIT** to save changes or **ROLLBACK** to discard them. Both actions keep the SQL draft. Switching databases asks you to commit, roll back, or cancel the switch and keep working. If the commit fails, SQLite Hub stays on the current database.
 
-**Query modified** means the SQL draft differs from the query that produced the grid. Choose the source before choosing an export format or duplicating the result as a table.
+In **Export**, choose a source, format and file name. Changing the format updates the file extension and shows sample data or an example schema for Parquet. The example uses no query data and runs no SQL. **Query modified** means the SQL draft differs from the query that produced the grid.
 
-- **Export displayed rows** is selected when a result is available. It keeps the grid order, the 5,000-row preview limit and any BLOB previews, even if the draft or database has changed. CSV, TSV, Markdown and JSON are generated in the browser. For Parquet, only the displayed columns and values go to the local server, subject to the 10 MiB JSON request limit.
-- **Run and export all** runs the current read-only SQL again on the active database. It exports the complete result, including full BLOBs, in query order. It can pick up later changes and is selected by default if there is no grid result.
+- **Displayed rows** is selected whenever a result set is available, even with zero rows. The export button shows the row count. Exporting keeps the grid order, the 5,000-row preview limit and any BLOB previews without running SQL again. CSV, TSV, Markdown and JSON are generated in the browser. For Parquet, only the displayed columns and values go to the local server, subject to the 10 MiB JSON request limit.
+- **Run full query** is selected when there is no grid result. Confirm with **Run query & export CSV** or the corresponding button for your format. SQLite Hub runs the current SQL in read-only mode on the active database and exports all results, including full BLOBs, in query order. This can pick up later changes.
 
-Displayed rows may contain uncommitted changes. **Run and export all** and Browse exports use the editor connection and can also include uncommitted changes, even when Browse displays only committed rows. Both export dialogs warn you while a transaction is open. Rolling back later cannot remove changes from a downloaded file.
+Displayed rows may contain uncommitted changes. **Run full query** and Browse exports use the editor connection and can also include uncommitted changes, even when Browse displays only committed rows. Both export dialogs warn you while a transaction is open. Rolling back later cannot remove changes from a downloaded file.
 
 [![SQLite Hub query export](./frontend/assets/mockups/sql_editor_3_query_export_modal.webp)](./frontend/assets/mockups/sql_editor_3_query_export_modal.webp)
 
@@ -244,9 +244,9 @@ Create bar, line, pie/donut, and scatter charts from chartable `SELECT` query-hi
 
 Create and edit SQLite tables from the UI. The Table Designer includes a searchable table list, validation and migration warnings, and controls for column names, SQLite types, `NOT NULL`, `UNIQUE`, primary keys, SQL defaults, foreign-key tables/columns, and check constraints. Existing composite unique constraints are surfaced as schema metadata.
 
-Use **Duplicate** in SQL Editor for the chosen query result or **Duplicate table…** in Browse for all rows matching the current filter. The draft preserves SQLite values and their order, including `NULL`, empty strings, whitespace and numeric-looking text. Mixed columns use BLOB affinity so SQLite can store different types in the same column. The draft copies values and column names. It does not recreate source indexes, keys or constraints.
+In SQL Editor, open **Export** and choose **Duplicate as table** for the displayed result or **Run query & duplicate as table** for a fresh read. In Browse, **Duplicate table…** uses all rows matching the current filter. The draft preserves SQLite values and their order, including `NULL`, empty strings, whitespace and numeric-looking text. Mixed columns use BLOB affinity so SQLite can store different types in the same column. The draft copies values and column names. It does not recreate source indexes, keys or constraints.
 
-Compare the source and target row counts before saving. Turn off **Fill** to create an empty table. If a displayed BLOB is incomplete, choose **Run and export all** for a fresh read of the full value. The original data stays untouched. Saving a draft is subject to the 10 MiB JSON request limit.
+Compare the source and target row counts before saving. Turn off **Fill** to create an empty table. If a displayed BLOB is incomplete, choose **Run full query** for a fresh read of the full value. The original data stays untouched. Saving a draft is subject to the 10 MiB JSON request limit.
 
 CSV, TSV, and JSON file imports use separate type inference and can also fill a new table. Every change produces a copyable live SQL preview that can be hidden or shown before the schema operation is applied.
 

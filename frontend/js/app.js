@@ -5,7 +5,7 @@ import { setupMobileNavigation } from './components/mobileNavigation.js';
 import { downloadTextFile } from './utils/download.js';
 import { connectionInitials } from './components/connectionAvatar.js';
 import { cardPrimaryForClick, positionCardMenu } from './components/connectionCard.js';
-import { getColumnRenameFeedback, getGenerateDataStatus, renderModal } from './components/modal.js';
+import { getColumnRenameFeedback, getGenerateDataStatus, renderModal, renderQueryExportExample } from './components/modal.js';
 import { createModalFocus, wrapModalTab } from './components/modalFocus.js';
 import { closeMenusOutside, dismissMenuOnEscape } from './components/menuDismissal.js';
 import { protectDraftOnEscape } from './components/draftEscape.js';
@@ -82,7 +82,7 @@ import {
     previewRestoreBackup,
     openDeleteQueryChartModal,
     openDataExportModal,
-    updateDataExportDraft,
+    updateExportDraft,
     openGenerateDataModal,
     openQueryExportModal,
     openEditConnectionModal,
@@ -2930,23 +2930,11 @@ async function handleAction(actionNode) {
         case 'set-query-export-source':
             setQueryExportSource(actionNode.dataset.source, getExportFilenameFromAction(actionNode));
             return;
-        case 'export-query-format': {
-            const format = actionNode.dataset.exportFormat;
-            const filename = getExportFilenameFromAction(actionNode);
-
-            if (format === 'table') {
-                const imported = await duplicateCurrentQueryAsTable(filename);
-
-                if (imported) {
-                    router.navigate('/table-designer/new');
-                }
-
-                return;
+        case 'duplicate-query-as-table':
+            if (await duplicateCurrentQueryAsTable(getExportFilenameFromAction(actionNode))) {
+                router.navigate('/table-designer/new');
             }
-
-            await exportCurrentQueryFormat(format, filename);
             return;
-        }
         case 'open-data-export-modal':
             openDataExportModal();
             return;
@@ -3395,6 +3383,15 @@ function handleModalKeydown(event, dialog) {
         if (!protectDraftOnEscape(dialog)) closeModal();
     } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
         event.preventDefault();
+    } else if (event.key === 'Enter' && dialog.dataset.modalKind === 'query-export') {
+        // Some browsers submit the form on Enter even when the format selector has focus.
+        if (event.repeat || target instanceof HTMLSelectElement) {
+            event.preventDefault();
+        } else if (target instanceof HTMLInputElement && target.dataset.bind === 'export-filename' &&
+            dialog.querySelector('[data-source="run"][aria-pressed="true"]')) {
+            event.preventDefault();
+            target.form.querySelector('button[type="submit"]').focus();
+        }
     } else if (event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey &&
         target instanceof HTMLInputElement && target.dataset.bind === 'edit-connection-tag-query') {
         event.preventDefault();
@@ -3599,8 +3596,8 @@ document.addEventListener('input', event => {
         input.form.querySelector('button[type="submit"]').disabled = feedback.disabled;
         return;
     }
-    if (event.target?.matches?.('[data-bind="data-export-filename"]')) {
-        updateDataExportDraft(event.target.value);
+    if (event.target?.matches?.('[data-bind="export-filename"]')) {
+        updateExportDraft(event.target.value);
         return;
     }
     if (event.target?.matches?.('[data-bind="data-sheet-value"]')) {
@@ -3796,9 +3793,15 @@ document.addEventListener('change', event => {
         return;
     }
 
-    if (bindNode.dataset.bind === 'data-export-format') {
+    if (bindNode.dataset.bind === 'export-format') {
         const { filename } = bindNode.form.elements;
-        filename.value = updateDataExportDraft(filename.value, bindNode.value) ?? filename.value;
+        filename.value = updateExportDraft(filename.value, bindNode.value) ?? filename.value;
+        const label = bindNode.form.querySelector('[data-run-format]');
+        if (label) label.textContent = bindNode.selectedOptions[0].textContent;
+        const example = bindNode.form.querySelector('[data-query-export-example]');
+        if (example) {
+            replaceChildrenFromRenderedMarkup(example, renderQueryExportExample(bindNode.value, getState().settings.data.csvDelimiter));
+        }
         return;
     }
 
@@ -4078,6 +4081,9 @@ document.addEventListener('submit', async event => {
             if (await submitRowUpdatePreviewConfirmation()) {
                 shellRefs.view.querySelector('[data-action="show-new-sheet-row"]')?.focus({ preventScroll: true });
             }
+            return;
+        case 'query-export':
+            await exportCurrentQueryFormat(formData.get('format'), formData.get('filename'));
             return;
         case 'data-export':
             await exportCurrentDataTableFormat(formData.get('format'), formData.get('filename'));

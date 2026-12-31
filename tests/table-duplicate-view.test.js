@@ -84,7 +84,10 @@ test("SQL keeps typed duplication while Browse offers Duplicate table only outsi
   state.editor.sqlText = "SELECT 1";
   state.modal = { kind: "query-export", filename: "copy" };
   const sql = renderModal(state);
-  assert.match(sql, /data-export-format="table"[\s\S]*Typed SQLite values[\s\S]*NULLs preserved/);
+  assert.match(sql, /type="button" data-action="duplicate-query-as-table"[\s\S]*SQLite types and NULLs are preserved[\s\S]*Run query &amp; duplicate as table/);
+  assert.doesNotMatch(sql, /<option value="table"/);
+  state.editor.result = { columns: ["n"], rows: [{ n: 1 }], sql: state.editor.sqlText };
+  assert.match(renderModal(state), /data-action="duplicate-query-as-table"[^>]*>\s*Duplicate as table\s*<\/button>/);
   assert.doesNotMatch(sql, /columns inferred|rows prefilled/);
 
   state.route = { name: "data", path: "/browse/notes", params: { mode: "browse" } };

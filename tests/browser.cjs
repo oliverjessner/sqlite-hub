@@ -375,9 +375,7 @@ async function checkExportSource(page, selected) {
 }
 
 async function downloadCsv(page, source = "query") {
-  const action = source === "data"
-    ? '[data-export-modal] button[type="submit"]'
-    : '[data-action="export-query-format"][data-export-format="csv"]';
+  const action = `[data-form="${source}-export"] button[type="submit"]`;
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     page.locator(action).click(),
@@ -1388,16 +1386,38 @@ test("query export keeps displayed rows separate from a modified single-line SQL
   await openExport.click();
   await checkExportSource(page, "displayed");
   await page.locator("[data-query-export-modified]").waitFor();
+  const form = page.locator('[data-form="query-export"]');
+  const submit = form.locator('button[type="submit"]');
+  assert.equal((await submit.textContent()).trim(), "Export 1 row");
   assert.equal(await downloadCsv(page), "wert\n1");
   assert.deepEqual(posts, []);
 
   await openExport.click();
-  const filename = page.locator('[data-export-modal] input[name="filename"]');
+  const filename = form.locator('input[name="filename"]');
+  const format = form.locator('select[name="format"]');
+  assert.deepEqual(await format.locator("option").evaluateAll(options => options.map(o => o.value)),
+    ["csv", "tsv", "md", "json", "parquet"]);
   await filename.fill("custom.csv");
+  await format.selectOption("json");
+  const example = form.locator("[data-query-export-example] pre");
+  assert.deepEqual(JSON.parse(await example.textContent()), [{ id: 1, city: "Oslo" }]);
+  assert.equal(await filename.inputValue(), "custom.json");
   await page.locator('[data-action="set-query-export-source"][data-source="run"]').click();
   await checkExportSource(page, "run");
   await page.locator('[data-action="set-query-export-source"][data-source="run"]:focus').waitFor();
+  assert.equal(await format.inputValue(), "json");
+  assert.deepEqual(JSON.parse(await example.textContent()), [{ id: 1, city: "Oslo" }]);
+  assert.equal(await filename.inputValue(), "custom.json");
+  assert.equal((await submit.textContent()).trim(), "Run query & export JSON");
+  await format.selectOption("csv");
   assert.equal(await filename.inputValue(), "custom.csv");
+  assert.equal((await submit.textContent()).trim(), "Run query & export CSV");
+  await filename.focus();
+  await page.keyboard.down("Enter");
+  assert.ok(await submit.evaluate(button => button.matches(":focus")));
+  await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  assert.deepEqual(posts, []);
   assert.equal(await downloadDraftCsv(page, draft), "wert\n2");
   assert.deepEqual(posts, ["/api/export/query.csv"]);
 
@@ -1419,6 +1439,43 @@ test("displayed query CSV follows the visible sort order without re-running unch
   await checkExportSource(page, "displayed");
   assert.equal(await downloadCsv(page), "wert\n1\n2");
   assert.deepEqual(posts, []);
+});
+
+test("query export distinguishes a limited preview from a single full run even on repeated submit", async t => {
+  const sql = `WITH RECURSIVE seq(n) AS (
+    VALUES (1) UNION ALL SELECT n + 1 FROM seq WHERE n < 5001
+  ) SELECT n FROM seq ORDER BY n`;
+  const { page, posts } = await openQueryResults(t, sql);
+  const open = page.locator('[data-action="open-query-export-modal"]');
+  const form = page.locator('[data-form="query-export"]');
+  await open.click();
+  await checkExportSource(page, "displayed");
+  assert.match(await form.innerText(), /preview.*5,000/i);
+  assert.equal((await form.locator('button[type="submit"]').textContent()).trim(), "Export 5,000 rows");
+  const preview = (await downloadCsv(page)).split("\n");
+  assert.equal(preview.length, 5001);
+  assert.equal(preview.at(-1), "5000");
+  assert.deepEqual(posts, []);
+
+  await open.click();
+  await form.locator('[data-source="run"]').click();
+  await form.locator('select[name="format"]').selectOption("json");
+  await form.locator('input[name="filename"]').fill("complete.json");
+  assert.deepEqual(posts, []);
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    form.evaluate(node => {
+      node.requestSubmit();
+      // Submitting may have replaced the form with its busy state.
+      document.querySelector('[data-form="query-export"]').requestSubmit();
+    }),
+  ]);
+  await form.waitFor({ state: "detached" });
+  assert.equal(download.suggestedFilename(), "complete.json");
+  const rows = JSON.parse(fs.readFileSync(await download.path(), "utf8"));
+  assert.equal(rows.length, 5001);
+  assert.equal(rows.at(-1).n, 5001);
+  assert.deepEqual(posts, ["/api/export/query.json"]);
 });
 
 async function scrollSqlResults(page, fraction) {
@@ -2150,7 +2207,72 @@ test("query export defaults to running the draft when there is no result set", a
   await editor.fill(draft);
   await page.locator('[data-action="open-query-export-modal"]').click();
   await checkExportSource(page, "run");
+  const form = page.locator('[data-form="query-export"]');
+  assert.ok(await form.locator('[data-source="displayed"]').isDisabled());
+  assert.match(await form.innerText(), /read-only/i);
+  assert.equal((await form.locator('button[type="submit"]').textContent()).trim(), "Run query & export CSV");
   assert.equal(await downloadDraftCsv(page, draft), "wert\n3");
+});
+
+test("query export updates format examples without running SQL or moving focus at phone width", async t => {
+  const { page, editor } = await openEditor(t, {
+    beforeOpen: page => page.setViewportSize({ width: 320, height: 640 }),
+  });
+  const posts = [];
+  page.on("request", r => {
+    if (r.method() === "POST") posts.push(new URL(r.url()).pathname);
+  });
+  await editor.fill("SELECT 1");
+  const open = page.locator('[data-action="open-query-export-modal"]');
+  await open.click();
+  const dialog = page.getByRole("dialog", { name: "Export query result" });
+  await dialog.locator('[data-source="run"]:focus').waitFor();
+  const format = dialog.getByLabel("Format");
+  const preview = dialog.locator("[data-query-export-example]");
+  const sample = preview.locator("pre");
+  assert.match(await sample.textContent(), /^id,city\n1,Oslo/);
+  await format.press("t");
+  assert.match(await sample.textContent(), /^id\tcity\n1\tOslo/);
+  await format.press("Enter");
+  assert.ok(await format.evaluate(node => node.matches(":focus")));
+  assert.deepEqual(posts, []);
+  for (const [value, pattern] of [
+    ["md", /^\| id \| city \|\n\| --- \| --- \|\n\| 1 \| Oslo \|/],
+    ["json", /"city": "Oslo"/],
+    ["parquet", /id\s+INT64\ncity\s+UTF8/],
+    ["csv", /^id,city\n1,Oslo/],
+  ]) {
+    await format.selectOption(value);
+    assert.match(await sample.textContent(), pattern);
+    assert.equal(await preview.locator("figcaption").innerText(), value === "parquet" ? "Example schema" : "Format example");
+    assert.ok(await format.evaluate(node => node.matches(":focus")));
+    assert.ok(await sample.evaluate(node => node.scrollWidth <= node.clientWidth));
+    assert.ok(await dialog.locator(".app-modal-body").evaluate(node => node.scrollWidth <= node.clientWidth));
+  }
+  const filename = dialog.getByLabel("File name");
+  await filename.press("Escape");
+  assert.equal(await filename.inputValue(), "");
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  assert.ok(await open.evaluate(button => button.matches(":focus")));
+  assert.deepEqual(posts, []);
+});
+
+test("query export rejects a write with RETURNING without changing data or downloading", async t => {
+  const { page, editor, sample } = await openEditor(t);
+  const downloads = [];
+  page.on("download", download => downloads.push(download.suggestedFilename()));
+  await editor.fill("INSERT INTO notes(title) VALUES ('blocked') RETURNING id");
+  await page.locator('[data-action="open-query-export-modal"]').click();
+  const form = page.locator('[data-form="query-export"]');
+  const [response] = await Promise.all([
+    page.waitForResponse("**/api/export/query.csv"),
+    form.locator('button[type="submit"]').click(),
+  ]);
+  assert.equal(response.status(), 400);
+  await form.getByRole("alert").filter({ hasText: /read-only/i }).waitFor();
+  assert.deepEqual(committedTitles(sample), []);
+  assert.deepEqual(downloads, []);
 });
 
 for (const source of ["displayed", "run"]) {
@@ -2168,7 +2290,7 @@ for (const source of ["displayed", "run"]) {
     const expectedPosts = source === "run" ? ["/api/export/query.duplicate"] : [];
     await Promise.all([
       ...expectedPosts.map(pathname => waitForSuccessfulPost(page, pathname)),
-      page.locator('[data-action="export-query-format"][data-export-format="table"]').click(),
+      page.locator('[data-action="duplicate-query-as-table"]').click(),
     ]);
     await page.waitForURL("**/#/table-designer/new");
     const counts = page.locator("[data-duplicate-counts]");

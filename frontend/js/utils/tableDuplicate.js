@@ -34,7 +34,7 @@ function typedCell(value) {
     if (typeof data === "string" && atob(data).length === value.sizeBytes) {
       return { __type: "blob", encoding: "base64", data, sizeBytes: value.sizeBytes };
     }
-    throw new Error("The grid contains a partial BLOB. Choose Run and export all to duplicate the full value.");
+    throw new Error("The grid contains a partial BLOB. Choose Run full query to duplicate the full value.");
   }
   throw new Error("A result value cannot be copied losslessly. Check the source query.");
 }
