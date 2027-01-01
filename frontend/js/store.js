@@ -2,7 +2,7 @@ import { getDataCellReadonlyReason, getDataColumnLock, getAdjacentDataCell, isNu
 import { SHEET_BATCH_SIZE, SHEET_CACHE_SIZE, mergeSheetPage, sheetColumnActions, sheetPageStart, sheetRow, sheetRowActions } from './utils/sheetRows.js';
 import * as api from './api.js';
 import { dataConnectionMismatch, dataTablePath } from './router.js';
-import { formatCellValue, formatVersionCheck, inferStatusTone, truncateMiddle } from './utils/format.js';
+import { formatCellValue, formatDateTime, formatVersionCheck, inferStatusTone, truncateMiddle } from './utils/format.js';
 import { extractFileName } from './utils/filePathPreview.js';
 import {
     addTableDesignerColumn,
@@ -4414,14 +4414,18 @@ export async function createActiveConnectionBackup() {
 }
 
 export function openCreateBackupModal(defaults = {}) {
-    if (!state.connections.active) {
+    const active = state.connections.active;
+    if (!active) {
         pushToast('No active SQLite database selected for backup.', 'alert');
         return;
     }
 
+    // Connections opens the same form with its own defaults.
+    const fromBackups = state.route.name === 'backups';
     state.modal = {
         kind: 'create-backup',
-        name: defaults.name ?? '',
+        backupDatabase: fromBackups ? active.label || extractFileName(active.path) || 'Current database' : null,
+        name: defaults.name ?? (fromBackups ? `Manual backup · ${formatDateTime(new Date())}` : ''),
         notes: defaults.notes ?? '',
         backupType: defaults.type ?? 'manual',
         error: null,
@@ -4435,6 +4439,10 @@ export async function submitCreateBackupConfirmation({ name = '', notes = '', ty
         return null;
     }
 
+    if (state.modal.backupDatabase) {
+        state.modal.name = name;
+        state.modal.notes = notes;
+    }
     startModalSubmission();
     state.connections.backupLoading = true;
     state.backups.operationLoading = true;

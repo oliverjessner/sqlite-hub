@@ -510,6 +510,7 @@
     scrollbar-gutter: stable;
 }
 
+[data-modal-kind="create-backup"]:has(.sheet-column-title) #app-modal-title,
 [data-restore-confirmation] #app-modal-title,
 [data-modal-kind$="-data-sheet-column"] #app-modal-title,
 [data-modal-kind="clear-query-history"] #app-modal-title,
@@ -536,11 +537,13 @@
     overflow-wrap: anywhere;
 }
 
+[data-modal-kind="create-backup"]:has(.sheet-column-title),
 [data-restore-confirmation],
 [data-modal-kind$="-data-sheet-column"] {
     overflow-y: auto;
 }
 
+[data-modal-kind="create-backup"]:has(.sheet-column-title) .app-modal-body,
 [data-restore-confirmation] .app-modal-body,
 [data-modal-kind$="-data-sheet-column"] .app-modal-body {
     flex-shrink: 0;
@@ -551,6 +554,7 @@
     align-items: center;
 }
 
+[data-modal-kind="create-backup"]:has(.sheet-column-title) .control-icon-button,
 [data-restore-confirmation] .control-icon-button,
 [data-modal-kind$="-data-sheet-column"] .control-icon-button {
     flex-shrink: 0;
@@ -571,6 +575,27 @@
     font: 600 0.9em/1.3 var(--font-family-mono);
     letter-spacing: 0;
     white-space: pre-wrap;
+}
+
+[data-modal-kind="create-backup"] .sheet-column-title {
+    color: var(--color-on-surface-variant);
+    display: block;
+    font-size: 1rem;
+    margin-top: var(--spacing-1);
+    overflow-wrap: anywhere;
+}
+
+[data-modal-kind="create-backup"]:has(.sheet-column-title) label > span {
+    color: var(--color-on-surface-variant);
+    display: block;
+    font: 500 0.875rem/1.4 var(--font-family-body);
+    letter-spacing: normal;
+    text-transform: none;
+}
+
+[data-modal-kind="create-backup"]:has(.sheet-column-title) textarea {
+    min-height: 4rem;
+    padding-block: var(--spacing-2);
 }
 
 [data-form="delete-data-sheet-column"] {

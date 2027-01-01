@@ -507,15 +507,15 @@ function renderCreateBackupForm(modal) {
       ${renderField({
           label: 'Name',
           name: 'name',
-          placeholder: 'Manual backup',
+          placeholder: modal.backupDatabase ? '' : 'Manual backup',
           value: modal.name ?? '',
       })}
       <label class="block space-y-2">
-        <span class="text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">Notes</span>
+        <span class="text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">${modal.backupDatabase ? 'Notes (optional)' : 'Notes'}</span>
         <textarea
           class="control-input min-h-28 w-full resize-y border border-outline-variant/20 bg-surface-container-lowest px-3 py-3 text-sm text-on-surface outline-none transition-colors focus:border-primary-container"
           name="notes"
-          placeholder="Optional backup notes"
+          ${modal.backupDatabase ? '' : 'placeholder="Optional backup notes"'}
         >${escapeHtml(modal.notes ?? '')}</textarea>
       </label>
       <input name="type" type="hidden" value="${escapeHtml(modal.backupType ?? 'manual')}" />
@@ -2196,8 +2196,9 @@ export function renderModal(state) {
             body: renderImportSqlForm(modal, state),
         },
         'create-backup': {
-            eyebrow: 'Backups // Managed SQLite snapshot',
-            title: 'Create Backup',
+            eyebrow: modal.backupDatabase ? '' : 'Backups // Managed SQLite snapshot',
+            title: modal.backupDatabase ? 'Create backup' : 'Create Backup',
+            identifier: modal.backupDatabase ? [modal.backupDatabase] : null,
             body: renderCreateBackupForm(modal),
         },
         'delete-backup': {

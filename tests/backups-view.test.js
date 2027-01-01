@@ -89,6 +89,39 @@ test("backup summaries show direction, skipped tables and unsigned zeros in both
   assert.match(reverse, /Restoring will replace those tables too\./);
 });
 
+test("the Backups dialog names the active database and keeps edits on failure without changing Connections", async t => {
+  const store = await import("../frontend/js/store.js?manual-backup");
+  const { renderModal } = await import("../frontend/js/components/modal.js");
+  const active = { id: "local", label: "Ledger & <June>", path: "/tmp/ledger.db" };
+  t.mock.method(globalThis, "fetch", async (url, { method }) => {
+    if (url === "/api/backups" && method === "POST") {
+      return Response.json({ success: false, message: "Backup failed" }, { status: 500 });
+    }
+    return Response.json({ success: true, data: url === "/api/connections/active" ? active : [] });
+  });
+
+  await store.setRoute({ name: "connections", path: "/connections", params: {} });
+  await store.createActiveConnectionBackup();
+  const connections = renderModal(store.getState());
+  assert.match(connections, /Managed SQLite snapshot/);
+  assert.match(connections, /placeholder="Manual backup"[^>]*value=""/);
+  assert.match(connections, /placeholder="Optional backup notes"/);
+  store.closeModal();
+
+  await store.setRoute({ name: "backups", path: "/backups", params: {} });
+  store.openCreateBackupModal({ name: "Before migration" });
+  const html = renderModal(store.getState());
+  assert.match(html, /<code>Ledger &amp; &lt;June&gt;<\/code>/);
+  assert.match(html, /value="Before migration"/);
+  assert.doesNotMatch(html, /Managed SQLite snapshot|Optional backup notes/);
+
+  await store.submitCreateBackupConfirmation({ name: "Revised", notes: "One & two" });
+  const failed = renderModal(store.getState());
+  assert.match(failed, /Backup failed/);
+  assert.match(failed, /value="Revised"/);
+  assert.match(failed, /One &amp; two<\/textarea>/);
+});
+
 test("backup manager renders empty state and create action", async () => {
   const { renderBackupsView } = await loadModule();
   const rendered = renderBackupsView(createState()).main;

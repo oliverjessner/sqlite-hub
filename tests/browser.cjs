@@ -199,6 +199,51 @@ test("Logs keep active filters visible and group repeated errors locally across 
   assert.equal(await summary.isVisible(), false);
 });
 
+test("backup creation suggests an editable local timestamp and only saves on confirmation", async t => {
+  const { page, url, sample, services } = await createBrowserSession(t, { sampleFile: "CustomerLedger.db" });
+  const writes = [];
+  page.on("request", request => {
+    if (request.method() === "POST" && request.url() === url + "/api/backups") writes.push(request.postDataJSON());
+  });
+  await page.goto(url + "/#/backups");
+  await page.getByText("No backups yet", { exact: true }).waitFor();
+  const trigger = page.locator('[data-action="open-create-backup-modal"]').first();
+  const dialog = page.locator('[data-modal-kind="create-backup"]');
+  const name = dialog.getByLabel("Name", { exact: true });
+  const notes = dialog.getByLabel("Notes (optional)", { exact: true });
+  const time = await page.evaluate(() => new Date(2027, 0, 1, 17, 45).getTime());
+  for (const [index, action] of ["Escape", "Cancel", "Create backup"].entries()) {
+    await page.clock.setFixedTime(time + index * 60_000);
+    await trigger.click();
+    await dialog.waitFor();
+    assert.ok((await dialog.innerText()).includes(sample.label));
+    assert.doesNotMatch(await dialog.textContent(), /Managed SQLite snapshot/);
+    assert.ok(await name.evaluate(input => document.activeElement === input));
+    assert.equal(await name.inputValue(), `Manual backup · 1 Jan 2027, 17:${45 + index}`);
+    assert.equal(await notes.inputValue(), "");
+    assert.equal(await notes.getAttribute("placeholder"), null);
+    await name.fill("Before invoice import");
+    assert.deepEqual(writes, []);
+    assert.equal(services.backupService.listBackups().length, 0);
+    if (action === "Escape") {
+      await page.keyboard.press("Escape");
+      assert.equal(await name.inputValue(), "");
+      assert.deepEqual(writes, []);
+      await page.keyboard.press("Escape");
+    } else {
+      await dialog.getByRole("button", { name: action }).click();
+    }
+    await dialog.waitFor({ state: "hidden" });
+    if (action !== "Create backup") assert.ok(await trigger.evaluate(button => button === document.activeElement));
+  }
+  assert.equal(writes.length, 1);
+  const backups = services.backupService.listBackups();
+  assert.equal(backups.length, 1);
+  assert.equal(backups[0].name, "Before invoice import");
+  assert.equal(backups[0].notes, null);
+  assert.equal(backups[0].status, "verified");
+});
+
 test("backup comparison cancels a locked reader, restores focus and can be reopened", async t => {
   const { page, url, connectionManager, services, sample } = await createBrowserSession(t);
   const db = connectionManager.getActiveDatabase();
