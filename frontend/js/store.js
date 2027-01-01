@@ -3021,8 +3021,9 @@ function closeModalInternal() {
     }
     if (state.modal?.kind === 'backup-restore-preview') {
         const { backupId, connectionId } = state.modal;
+        const unavailable = state.backups.diff.error?.unavailable;
         resetBackupDiff();
-        if (state.route.name === 'backups' && state.connections.active?.id === connectionId) {
+        if (!unavailable && state.route.name === 'backups' && state.connections.active?.id === connectionId) {
             openRestoreBackupModal(backupId, { fromPreview: true });
         } else {
             emitChange();
@@ -4580,14 +4581,68 @@ export function previewRestoreBackup() {
     return loadBackupDiff(modal.backupId, true);
 }
 
-async function loadBackupDiff(backupId, preview) {
+export function reloadBackupDiff() {
+    const diff = state.backups.diff;
+    const preview = state.modal?.kind === 'backup-restore-preview';
+    if (state.route.name !== 'backups' || (!preview && !diff.visible) || !diff.error?.canReload ||
+        state.backups.operationLoading || state.backups.loading) return;
+    return loadBackupDiff(diff.backupId, preview, { reload: true });
+}
+
+function unavailableBackup(code = 'NOT_FOUND', message = 'This backup is no longer available for comparison. Choose another backup.') {
+    return { code, message, unavailable: true };
+}
+
+// A saved connection can point at a different file even when its ID hasn't changed.
+// Refresh only this comparison's inputs, under the same abort guard as its reader.
+async function refreshBackupDiffTarget(controller, active, backup, preview) {
+    const { signal } = controller;
+    const statusVersion = transactionStatusVersion;
+    const { data: current, metadata } = await api.getActiveConnection({ signal });
+    if (controller !== backupDiffController) return false;
+    const sessionId = metadata?.sessionId;
+    if (!sameDatabase(active, current) || !sessionId) {
+        state.backups.diff.error = unavailableBackup('BACKUP_DATABASE_CHANGED',
+            'Reopen the original database to compare this backup.');
+        return false;
+    }
+
+    const { data: items } = await api.getBackups({ sessionId, signal });
+    if (controller !== backupDiffController) return false;
+    const selected = items.find(item => item.id === backup.id);
+    state.backups.items = items;
+    state.connections.active = current;
+    state.connections.sessionId = sessionId;
+    if (statusVersion === transactionStatusVersion) updateTransactionStatus(metadata.transactionId);
+    if (preview && current.readOnly) {
+        state.backups.diff.error = unavailableBackup('BACKUP_DATABASE_CHANGED',
+            'The database is now read-only. Reopen it with write access to preview a restore.');
+        return false;
+    }
+    if (!selected?.fileExists || selected.status !== 'verified' || selected.path !== backup.path ||
+        selected.connectionId !== current.id || selected.sourcePath !== backup.sourcePath) {
+        state.backups.diff.error = unavailableBackup(selected?.fileExists ? 'BACKUP_DIFF_DATABASE_CHANGED' : 'NOT_FOUND');
+        return false;
+    }
+
+    state.backups.diff.backupName = selected.name;
+    return true;
+}
+
+async function loadBackupDiff(backupId, preview, { reload = false } = {}) {
     const backup = state.backups.items.find(item => String(item.id) === String(backupId));
     const active = state.connections.active;
     if (!backup || !active) {
-        pushToast('The selected backup could not be loaded.', 'alert');
+        if (reload) {
+            state.backups.diff.error = unavailableBackup();
+            emitChange();
+        } else {
+            pushToast('The selected backup could not be loaded.', 'alert');
+        }
         return null;
     }
 
+    const activeTab = reload ? state.backups.diff.activeTab : 'schema';
     resetBackupDiff();
     if (preview) {
         state.modal = { kind: 'backup-restore-preview', backupId: backup.id, connectionId: active.id };
@@ -4597,6 +4652,7 @@ async function loadBackupDiff(backupId, preview) {
     const diff = state.backups.diff;
     Object.assign(diff, {
         visible: !preview,
+        activeTab,
         backupId: backup.id,
         backupName: backup.name,
         backupCreatedAt: backup.createdAt,
@@ -4608,6 +4664,7 @@ async function loadBackupDiff(backupId, preview) {
     emitChange();
 
     try {
+        if (reload && !(await refreshBackupDiffTarget(controller, active, backup, preview))) return null;
         const { data } = await api.getBackupDiff(backup.id, {
             connectionId: active.id,
             sessionId: state.connections.sessionId,
@@ -4625,7 +4682,16 @@ async function loadBackupDiff(backupId, preview) {
         diff.currentLabel = data.current?.label ?? diff.currentLabel;
         return data;
     } catch (error) {
-        if (controller === backupDiffController) diff.error = normalizeError(error);
+        if (controller !== backupDiffController) return null;
+        if (error.code === 'NOT_FOUND') {
+            // The file can disappear between listing the backups and starting the reader.
+            const item = state.backups.items.find(item => item.id === backup.id);
+            if (item) item.fileExists = false;
+            diff.error = unavailableBackup();
+        } else {
+            diff.error = normalizeError(error);
+            diff.error.canReload = ['BACKUP_DATABASE_CHANGED', 'BACKUP_DIFF_DATABASE_CHANGED'].includes(error.code);
+        }
         return null;
     } finally {
         if (controller === backupDiffController) {

@@ -273,6 +273,8 @@ Create verified local backups of the active SQLite database, compare backup cont
 
 **Compare with current** reads a consistent snapshot of the committed database in a separate read-only process. **Since backup** shows schema changes and rows added, changed or removed since the selected backup. For tables with a shared primary key or a non-null unique key, it compares rows in key order and keeps up to 25 examples per change type and table by default. The totals cover all rows in the compared tables. The summary flags tables skipped because they lack an unambiguous key. Their rows are excluded from the counts. You can follow the table and row counters, choose **Cancel**, or press Escape to stop the comparison.
 
+If the database or backup changes during a comparison or restore preview, choose **Reload comparison**. SQLite Hub checks the active database and the selected backup again before reopening the same tab. This does not restore any data. Expand **Technical details** to copy the error code.
+
 SQLite Hub also proposes a safety backup before operations that can be hard to undo:
 
 - SQL Editor execution when the statement set contains `DROP TABLE`, `ALTER TABLE`, `CREATE TABLE`, `CREATE INDEX`, `CREATE VIEW`, `CREATE TRIGGER`, `DROP INDEX`, `DROP VIEW`, `DROP TRIGGER`, `REINDEX`, or `VACUUM`.

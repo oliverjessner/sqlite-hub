@@ -75,6 +75,7 @@ import {
     openCreateBackupModal,
     openEditBackupModal,
     openBackupDiffDrawer,
+    reloadBackupDiff,
     closeBackupDiffDrawer,
     openGenerateTypesModal,
     openDeleteBackupModal,
@@ -1684,7 +1685,9 @@ function renderApp(state, change) {
         if (state.route.name === 'backups' && state.backups.diff.loading) {
             shellRefs.panel.querySelector('[data-action="cancel-backup-diff"]')?.focus({ preventScroll: true });
         } else if (hadDiffFocus) {
-            shellRefs.panel.querySelector('[data-action="close-backup-diff-drawer"]')?.focus({ preventScroll: true });
+            const target = shellRefs.panel.querySelector('[data-action="reload-backup-diff"]') ??
+                shellRefs.panel.querySelector('[data-action="close-backup-diff-drawer"]');
+            target?.focus({ preventScroll: true });
         }
     }
 
@@ -1722,8 +1725,11 @@ function renderApp(state, change) {
         if (scroll) virtualSheets = mountVirtualSheets(scroll, state, loadMoreDataSheets, sheetPosition);
     }
 
+    const closingPreview = modalChanged && !modalMarkup && state.route.name === 'backups' &&
+        shellRefs.modal.querySelector('[data-modal-kind="backup-restore-preview"]');
     const modalFocused = modalChanged && !countsPatched && modalFocus.render(modalMarkup);
     if (!modalMarkup && !modalFocused) {
+        if (closingPreview) shellRefs.view.querySelector('[data-action="refresh-backups"]')?.focus();
         restoreWorkspaceFocus(state, focusedInput);
         restoreBrowseFocus(shellRefs.view, browseFocus, browsePage === lastRenderedBrowsePage);
     }
@@ -2747,6 +2753,20 @@ async function handleAction(actionNode) {
         case 'open-compare-backup-drawer':
             await openBackupDiffDrawer(actionNode.dataset.backupId);
             return;
+        case 'reload-backup-diff':
+            await reloadBackupDiff();
+            return;
+        case 'copy-backup-diff-error': {
+            const details = actionNode.closest('details');
+            const status = details.querySelector('[role="status"]');
+            try {
+                await navigator.clipboard.writeText(details.querySelector('code').textContent);
+                status.textContent = 'Code copied.';
+            } catch {
+                status.textContent = 'Clipboard unavailable. Select and copy the code manually.';
+            }
+            return;
+        }
         case 'set-backup-diff-tab': {
             const restoreFocus = document.activeElement === actionNode && shellRefs.panel.contains(actionNode);
             setBackupDiffTab(actionNode.dataset.tab);
@@ -3391,6 +3411,10 @@ function focusDrawerTrigger(action, key, value) {
     if (value == null) return;
     const selector = `[data-action="${action}"][data-${key}="${CSS.escape(String(value))}"]`;
     const trigger = shellRefs.view.querySelector(selector);
+    if (action === 'open-compare-backup-drawer' && (!trigger || trigger.disabled)) {
+        shellRefs.view.querySelector('[data-action="refresh-backups"]')?.focus();
+        return;
+    }
     if (trigger?.matches('tr')) trigger.tabIndex = -1;
     trigger?.focus({ preventScroll: true });
 }

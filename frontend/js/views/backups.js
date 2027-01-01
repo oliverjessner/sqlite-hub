@@ -673,17 +673,44 @@ export function renderRestorePreview(diffState) {
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="min-w-0 break-words font-bold text-on-surface">${escapeHtml(diffState.backupName)}</div>
         <button class="standard-button" type="button" data-action="close-modal" autofocus>
-          ${diffState.loading ? 'Cancel preview' : 'Back to restore'}
+          ${diffState.loading ? 'Cancel preview' : diffState.error?.unavailable ? 'Close preview' : 'Back to restore'}
         </button>
       </div>
       <p class="text-sm leading-6 text-on-surface-variant">
         Restoring would replace the current database with this backup. No changes have been made.
       </p>
-      ${renderBackupDiffBody(diffState, true)}
+      ${renderBackupDiffBody(diffState, { preview: true })}
     `;
 }
 
-function renderBackupDiffBody(diffState, preview = false) {
+function renderBackupDiffError(error, preview, busy) {
+    const title = error.code === 'BACKUP_DATABASE_CHANGED' ? 'The database changed' : 'The database or backup changed';
+    return `
+    <div class="${preview ? 'min-w-0' : 'custom-scrollbar min-h-0 overflow-auto p-5'}">
+      <div role="alert" class="text-sm [overflow-wrap:anywhere]">
+        ${error.canReload ? `
+          <h3 class="text-base font-bold text-on-surface">${title}</h3>
+          <p class="mt-1 text-on-surface-variant">Reload to compare this backup with the latest data.</p>
+        ` : `<p class="text-error">${escapeHtml(error.message || 'Backup comparison failed.')}</p>`}
+      </div>
+      ${error.canReload ? `
+        <button class="signature-button mt-4" type="button" data-action="reload-backup-diff" ${busy ? 'disabled' : ''}>
+          Reload comparison
+        </button>
+      ` : ''}
+      <details class="mt-5 text-sm text-on-surface-variant">
+        <summary class="cursor-pointer">Technical details</summary>
+        <div class="mt-2 flex flex-wrap items-center gap-3">
+          <code class="min-w-0 font-mono text-on-surface [overflow-wrap:anywhere]">${escapeHtml(error.code || 'REQUEST_FAILED')}</code>
+          <button type="button" class="standard-button" data-action="copy-backup-diff-error">Copy code</button>
+          <span role="status"></span>
+        </div>
+      </details>
+    </div>
+  `;
+}
+
+function renderBackupDiffBody(diffState, { preview = false, busy = false } = {}) {
     if (diffState.loading) {
         return `
       <div class="custom-scrollbar min-h-0 flex-1 overflow-auto px-5 py-5">
@@ -697,14 +724,7 @@ function renderBackupDiffBody(diffState, preview = false) {
     }
 
     if (diffState.error) {
-        return `
-      <div class="p-5">
-        <div role="alert" class="border border-error/30 bg-error-container/20 px-4 py-4 text-sm text-error">
-          <div class="font-mono text-[10px] uppercase tracking-[0.18em]">${escapeHtml(diffState.error.code || 'REQUEST_FAILED')}</div>
-          <div class="mt-2">${escapeHtml(diffState.error.message || 'Backup comparison failed.')}</div>
-        </div>
-      </div>
-    `;
+        return renderBackupDiffError(diffState.error, preview, busy);
     }
 
     if (!diffState.data) {
@@ -763,7 +783,6 @@ export function renderBackupDiffDrawer(state) {
         <div class="flex items-center gap-3">
           ${renderStatusBadge('read only', 'muted')}
           ${diffState.loading ? renderStatusBadge('loading', 'muted') : ''}
-          ${diffState.error ? renderStatusBadge('error', 'muted') : ''}
           <button
             class="query-history-icon-button"
             data-action="close-backup-diff-drawer"
@@ -775,7 +794,7 @@ export function renderBackupDiffDrawer(state) {
           </button>
         </div>
       </div>
-      ${renderBackupDiffBody(diffState)}
+      ${renderBackupDiffBody(diffState, { busy: state.backups.loading || state.backups.operationLoading })}
     </section>
   `;
 }

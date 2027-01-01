@@ -72,6 +72,117 @@ test("backup comparisons ignore superseded and cancelled streams, including thei
   assert.equal(store.getState().backups.diff.data, null);
 });
 
+async function failedComparison(t, name, { preview = false } = {}) {
+  const store = await import(`../frontend/js/store.js?reload-${name}`);
+  const db = { id: "local", path: "/tmp/current.db", label: "Current" };
+  const selected = { id: "chosen", name: "Chosen", connectionId: db.id, path: "/tmp/chosen.db", fileExists: true, status: "verified" };
+  const other = { ...selected, id: "other", name: "Other", path: "/tmp/other.db" };
+  const fixture = { db, session: "old", items: [other, selected], store, requests: [] };
+  t.mock.method(globalThis, "fetch", async (url, { method, signal, headers }) => {
+    fixture.requests.push({ url, method, signal, session: headers["X-Database-Session"] });
+    if (url === "/api/connections/active") {
+      return Response.json({ success: true, data: fixture.db, metadata: { sessionId: fixture.session } });
+    }
+    if (url.startsWith("/api/connections/")) return ok([]);
+    if (url.startsWith("/api/backups/latest-verified?")) return ok(null);
+    if (url === "/api/backups") return ok(await fixture.items);
+    if (url === "/api/backups/chosen/diff?stream=1&connectionId=local") {
+      if (fixture.session === "old") {
+        return stream({ success: false, error: { code: "BACKUP_DIFF_DATABASE_CHANGED" }, message: "Changed" });
+      }
+      return fixture.response ?? ok({ backup: selected });
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  await store.refreshCurrentRoute();
+  await store.setRoute({ name: "backups", path: "/backups", params: {} });
+  if (preview) store.openRestoreBackupModal(selected.id);
+  const pending = preview ? store.previewRestoreBackup() : store.openBackupDiffDrawer(selected.id);
+  store.setBackupDiffTab("data");
+  await pending;
+  assert.equal(store.getState().backups.diff.error.code, "BACKUP_DIFF_DATABASE_CHANGED");
+  fixture.requests.length = 0;
+  fixture.session = "fresh";
+  return fixture;
+}
+
+test("reloading a comparison keeps the selected backup and Data tab with the new session", async t => {
+  const { store, requests } = await failedComparison(t, "success");
+  const pending = store.reloadBackupDiff();
+  store.reloadBackupDiff();
+  await pending;
+  assert.deepEqual(requests.map(r => [r.method, r.url, r.session]), [
+    ["GET", "/api/connections/active", undefined],
+    ["GET", "/api/backups", "fresh"],
+    ["GET", "/api/backups/chosen/diff?stream=1&connectionId=local", "fresh"],
+  ]);
+  const { diff } = store.getState().backups;
+  assert.equal(diff.data.backup.id, "chosen");
+  assert.equal(diff.activeTab, "data");
+  assert.equal(diff.error, null);
+});
+
+test("cancelled reloads ignore a late backup list even when the response arrives after abort", async t => {
+  const fixture = await failedComparison(t, "cancel");
+  const { store, requests } = fixture;
+  const list = Promise.withResolvers();
+  fixture.items = list.promise;
+  const pending = store.reloadBackupDiff();
+  await new Promise(setImmediate);
+  assert.equal(requests.at(-1).url, "/api/backups");
+  store.closeBackupDiffDrawer();
+  assert.ok(requests.at(-1).signal.aborted);
+  list.resolve([]);
+  await pending;
+  const state = store.getState();
+  assert.equal(requests.length, 2);
+  assert.equal(state.connections.sessionId, "old");
+  assert.equal(state.backups.items.length, 2);
+  assert.equal(state.backups.operationLoading, false);
+  assert.equal(state.backups.diff.visible, false);
+  assert.equal(state.backups.diff.error, null);
+});
+
+test("a missing backup never falls back to another backup or reopens restore confirmation", async t => {
+  const fixture = await failedComparison(t, "missing", { preview: true });
+  const { store, requests } = fixture;
+  fixture.items = [fixture.items[0]];
+  await store.reloadBackupDiff();
+  const { diff, items } = store.getState().backups;
+  assert.equal(diff.error.code, "NOT_FOUND");
+  assert.equal(diff.data, null);
+  assert.equal(items.length, 1);
+  assert.equal(diff.backupId, "chosen");
+  store.closeModal();
+  assert.equal(store.getState().modal, null);
+  assert.deepEqual(requests.map(r => r.url), ["/api/connections/active", "/api/backups"]);
+});
+
+test("when a backup disappears after refresh its row can no longer compare or restore", async t => {
+  const fixture = await failedComparison(t, "file-gone", { preview: true });
+  const { store } = fixture;
+  fixture.response = Response.json({ success: false, error: { code: "NOT_FOUND" } }, { status: 404 });
+  await store.reloadBackupDiff();
+  const { items, diff } = store.getState().backups;
+  assert.equal(items.find(item => item.id === "chosen").fileExists, false);
+  assert.equal(items.find(item => item.id === "other").fileExists, true);
+  assert.equal(diff.error.code, "NOT_FOUND");
+  store.closeModal();
+  assert.equal(store.getState().modal, null);
+});
+
+test("reload rejects a different database path under the original ID before reading backups", async t => {
+  const fixture = await failedComparison(t, "changed", { preview: true });
+  const { store, requests } = fixture;
+  fixture.db = { ...fixture.db, path: "/tmp/replacement.db" };
+  await store.reloadBackupDiff();
+  assert.equal(store.getState().backups.diff.error.code, "BACKUP_DATABASE_CHANGED");
+  assert.equal(store.getState().connections.sessionId, "old");
+  store.closeModal();
+  assert.equal(store.getState().modal, null);
+  assert.deepEqual(requests.map(r => r.url), ["/api/connections/active"]);
+});
+
 test("backup comparisons also accept JSON from a server without streaming", async t => {
   const { getBackupDiff } = await import("../frontend/js/api.js");
   const data = { backup: { name: "Before migration" } };

@@ -229,6 +229,22 @@ test("backup comparison shows the current table and row progress with an accessi
   assert.doesNotMatch(comparing, /set-backup-diff-tab/);
 });
 
+test("only recoverable comparisons offer reload and codes are escaped in technical details", async () => {
+  const { renderBackupDiffDrawer, renderRestorePreview } = await loadModule();
+  const diff = { visible: true, error: { code: "BACKUP_DATABASE_CHANGED", canReload: true } };
+  const drawer = loading => renderBackupDiffDrawer(createState({ backups: { diff, loading } }));
+  for (const html of [drawer(false), renderRestorePreview(diff)]) {
+    assert.match(html, /role="alert"[\s\S]*The database changed/);
+    assert.match(html, /data-action="reload-backup-diff"[^>]*>\s*Reload comparison/);
+    assert.match(html, /<summary[^>]*>Technical details<\/summary>[\s\S]*BACKUP_DATABASE_CHANGED[\s\S]*Copy code/);
+    assert.doesNotMatch(html, /data-action="backup-safety-continue"/);
+  }
+  assert.match(drawer(true), /data-action="reload-backup-diff" disabled/);
+  diff.error = { code: "ERROR<code>", message: "Invalid <file>" };
+  assert.match(drawer(false), /Invalid &lt;file&gt;[\s\S]*ERROR&lt;code&gt;/);
+  assert.doesNotMatch(drawer(false), /reload-backup-diff/);
+});
+
 test("backup manager renders compare results in the right drawer", async () => {
   const { renderBackupsView } = await loadModule();
   const rendered = renderBackupsView(

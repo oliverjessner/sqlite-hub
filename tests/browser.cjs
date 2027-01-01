@@ -310,6 +310,78 @@ test("backup comparison and restore preview show opposite row totals on both tab
   assert.equal(db.prepare("SELECT message FROM logs").pluck().get(), "After");
 });
 
+test("backup comparison reloads the same backup after a stale session or interrupted preview without writes", async t => {
+  const { page, url, connectionManager, services, sample, other } = await createBrowserSession(t, { withSecondConnection: true });
+  const db = connectionManager.getActiveDatabase();
+  db.exec("PRAGMA journal_mode = DELETE; INSERT INTO notes VALUES (1, 'Original')");
+  const backup = await services.backupService.createActiveBackup({ name: "Original copy" });
+  db.exec("INSERT INTO notes VALUES (2, 'Live only')");
+  const endpoint = `/api/backups/${backup.id}/diff`;
+  const sessions = [];
+  const writes = [];
+  await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", { value: {
+    async writeText(text) { window.copiedCode = text; },
+  } }));
+  await page.route(url => url.pathname.startsWith("/api/backups"), route => {
+    const request = route.request();
+    if (new URL(request.url()).pathname === endpoint) sessions.push(request.headers()["x-database-session"]);
+    if (request.method() === "GET") return route.continue();
+    writes.push(request.url());
+    return route.abort();
+  });
+  function reopen() {
+    connectionManager.selectActiveConnection(other.id);
+    connectionManager.selectActiveConnection(sample.id);
+    return connectionManager.activeSession.id;
+  }
+  async function reload(root, code, heading, totals) {
+    const button = root.locator('[data-action="reload-backup-diff"]');
+    await button.waitFor();
+    assert.match(await button.textContent(), /Reload comparison/);
+    const details = root.locator("details").filter({ hasText: "Technical details" });
+    const copy = details.locator('[data-action="copy-backup-diff-error"]');
+    assert.equal(await copy.isVisible(), false);
+    await details.locator("summary").press("Enter");
+    assert.ok((await details.innerText()).includes(code));
+    await copy.press("Enter");
+    assert.equal(await page.evaluate(() => window.copiedCode), code);
+    await button.press("Enter");
+    await root.getByRole("heading", { name: heading, exact: true }).waitFor();
+    assert.deepEqual(await root.locator(".backup-diff-summary dd").allTextContents(), totals);
+    assert.equal(await button.count(), 0);
+  }
+
+  const first = connectionManager.activeSession.id;
+  await page.goto(url + "/#/backups");
+  const compare = page.locator('[data-action="open-compare-backup-drawer"]');
+  await compare.waitFor();
+  const second = reopen();
+  await compare.click();
+  await reload(page.locator("#app-panel"), "BACKUP_DATABASE_CHANGED", "Since backup", ["0", "+1", "0", "0", "0"]);
+  await page.keyboard.press("Escape");
+
+  // Hold the reader until the stream has started, then invalidate its session.
+  await page.locator('[data-action="open-restore-backup-modal"]').click();
+  const safety = page.locator('[data-modal-kind="backup-safety"]');
+  const trigger = '[data-action="preview-restore-backup"]';
+  await safety.locator("[data-latest-verified-backup] time").waitFor();
+  connectionManager.getActiveDatabase().exec("BEGIN EXCLUSIVE");
+  const [response] = await Promise.all([
+    page.waitForResponse(r => new URL(r.url()).pathname === endpoint),
+    safety.locator(trigger).click(),
+  ]);
+  assert.equal(response.status(), 200);
+  const third = reopen();
+  const preview = page.locator('[data-modal-kind="backup-restore-preview"]');
+  await reload(preview, "BACKUP_DIFF_DATABASE_CHANGED", "After restore", ["0", "0", "0", "−1", "0"]);
+  await page.keyboard.press("Escape");
+  await safety.locator(trigger + ":focus").waitFor();
+  await safety.locator('[data-action="backup-safety-cancel"]').click();
+  assert.deepEqual(sessions, [first, second, second, third]);
+  assert.deepEqual(writes, []);
+  assert.deepEqual(committedTitles(sample), ["Original", "Live only"]);
+});
+
 test("restore preview compares the selected backup and returns to confirmation without writes", async t => {
   const { page, url, connectionManager, services, sample } = await createBrowserSession(t);
   const db = connectionManager.getActiveDatabase();
