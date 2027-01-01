@@ -119,10 +119,6 @@ function renderObjectInspector(detail) {
     }
 
     const visibleColumns = (detail.columns ?? []).filter(column => column.visible !== false);
-    const foreignKeyLinks = (detail.foreignKeys ?? []).reduce(
-        (count, foreignKey) => count + (foreignKey.mappings?.length ?? 0),
-        0,
-    );
 
     return `
     <div class="structure-graph__panel">
@@ -157,10 +153,6 @@ function renderObjectInspector(detail) {
         <div class="structure-graph__summary-card">
           <div class="structure-graph__summary-label">Columns</div>
           <div class="structure-graph__summary-value">${escapeHtml(formatNumber(visibleColumns.length))}</div>
-        </div>
-        <div class="structure-graph__summary-card">
-          <div class="structure-graph__summary-label">FK Links</div>
-          <div class="structure-graph__summary-value">${escapeHtml(formatNumber(foreignKeyLinks))}</div>
         </div>
         <div class="structure-graph__summary-card">
           <div class="structure-graph__summary-label">Indexes</div>
@@ -222,8 +214,9 @@ function renderGraphSurface(structure, selectedName, detail, detailLoading, tabl
     const selectedGraphTable =
         graph.tables?.find(table => table.name === selectedName && table.type === 'table') ?? null;
     const toolbarButtonClass = 'standard-button';
-    const inspectorMarkup = selectedGraphTable
-        ? renderInspector(selectedGraphTable)
+    const inspectorTable = selectedGraphTable ?? (detail?.type === 'table' ? detail : null);
+    const inspectorMarkup = inspectorTable
+        ? renderInspector(inspectorTable, graph.tables)
         : detailLoading
           ? renderLoadingInspector()
           : detail

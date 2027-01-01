@@ -1,5 +1,6 @@
 .structure-graph {
     background: var(--color-surface-container);
+    container: structure / inline-size;
     display: flex;
     flex-direction: column;
     height: 100%;
@@ -90,17 +91,10 @@
 
 .structure-graph__canvas-shell {
     background:
-        linear-gradient(rgba(201, 168, 29, 0.15) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(201, 168, 29, 0.13) 1px, transparent 1px),
-        radial-gradient(circle at top left, rgb(var(--rgb-primary) / 0.2), transparent 30%),
-        radial-gradient(circle at bottom right, rgba(30, 246, 255, 0.16), transparent 24%),
-        linear-gradient(to bottom, rgba(25, 24, 16, 0.99), rgba(6, 10, 11, 0.99));
-    background-size:
-        28px 28px,
-        28px 28px,
-        auto,
-        auto,
-        auto;
+        linear-gradient(rgb(255 255 255 / 0.045) 1px, transparent 1px),
+        linear-gradient(90deg, rgb(255 255 255 / 0.045) 1px, transparent 1px),
+        var(--color-surface-container-lowest);
+    background-size: 28px 28px;
     min-height: 0;
     overflow: hidden;
     position: relative;
@@ -112,20 +106,33 @@
 }
 
 .structure-graph__edge-readout {
-    background: rgba(5, 7, 6, 0.97);
-    border: 1px solid rgba(30, 246, 255, 0.68);
-    box-shadow:
-        0 0 0 1px rgba(252, 227, 0, 0.16),
-        0 14px 32px rgba(0, 0, 0, 0.48);
-    color: #fffbd3;
-    left: 0;
-    max-width: min(24rem, calc(100% - var(--spacing-6)));
-    min-width: 14rem;
+    background: var(--color-surface-container);
+    border: 1px solid var(--border-medium);
+    color: var(--color-on-surface);
+    font-family: var(--font-family-mono);
+    font-size: 0.875rem;
+    left: 50%;
+    line-height: 1.5;
+    max-height: 35%;
+    max-width: calc(100% - var(--spacing-6));
+    overflow: auto;
+    overflow-wrap: anywhere;
     padding: var(--spacing-2) var(--spacing-4);
     pointer-events: none;
     position: absolute;
-    top: 0;
+    top: 0.75rem;
+    transform: translateX(-50%);
+    width: max-content;
     z-index: 3;
+}
+
+.structure-graph__edge-readout.is-below {
+    bottom: 0.75rem;
+    top: auto;
+}
+
+.structure-graph__edge-readout.is-selected {
+    pointer-events: auto;
 }
 
 .structure-graph__edge-readout[hidden],
@@ -134,22 +141,19 @@
 }
 
 .structure-graph__edge-readout-meta {
-    color: #1ef6ff;
-    font-family: var(--font-family-mono);
-    font-size: 0.625rem;
-    font-weight: 700;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
+    font-size: 0.75rem;
 }
 
-.structure-graph__edge-readout-path {
-    color: #fffbd3;
-    font-family: var(--font-family-mono);
-    font-size: 0.8125rem;
-    font-weight: 700;
-    line-height: 1.35;
-    margin-top: var(--spacing-1);
-    overflow-wrap: anywhere;
+.structure-graph__edge-readout-path span:first-child,
+.structure-graph__join-title span:first-child,
+.structure-graph__join-condition span:first-child {
+    color: #1ef6ff;
+}
+
+.structure-graph__edge-readout-path span:last-child,
+.structure-graph__join-title span:last-child,
+.structure-graph__join-condition span:last-child {
+    color: var(--color-primary-container);
 }
 
 .structure-graph__virtual-module-badge {
@@ -208,8 +212,8 @@
 }
 
 .structure-graph__inspector {
-    background: linear-gradient(to bottom, rgba(29, 27, 18, 0.98), rgba(7, 9, 9, 0.99));
-    border-left: 1px solid rgba(201, 168, 29, 0.36);
+    background: var(--color-surface-container-low);
+    border-left: 1px solid var(--border-medium);
     height: 100%;
     min-height: 0;
     overflow-y: auto;
@@ -219,9 +223,9 @@
 .structure-graph__panel {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-6);
+    gap: var(--spacing-4);
     min-height: 100%;
-    padding: var(--spacing-6);
+    padding: 1.25rem;
 }
 
 .structure-graph__panel.is-empty {
@@ -239,22 +243,23 @@
 }
 
 .structure-graph__eyebrow {
-    color: rgba(255, 251, 211, 0.72);
-    font-family: var(--font-family-mono);
-    font-size: 0.625rem;
-    letter-spacing: 0.2em;
-    text-transform: uppercase;
+    color: var(--color-on-surface-variant);
+    font-size: 0.8125rem;
+    font-weight: 600;
 }
 
 .structure-graph__title {
     color: var(--color-primary-container);
-    font-family: var(--font-family-body);
-    font-size: 2rem;
-    font-weight: 900;
-    letter-spacing: -0.04em;
-    line-height: 1;
-    text-transform: uppercase;
-    word-break: break-all;
+    font-family: var(--font-family-mono);
+    font-size: 1.25rem;
+    font-weight: 700;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+}
+
+.structure-graph__join-title {
+    color: var(--color-on-surface);
+    font-size: 1.0625rem;
 }
 
 .structure-graph__subtitle {
@@ -266,57 +271,42 @@
 }
 
 .structure-graph__summary {
+    border-block: 1px solid var(--border-medium);
     display: grid;
-    gap: var(--spacing-4);
-    grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+    gap: var(--spacing-2) var(--spacing-6);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding-block: 0.75rem;
 }
 
 .structure-graph__summary-card {
-    background: rgba(10, 11, 10, 0.96);
-    border: 1px solid rgba(201, 168, 29, 0.38);
+    align-items: baseline;
     display: flex;
-    align-items: center;
+    gap: var(--spacing-2);
     justify-content: space-between;
-    gap: var(--spacing-4);
-    min-height: 0;
-    padding: var(--spacing-2) var(--spacing-4);
 }
 
 .structure-graph__summary-label {
-    color: rgba(255, 251, 211, 0.58);
-    flex: 1;
-    font-family: var(--font-family-mono);
-    font-size: 0.5625rem;
-    letter-spacing: 0.18em;
-    text-transform: uppercase;
+    color: var(--color-on-surface-variant);
+    font-size: 0.8125rem;
 }
 
 .structure-graph__summary-value {
-    color: var(--color-primary-container);
-    flex: 0 0 auto;
+    color: var(--color-on-surface);
     font-family: var(--font-family-mono);
-    font-size: 0.6875rem;
+    font-size: 0.875rem;
     font-weight: 700;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
 }
 
 .structure-graph__section {
-    background: rgba(8, 10, 9, 0.9);
-    border: 1px solid rgba(201, 168, 29, 0.32);
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-4);
-    padding: var(--spacing-4);
+    gap: 0.75rem;
 }
 
 .structure-graph__section-title {
-    color: var(--color-primary-container);
-    font-family: var(--font-family-mono);
-    font-size: 0.625rem;
+    color: var(--color-on-surface);
+    font-size: 0.875rem;
     font-weight: 700;
-    letter-spacing: 0.18em;
-    text-transform: uppercase;
 }
 
 .structure-graph__column-list,
@@ -336,7 +326,7 @@
 .structure-graph__column-name {
     color: var(--color-on-surface);
     font-family: var(--font-family-mono);
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
     min-width: 0;
     overflow-wrap: anywhere;
 }
@@ -344,9 +334,7 @@
 .structure-graph__column-type {
     color: rgba(255, 251, 211, 0.62);
     font-family: var(--font-family-mono);
-    font-size: 0.625rem;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
+    font-size: 0.75rem;
 }
 
 .structure-graph__column-flags {
@@ -361,9 +349,8 @@
     border: 1px solid rgba(201, 168, 29, 0.4);
     color: rgba(255, 251, 211, 0.86);
     font-family: var(--font-family-mono);
-    font-size: 0.5625rem;
-    letter-spacing: 0.14em;
-    padding: calc(var(--spacing-1) / 2) calc(var(--spacing-1) * 1.5);
+    font-size: 0.75rem;
+    padding: 0 var(--spacing-1);
     text-transform: uppercase;
 }
 
@@ -423,7 +410,7 @@
     color: rgba(255, 251, 211, 0.82);
     display: grid;
     font-family: var(--font-family-mono);
-    font-size: 0.625rem;
+    font-size: 0.8125rem;
     gap: var(--spacing-2);
     grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
 }
@@ -436,7 +423,7 @@
 .structure-graph__ddl {
     color: rgba(255, 251, 211, 0.82);
     font-family: var(--font-family-mono);
-    font-size: 0.6875rem;
+    font-size: 0.75rem;
     line-height: 1.65;
     margin: 0;
     max-height: 18rem;
@@ -457,15 +444,55 @@
     border-color: rgba(30, 246, 255, 0.58);
 }
 
-@media (max-width: 1279px) {
+@container structure (max-width: 50rem) {
     .structure-graph__workspace {
         grid-template-columns: minmax(0, 1fr);
-        grid-template-rows: minmax(28rem, 1fr) auto;
+        grid-template-rows: minmax(0, 1fr) min(42%, 20rem);
+    }
+
+    .structure-graph.is-inspector-hidden .structure-graph__workspace {
+        grid-template-rows: minmax(0, 1fr);
     }
 
     .structure-graph__inspector {
         border-left: 0;
         border-top: 1px solid var(--border-medium);
-        max-height: 28rem;
+    }
+
+    .structure-graph__panel {
+        gap: 0.75rem;
+        padding: 0.75rem var(--spacing-4);
+    }
+
+    .structure-graph__toolbar-actions {
+        flex-basis: 100%;
+        order: 1;
+    }
+}
+
+@media (max-width: 1023px) {
+    .structure-view__sidebar {
+        flex-basis: min(18rem, 23vh);
+    }
+}
+
+@container structure (max-width: 34rem) {
+    .structure-graph__toolbar {
+        gap: var(--spacing-2);
+        padding: var(--spacing-2);
+    }
+
+    .structure-graph__toolbar-actions {
+        gap: var(--spacing-1);
+    }
+
+    .structure-graph__toolbar .standard-button {
+        gap: var(--spacing-1);
+        padding-inline: var(--spacing-2);
+    }
+
+    .structure-graph__edge-readout {
+        font-size: 0.75rem;
+        padding-inline: var(--spacing-2);
     }
 }

@@ -67,10 +67,10 @@ function resolveShadowOwnerTableName(shadowTable, tables, tableMap) {
     }
 
     const explicitOwnerName = String(shadowTable.shadowOwnerTable ?? '');
-    const explicitOwner = tableMap.get(explicitOwnerName);
+    const explicitOwner = tableMap.get(tableKey(explicitOwnerName));
 
     if (explicitOwner?.isVirtual) {
-        return explicitOwnerName;
+        return explicitOwner.name;
     }
 
     return (
@@ -263,8 +263,20 @@ function getVisibleColumns(tableData) {
     return (tableData?.columns ?? []).filter(column => column.visible !== false);
 }
 
-function getRelationshipCount(tableData) {
-    return (tableData?.foreignKeys ?? []).reduce((count, foreignKey) => count + (foreignKey.mappings?.length ?? 0), 0);
+function tableKey(name) {
+    // SQLite folds ASCII case in identifiers, but preserves non-ASCII characters.
+    return String(name).replace(/[A-Z]/g, letter => letter.toLowerCase());
+}
+
+function countIncomingReferences(table, tables) {
+    const target = tableKey(table.name);
+    let count = 0;
+    for (const source of tables) {
+        for (const key of source.foreignKeys ?? []) {
+            if (tableKey(key.referencedTable) === target) count += 1;
+        }
+    }
+    return count;
 }
 
 function createSummaryCard(label, value) {
@@ -316,54 +328,29 @@ function qualifySqlIdentifier(tableName, columnName) {
     return `${quoteSqlIdentifier(tableName)}.${quoteSqlIdentifier(columnName)}`;
 }
 
-function getJoinConditions(edgeData) {
-    const conditions = Array.isArray(edgeData?.joinConditions) ? edgeData.joinConditions : [];
-
-    if (conditions.length) {
-        return conditions
-            .map(condition => ({
-                sourceTable: condition.sourceTable || edgeData.sourceTable || '',
-                targetTable: condition.targetTable || edgeData.targetTable || '',
-                sourceColumn: condition.sourceColumn || '',
-                targetColumn: condition.targetColumn || 'rowid',
-            }))
-            .filter(condition => condition.sourceTable && condition.targetTable && condition.sourceColumn);
-    }
-
-    return [
-        {
-            sourceTable: edgeData?.sourceTable || '',
-            targetTable: edgeData?.targetTable || '',
-            sourceColumn: edgeData?.sourceColumn || '',
-            targetColumn: edgeData?.targetColumn || 'rowid',
-        },
-    ].filter(condition => condition.sourceTable && condition.targetTable && condition.sourceColumn);
-}
-
 function buildJoinSql(edgeData) {
-    const sourceTable = edgeData?.sourceTable || '';
-    const targetTable = edgeData?.targetTable || '';
-    const conditions = getJoinConditions(edgeData);
+    const { sourceTable, targetTable, joinConditions: conditions } = edgeData;
 
-    if (!sourceTable || !targetTable || !conditions.length) {
+    if (!conditions.length || conditions.some(pair => !pair.sourceColumn || !pair.targetColumn)) {
         return '-- Join preview is unavailable for this relationship.';
     }
 
+    const selfJoin = sourceTable === targetTable;
     const joinLines = conditions.map((condition, index) => {
         const prefix = index === 0 ? '  ON ' : ' AND ';
 
         return [
             prefix,
-            qualifySqlIdentifier(condition.sourceTable, condition.sourceColumn),
+            qualifySqlIdentifier(selfJoin ? 'source' : sourceTable, condition.sourceColumn),
             ' = ',
-            qualifySqlIdentifier(condition.targetTable, condition.targetColumn),
+            qualifySqlIdentifier(selfJoin ? 'target' : targetTable, condition.targetColumn),
         ].join('');
     });
 
     return [
         'SELECT *',
-        `FROM ${quoteSqlIdentifier(sourceTable)}`,
-        `JOIN ${quoteSqlIdentifier(targetTable)}`,
+        `FROM ${quoteSqlIdentifier(sourceTable)}${selfJoin ? ' AS "source"' : ''}`,
+        `JOIN ${quoteSqlIdentifier(targetTable)}${selfJoin ? ' AS "target"' : ''}`,
         `${joinLines.join('\n')};`,
     ].join('\n');
 }
@@ -412,7 +399,7 @@ function renderJoinInspector(edgeData) {
 
     const sourceTable = edgeData?.sourceTable || '';
     const targetTable = edgeData?.targetTable || '';
-    const conditions = getJoinConditions(edgeData);
+    const conditions = edgeData.joinConditions;
     const joinSql = buildJoinSql(edgeData);
 
     return `
@@ -429,17 +416,13 @@ function renderJoinInspector(edgeData) {
             <span class="material-symbols-outlined text-[18px]">close</span>
           </button>
         </div>
-        <div class="structure-graph__title">${escapeHtml(sourceTable)} → ${escapeHtml(targetTable)}</div>
-        <div class="structure-graph__subtitle">Foreign key relationship</div>
+        <div class="structure-graph__title structure-graph__join-title">
+          <span>${escapeHtml(sourceTable)}</span> → <span>${escapeHtml(targetTable)}</span>
+        </div>
       </div>
 
       <section class="structure-graph__section">
-        <div class="structure-graph__section-title">Relationship</div>
-        <div class="structure-graph__join-flow">
-          <div class="structure-graph__join-table">${escapeHtml(sourceTable)}</div>
-          <span class="material-symbols-outlined structure-graph__join-arrow" aria-hidden="true">arrow_forward</span>
-          <div class="structure-graph__join-table">${escapeHtml(targetTable)}</div>
-        </div>
+        <div class="structure-graph__section-title">Foreign key</div>
         <div class="structure-graph__join-condition-list">
           ${
               conditions.length
@@ -447,9 +430,9 @@ function renderJoinInspector(edgeData) {
                         .map(
                             condition => `
                   <div class="structure-graph__join-condition">
-                    <span>${escapeHtml(formatQualifiedEdgeColumn(condition.sourceTable, condition.sourceColumn))}</span>
-                    <span aria-hidden="true">=</span>
-                    <span>${escapeHtml(formatQualifiedEdgeColumn(condition.targetTable, condition.targetColumn))}</span>
+                    <span>${escapeHtml(condition.sourceColumn)}</span>
+                    <span aria-hidden="true">→</span>
+                    <span>${escapeHtml(condition.targetColumn ?? '?')}</span>
                   </div>
                 `,
                         )
@@ -516,7 +499,7 @@ export function clearInspector() {
   `;
 }
 
-export function renderInspector(tableData) {
+export function renderInspector(tableData, tables = [tableData]) {
     if (!tableData || tableData.type !== 'table') {
         return clearInspector();
     }
@@ -524,7 +507,6 @@ export function renderInspector(tableData) {
     const visibleColumns = getVisibleColumns(tableData);
     const foreignKeyColumns = collectForeignKeyColumns(tableData);
     const primaryKeyCount = visibleColumns.filter(column => column.primaryKeyPosition > 0).length;
-    const foreignKeyCount = getRelationshipCount(tableData);
     const nullableCount = visibleColumns.filter(column => !column.notNull).length;
 
     return `
@@ -549,13 +531,16 @@ export function renderInspector(tableData) {
 
       <div class="structure-graph__summary">
         ${createSummaryCard('Columns', formatNumber(visibleColumns.length))}
-        ${createSummaryCard('PK Columns', formatNumber(primaryKeyCount))}
-        ${createSummaryCard('FK Links', formatNumber(foreignKeyCount))}
-        ${createSummaryCard('Nullable', formatNumber(nullableCount))}
+        ${createSummaryCard('Primary key columns', formatNumber(primaryKeyCount))}
+        ${createSummaryCard('References', formatNumber(tableData.foreignKeys?.length ?? 0))}
+        ${createSummaryCard('Referenced by', formatNumber(countIncomingReferences(tableData, tables)))}
       </div>
 
       <section class="structure-graph__section">
-        <div class="structure-graph__section-title">Columns</div>
+        <div class="structure-graph__section-header">
+          <div class="structure-graph__section-title">Columns</div>
+          <span class="structure-graph__summary-label">${escapeHtml(formatNumber(nullableCount))} nullable</span>
+        </div>
         <div class="structure-graph__column-list">
           ${
               visibleColumns.length
@@ -588,7 +573,7 @@ export function renderInspector(tableData) {
 
 export function buildGraphElements(schema) {
     const tables = schema?.tables ?? [];
-    const tableMap = new Map(tables.map(table => [table.name, table]));
+    const tableMap = new Map(tables.map(table => [tableKey(table.name), table]));
     const nodes = tables.map(table => {
         const isVirtual = Boolean(table.isVirtual);
         const isShadow = Boolean(table.isShadow);
@@ -617,7 +602,7 @@ export function buildGraphElements(schema) {
     tables.forEach(table => {
         const shadowOwnerTableName = resolveShadowOwnerTableName(table, tables, tableMap);
 
-        if (!shadowOwnerTableName || !tableMap.has(shadowOwnerTableName)) {
+        if (!shadowOwnerTableName) {
             return;
         }
 
@@ -635,41 +620,33 @@ export function buildGraphElements(schema) {
     });
 
     tables.forEach(table => {
-        (table.foreignKeys ?? []).forEach((foreignKey, foreignKeyIndex) => {
-            if (!tableMap.has(foreignKey.referencedTable)) {
-                return;
-            }
+        (table.foreignKeys ?? []).forEach((foreignKey, index) => {
+            const target = tableMap.get(tableKey(foreignKey.referencedTable));
+            if (!target || !foreignKey.mappings?.length) return;
 
-            const joinConditions = (foreignKey.mappings ?? []).map(mapping => ({
+            // REFERENCES parent without a column list uses the parent's primary key in key order.
+            const joinConditions = foreignKey.mappings.map((mapping, position) => ({
                 sourceTable: table.name,
-                targetTable: foreignKey.referencedTable,
-                sourceColumn: mapping.from || '',
-                targetColumn: mapping.to || 'rowid',
+                targetTable: target.name,
+                sourceColumn: mapping.from,
+                targetColumn: mapping.to ?? target.columns?.find(
+                    column => column.primaryKeyPosition === (mapping.sequence ?? position) + 1,
+                )?.name,
             }));
 
-            (foreignKey.mappings ?? []).forEach((mapping, mappingIndex) => {
-                edges.push({
-                    group: 'edges',
-                    data: {
-                        id: [
-                            'edge',
-                            table.name,
-                            foreignKey.referencedTable,
-                            mapping.from || `source_${mappingIndex}`,
-                            mapping.to || `target_${mappingIndex}`,
-                            foreignKeyIndex,
-                            mappingIndex,
-                        ].join(':'),
-                        source: getTableId(table.name),
-                        target: getTableId(foreignKey.referencedTable),
-                        label: `${mapping.from || '?'} → ${mapping.to || 'rowid'}`,
-                        sourceTable: table.name,
-                        targetTable: foreignKey.referencedTable,
-                        sourceColumn: mapping.from || '',
-                        targetColumn: mapping.to || 'rowid',
-                        joinConditions,
-                    },
-                });
+            edges.push({
+                group: 'edges',
+                data: {
+                    id: `edge:${table.name}:${index}`,
+                    source: getTableId(table.name),
+                    target: getTableId(target.name),
+                    label: joinConditions.length > 3
+                        ? `${joinConditions.length} column pairs`
+                        : joinConditions.map(pair => `${pair.sourceColumn} → ${pair.targetColumn ?? '?'}`).join('\n'),
+                    sourceTable: table.name,
+                    targetTable: target.name,
+                    joinConditions,
+                },
             });
         });
     });
@@ -679,11 +656,9 @@ export function buildGraphElements(schema) {
 
 function getReadableLayoutGeometry(variant = 0) {
     return {
-        connectedBaseY: 150,
-        isolatedY: -170,
-        isolatedSpacing: 380,
+        isolatedSpacing: 300,
         rankSpacing: 440,
-        rowSpacing: 230,
+        rowSpacing: 168,
         variant,
     };
 }
@@ -715,11 +690,11 @@ export function createCytoscapeInstance(container, elements) {
                     'border-color': '#c0a31d',
                     'border-width': 1.8,
                     color: '#fff8dc',
-                    'font-family': 'Space Grotesk, Inter, sans-serif',
-                    'font-size': 13.5,
+                    'font-family': 'Roboto Mono, monospace',
+                    'font-size': 15,
                     'font-weight': 700,
                     'text-wrap': 'ellipsis',
-                    'text-max-width': 170,
+                    'text-max-width': 'data(width)',
                     'text-halign': 'center',
                     'text-valign': 'center',
                     'text-outline-color': '#11100b',
@@ -781,7 +756,7 @@ export function createCytoscapeInstance(container, elements) {
                     label: 'data(label)',
                     color: '#fff5b8',
                     'font-family': 'Roboto Mono, monospace',
-                    'font-size': 9.5,
+                    'font-size': 13,
                     'font-weight': 700,
                     'text-background-color': '#050706',
                     'text-background-opacity': 0.98,
@@ -793,7 +768,8 @@ export function createCytoscapeInstance(container, elements) {
                     'text-outline-color': '#050706',
                     'text-outline-width': 1.8,
                     'text-wrap': 'wrap',
-                    'text-max-width': 170,
+                    'text-max-width': 220,
+                    'text-events': 'yes',
                     'text-margin-y': -7,
                     'line-color': '#c8a81d',
                     'target-arrow-color': '#c8a81d',
@@ -846,7 +822,8 @@ export function createCytoscapeInstance(container, elements) {
                     'arrow-scale': 1.35,
                     color: '#fffbd3',
                     'text-border-color': '#ffea00',
-                    width: 3.6,
+                    'font-size': 15,
+                    width: 4,
                     'z-index': 32,
                 },
             },
@@ -870,83 +847,52 @@ export function resetHighlights(cy) {
 
 function formatQualifiedEdgeColumn(tableName, columnName) {
     const safeTableName = String(tableName || '?');
-    const safeColumnName = String(columnName || 'rowid');
+    const safeColumnName = String(columnName ?? '?');
 
     return `${safeTableName}.${safeColumnName}`;
 }
 
-function positionEdgeReadout(renderedPosition) {
-    if (!currentGraph?.edgeReadout || !currentGraph.canvasShell || !renderedPosition) {
-        return;
-    }
+function createEdgeReadoutPath(source, target) {
+    const path = document.createElement('div');
+    const from = document.createElement('span');
+    const to = document.createElement('span');
 
-    const readout = currentGraph.edgeReadout;
-    const shell = currentGraph.canvasShell;
-    const width = readout.offsetWidth || 280;
-    const height = readout.offsetHeight || 64;
-    const maxLeft = Math.max(12, shell.clientWidth - width - 12);
-    const maxTop = Math.max(12, shell.clientHeight - height - 12);
-    const left = Math.min(Math.max(renderedPosition.x + 16, 12), maxLeft);
-    const top = Math.min(Math.max(renderedPosition.y - height / 2, 12), maxTop);
-
-    readout.style.left = `${left}px`;
-    readout.style.top = `${top}px`;
+    path.className = 'structure-graph__edge-readout-path';
+    from.textContent = source;
+    to.textContent = target;
+    path.append(from, ' → ', to);
+    return path;
 }
 
-function createEdgeReadoutText(className, text) {
-    const element = document.createElement('div');
+function highlightRelationship(edge) {
+    const { cy, edgeReadout } = currentGraph;
+    const data = edge.data();
+    highlightConnectedElements(cy, edge);
+    syncEntryHighlights([data.targetTable], [data.sourceTable]);
 
-    element.className = className;
-    element.textContent = String(text ?? '');
-    return element;
+    if (!edgeReadout) return;
+    if (isShadowRelationship(data)) {
+        const label = document.createElement('div');
+        label.className = 'structure-graph__edge-readout-meta';
+        label.textContent = 'Shadow table';
+        edgeReadout.replaceChildren(label, createEdgeReadoutPath(data.sourceTable, data.targetTable));
+    } else {
+        edgeReadout.replaceChildren(...data.joinConditions.map(pair => createEdgeReadoutPath(
+            formatQualifiedEdgeColumn(pair.sourceTable, pair.sourceColumn),
+            formatQualifiedEdgeColumn(pair.targetTable, pair.targetColumn),
+        )));
+    }
+    edgeReadout.hidden = false;
+    edgeReadout.classList.toggle('is-selected', currentGraph.selectedEdgeId === edge.id());
+    edgeReadout.scrollTop = 0;
+    positionEdgeReadout(edge);
 }
 
-function createEdgeReadoutPath(className, source, target) {
-    const element = document.createElement('div');
-    const arrow = document.createElement('span');
+function positionEdgeReadout(edge) {
+    const readout = currentGraph?.edgeReadout;
+    if (!readout || readout.hidden || !edge?.length) return;
 
-    element.className = className;
-    arrow.setAttribute('aria-hidden', 'true');
-    arrow.textContent = '→';
-    element.append(
-        document.createTextNode(`${String(source ?? '')} `),
-        arrow,
-        document.createTextNode(` ${String(target ?? '')}`),
-    );
-    return element;
-}
-
-function showEdgeReadout(edge, renderedPosition) {
-    if (!currentGraph?.edgeReadout || !edge) {
-        return;
-    }
-
-    if (isShadowRelationship(edge.data())) {
-        const sourceTable = edge.data('sourceTable') || edge.source().data('tableName') || '?';
-        const targetTable = edge.data('targetTable') || edge.target().data('tableName') || '?';
-
-        currentGraph.edgeReadout.replaceChildren(
-            createEdgeReadoutText('structure-graph__edge-readout-meta', 'Shadow table'),
-            createEdgeReadoutPath('structure-graph__edge-readout-path', sourceTable, targetTable),
-        );
-        currentGraph.edgeReadout.removeAttribute('hidden');
-        positionEdgeReadout(renderedPosition);
-        return;
-    }
-
-    const sourceTable = edge.data('sourceTable') || edge.source().data('tableName') || '?';
-    const targetTable = edge.data('targetTable') || edge.target().data('tableName') || '?';
-    const sourceColumn = edge.data('sourceColumn') || '?';
-    const targetColumn = edge.data('targetColumn') || 'rowid';
-    const sourceLabel = formatQualifiedEdgeColumn(sourceTable, sourceColumn);
-    const targetLabel = formatQualifiedEdgeColumn(targetTable, targetColumn);
-
-    currentGraph.edgeReadout.replaceChildren(
-        createEdgeReadoutPath('structure-graph__edge-readout-meta', sourceTable, targetTable),
-        createEdgeReadoutPath('structure-graph__edge-readout-path', sourceLabel, targetLabel),
-    );
-    currentGraph.edgeReadout.removeAttribute('hidden');
-    positionEdgeReadout(renderedPosition);
+    readout.classList.toggle('is-below', edge.renderedMidpoint().y < currentGraph.cy.height() * 0.4);
 }
 
 function hideEdgeReadout() {
@@ -1107,8 +1053,8 @@ export function highlightConnectedElements(cy, element) {
     const highlighted = source.union(target).union(element);
 
     allElements.difference(highlighted).addClass('dimmed');
-    source.addClass('related');
-    target.addClass('related');
+    source.difference(target).addClass('related');
+    target.addClass('selected');
     element.addClass('hovered');
 }
 
@@ -1277,7 +1223,8 @@ function applyTableSelection(node, { focus = true } = {}) {
     const tableData = node.data('table');
     currentGraph.selectedEdgeId = null;
     currentGraph.selectedTableName = tableData.name;
-    replaceChildrenFromRenderedMarkup(currentGraph.inspector, renderInspector(tableData));
+    replaceChildrenFromRenderedMarkup(currentGraph.inspector, renderInspector(tableData, currentGraph.schema.tables));
+    currentGraph.inspector.scrollTop = 0;
     highlightConnectedElements(currentGraph.cy, node);
     syncEntryHighlights([tableData.name]);
     updateOpenDataButton();
@@ -1306,12 +1253,11 @@ function applyEdgeSelection(edge) {
         return null;
     }
 
-    hideEdgeReadout();
     currentGraph.selectedTableName = null;
     currentGraph.selectedEdgeId = edge.id();
     replaceChildrenFromRenderedMarkup(currentGraph.inspector, renderJoinInspector(edge.data()));
-    highlightConnectedElements(currentGraph.cy, edge);
-    syncEntryHighlights([], [edge.data('sourceTable'), edge.data('targetTable')]);
+    currentGraph.inspector.scrollTop = 0;
+    highlightRelationship(edge);
     updateOpenDataButton();
     syncVirtualModuleBadges();
     return edge;
@@ -1336,8 +1282,7 @@ function restoreGraphState() {
         const selectedEdge = currentGraph.cy.getElementById(currentGraph.selectedEdgeId);
 
         if (selectedEdge.nonempty()) {
-            highlightConnectedElements(currentGraph.cy, selectedEdge);
-            syncEntryHighlights([], [selectedEdge.data('sourceTable'), selectedEdge.data('targetTable')]);
+            highlightRelationship(selectedEdge);
             return;
         }
     }
@@ -1391,30 +1336,22 @@ function applyReadableLayoutPositions(cy, { variant = 0 } = {}) {
 
     const geometry = getReadableLayoutGeometry(variant);
     const rankById = new Map(nodes.map(node => [node.id(), 0]));
+    const incoming = new Map(nodes.map(node => [node.id(), node.indegree(false)]));
+    const remaining = new Map(nodes.map(node => [node.id(), node]));
+    const ready = nodes.filter(node => incoming.get(node.id()) === 0);
 
-    for (let iteration = 0; iteration < nodes.length; iteration += 1) {
-        let changed = false;
-
-        cy.edges().forEach(edge => {
-            const source = edge.source();
-            const target = edge.target();
-
-            if (source.id() === target.id()) {
-                return;
-            }
-
-            const sourceRank = rankById.get(source.id()) ?? 0;
-            const targetRank = rankById.get(target.id()) ?? 0;
-
-            if (targetRank < sourceRank + 1) {
-                rankById.set(target.id(), sourceRank + 1);
-                changed = true;
-            }
+    // Place each node once. If only cycles remain, start at a stable node and ignore back edges.
+    while (remaining.size) {
+        const source = ready.pop() ?? remaining.values().next().value;
+        remaining.delete(source.id());
+        source.outgoers('edge').forEach(edge => {
+            const id = edge.target().id();
+            const target = remaining.get(id);
+            if (!target) return;
+            rankById.set(id, Math.max(rankById.get(id), rankById.get(source.id()) + 1));
+            incoming.set(id, incoming.get(id) - 1);
+            if (incoming.get(id) === 0) ready.push(target);
         });
-
-        if (!changed) {
-            break;
-        }
     }
 
     const connectedNodes = nodes.filter(node => node.connectedEdges().nonempty());
@@ -1432,6 +1369,8 @@ function applyReadableLayoutPositions(cy, { variant = 0 } = {}) {
     const ranks = [...nodesByRank.keys()].sort((left, right) => left - right);
     const maxRank = ranks.at(-1) ?? 0;
     const connectedBaseX = -(maxRank * geometry.rankSpacing) / 2;
+    const rows = Math.max(1, ...ranks.map(rank => nodesByRank.get(rank).length));
+    const isolatedY = -((rows + 1) / 2) * geometry.rowSpacing;
 
     ranks.forEach(rank => {
         const group = (nodesByRank.get(rank) ?? []).sort((left, right) => {
@@ -1458,7 +1397,6 @@ function applyReadableLayoutPositions(cy, { variant = 0 } = {}) {
                     rank * geometry.rankSpacing +
                     getLayoutVariantOffset(geometry.variant, rank, index, 'x'),
                 y:
-                    geometry.connectedBaseY +
                     (index - (group.length - 1) / 2) * geometry.rowSpacing +
                     (rank % 2 === 0 ? 0 : 58) +
                     getLayoutVariantOffset(geometry.variant, rank, index, 'y'),
@@ -1471,7 +1409,7 @@ function applyReadableLayoutPositions(cy, { variant = 0 } = {}) {
             x:
                 (index - (isolatedNodes.length - 1) / 2) * geometry.isolatedSpacing +
                 getLayoutVariantOffset(geometry.variant, -1, index, 'x'),
-            y: geometry.isolatedY + getLayoutVariantOffset(geometry.variant, -1, index, 'y'),
+            y: isolatedY + getLayoutVariantOffset(geometry.variant, -1, index, 'y'),
         });
     });
 }
@@ -1482,7 +1420,7 @@ function runLayout(cy, onStop, { randomize = false } = {}) {
     }
 
     applyReadableLayoutPositions(cy, { variant: currentGraph?.layoutVariant ?? 0 });
-    cy.fit(cy.elements(), 90);
+    cy.fit(cy.elements(), 36);
     syncVirtualModuleBadges();
 
     if (typeof onStop === 'function') {
@@ -1550,7 +1488,6 @@ export function setupToolbar(cy) {
                 scheduleGraphStatePersist();
                 break;
             case 'relayout':
-                hideEdgeReadout();
                 runLayout(cy, () => {
                     if (currentGraph?.selectedTableName) {
                         const selectedNode = cy.getElementById(getTableId(currentGraph.selectedTableName));
@@ -1697,8 +1634,6 @@ export async function mountStructureGraph(snapshot) {
 
     cy.on('tap', 'edge', event => {
         applyEdgeSelection(event.target);
-        showEdgeReadout(event.target, event.renderedPosition);
-        updateOpenDataButton();
         scheduleGraphStatePersist();
     });
 
@@ -1711,26 +1646,32 @@ export async function mountStructureGraph(snapshot) {
         syncVirtualModuleBadges();
     });
 
+    let previewedEdge = null;
     cy.on('mouseover', 'edge', event => {
-        const edge = event.target;
-        highlightConnectedElements(cy, edge);
-        syncEntryHighlights([], [edge.data('sourceTable'), edge.data('targetTable')]);
-        showEdgeReadout(edge, event.renderedPosition);
+        previewedEdge = event.target.id();
+        highlightRelationship(event.target);
         syncVirtualModuleBadges();
     });
 
-    cy.on('mousemove', 'edge', event => {
-        showEdgeReadout(event.target, event.renderedPosition);
-    });
+    const endPreview = () => {
+        if (!previewedEdge) return;
+        const selected = previewedEdge === currentGraph.selectedEdgeId;
+        previewedEdge = null;
+        if (selected) return;
 
-    cy.on('mouseout', 'edge', () => {
         hideEdgeReadout();
         restoreGraphState();
         syncVirtualModuleBadges();
-    });
+    };
+    cy.on('mouseout', 'edge', endPreview);
+    canvas.addEventListener('mouseleave', endPreview);
+    currentGraph.cleanup.push(() => canvas.removeEventListener('mouseleave', endPreview));
 
-    cy.on('pan zoom', () => {
-        hideEdgeReadout();
+    cy.on('pan zoom resize', () => {
+        endPreview();
+        if (currentGraph?.selectedEdgeId) {
+            positionEdgeReadout(cy.getElementById(currentGraph.selectedEdgeId));
+        }
         syncVirtualModuleBadges();
         scheduleGraphStatePersist(300);
     });

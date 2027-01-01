@@ -75,7 +75,9 @@ SQLite Hub keeps that workflow sharp:
 
 [![SQLite Hub relationship graph](./frontend/assets/mockups/structure_1.webp)](./frontend/assets/mockups/structure_1.webp)
 
-Inspect tables, views, indexes, triggers, columns, declared types, primary keys, nullability, foreign keys, and DDL without losing pace. The searchable object list and relationship graph support fit, relayout, selection clearing, direct navigation to table data, and a hideable inspector/sidebar. Virtual tables and SQLite shadow tables are visually marked; shadow tables are grouped separately and connected to their owning virtual table in the graph. Clicking a relationship edge opens a join preview with the mapped columns and a copyable SQL `JOIN` snippet.
+Inspect tables, views, indexes, triggers, columns, declared types, primary keys, nullability, foreign keys, and DDL without losing pace. The searchable object list and relationship graph support fit, relayout, selection clearing, direct navigation to table data, and a hideable inspector/sidebar. Virtual tables and SQLite shadow tables are visually marked; shadow tables are grouped separately and connected to their owning virtual table in the graph.
+
+The table inspector shows outgoing foreign keys under **References** and incoming ones under **Referenced by**. Each foreign key draws one arrow, even if it spans several columns. Select an arrow to see all column pairs, with the source in turquoise and the target in yellow, and copy the SQL `JOIN` from the inspector.
 
 ### Generate Types
 

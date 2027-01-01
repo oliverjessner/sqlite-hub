@@ -42,6 +42,74 @@ function buildStructureState() {
   };
 }
 
+function table(name, foreignKeys = []) {
+  return { name, type: "table", columns: [], foreignKeys };
+}
+
+function foreignKey(id, referencedTable, columns) {
+  const mappings = Object.entries(columns).map(([from, to], sequence) => ({ sequence, from, to }));
+  return { id, referencedTable, mappings };
+}
+
+async function checkInspectorCounts(tables, expected) {
+  const { renderStructureView } = await loadStructureViewModule();
+  const state = buildStructureState();
+  state.structure.data.grouped.tables = tables;
+  state.structure.data.graph.tables = tables;
+  for (const [name, [outgoing, incoming]] of Object.entries(expected)) {
+    state.structure.selectedName = name;
+    const { main } = renderStructureView(state);
+    assert.doesNotMatch(main, /FK Links/);
+    const cards = main.matchAll(/structure-graph__summary-label">([^<]+)<\/div>\s*<div class="structure-graph__summary-value">(\d+)</g);
+    const counts = Object.fromEntries(Array.from(cards, ([, label, value]) => [label, Number(value)]));
+    assert.equal(counts.References, outgoing, `${name} references`);
+    assert.equal(counts["Referenced by"], incoming, `${name} referenced by`);
+  }
+}
+
+test("Structure counts each foreign key once and preserves every composite join condition", async () => {
+  const { buildGraphElements } = await import("../frontend/js/components/structureGraph.js");
+  const tables = [
+    table("markets"),
+    table("listings", [foreignKey(0, "markets", { country: "country", market: "code" })]),
+    table("users"),
+    table("messages", [foreignKey(0, "Users", { sender: "id" }), foreignKey(1, "users", { recipient: "id" })]),
+  ];
+  await checkInspectorCounts(tables, { markets: [0, 1], listings: [1, 0], users: [0, 2], messages: [2, 0] });
+
+  const edges = buildGraphElements({ tables }).filter(element => element.group === "edges");
+  assert.equal(edges.length, 3);
+  assert.equal(new Set(edges.map(edge => edge.data.id)).size, 3);
+  const listing = edges.find(edge => edge.data.sourceTable === "listings");
+  assert.deepEqual(listing.data.joinConditions, [
+    { sourceTable: "listings", targetTable: "markets", sourceColumn: "country", targetColumn: "country" },
+    { sourceTable: "listings", targetTable: "markets", sourceColumn: "market", targetColumn: "code" },
+  ]);
+});
+
+test("Structure keeps long composite labels compact without dropping column pairs", async () => {
+  const { buildGraphElements } = await import("../frontend/js/components/structureGraph.js");
+  const key = foreignKey(0, "parent", { a: "w", b: "x", c: "y", d: "z" });
+  const elements = buildGraphElements({ tables: [table("parent"), table("child", [key])] });
+  const edge = elements.find(element => element.group === "edges");
+  assert.equal(edge.data.label, "4 column pairs");
+  assert.deepEqual(edge.data.joinConditions.map(pair => pair.targetColumn), ["w", "x", "y", "z"]);
+});
+
+test("Structure counts cycles and self-references in both directions and excludes shadow links", async () => {
+  const tables = [
+    table("teams", [foreignKey(0, "members", { leader: "id" })]),
+    table("members", [foreignKey(0, "teams", { team: "id" })]),
+    table("folders", [foreignKey(0, "folders", { parent: "id" })]),
+    table("isolated"),
+    { ...table("docs"), isVirtual: true },
+    { ...table("docs_data"), isShadow: true, shadowOwnerTable: "docs" },
+  ];
+  await checkInspectorCounts(tables, {
+    teams: [1, 1], members: [1, 1], folders: [1, 1], isolated: [0, 0], docs: [0, 0], docs_data: [0, 0],
+  });
+});
+
 test("structure toolbar groups graph format actions in a dropdown", async () => {
   const { renderStructureView } = await loadStructureViewModule();
   const { main } = renderStructureView(buildStructureState());

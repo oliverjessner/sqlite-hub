@@ -156,6 +156,11 @@ All app modals use the shared shell in `frontend/js/components/modal.js` through
 - Size Sheets columns from their headers and a small sample of loaded rows. Preserve saved widths and keep columns stable as virtual pages load. Outline the focused cell and use the status area below the grid to explain editing restrictions and unavailable actions.
 - In Browse, keep **Duplicate table…** separate from file export. Both use the applied filter and sort order across all pages. Show that selection in the export dialog, then the format and file name. Update the extension when the format changes and show the row count on the export button once available.
 
+## Structure
+
+- Count each foreign key once per direction. **References** counts outgoing keys and **Referenced by** counts incoming keys. A self-reference appears once in each count. Keep shadow ownership links separate.
+- Draw one arrow per foreign key. Keep all mapped columns readable at any zoom while the arrow is selected. Use turquoise for the source and yellow for the target, with an arrow to indicate direction independently of color.
+
 ## SQL Editor tabs
 
 - Below the editor’s two-column breakpoint (80rem), open Query History on demand. **Back to Editor** and Escape return focus to the SQL draft and restore its selection. Clear a filled search or close a nested menu or detail drawer first on Escape. Keep the wide layout preference separate.

@@ -608,6 +608,81 @@ test("Overview fits long database names on mobile and links isolated tables to S
   assert.equal(new URL(page.url()).hash, hash);
 });
 
+test("Structure counts a composite foreign key once and keeps both column pairs visible after selection", async t => {
+  const { page, url, connectionManager } = await createBrowserSession(t);
+  connectionManager.getActiveDatabase().exec(`
+    CREATE TABLE markets (country TEXT, code TEXT, PRIMARY KEY (country, code));
+    CREATE TABLE listings (country TEXT, market TEXT, FOREIGN KEY (country, market) REFERENCES markets);
+    CREATE TABLE receipts (id INTEGER PRIMARY KEY, invoice_id INTEGER REFERENCES invoices(id));
+    CREATE TABLE invoices (id INTEGER PRIMARY KEY, receipt_id INTEGER REFERENCES receipts(id));
+  `);
+  await page.goto(url + "/#/structure/listings");
+  const graph = page.locator("[data-structure-graph-canvas]");
+  const inspector = page.locator("[data-structure-graph-inspector]");
+  const readout = page.locator("[data-structure-graph-edge-readout]");
+  async function checkRelationships(table, references, referencedBy) {
+    await inspector.locator(".structure-graph__title").filter({ hasText: table }).waitFor();
+    for (const [label, expected] of [["References", references], ["Referenced by", referencedBy]]) {
+      const card = inspector.locator(".structure-graph__summary-card").filter({
+        has: page.locator(".structure-graph__summary-label").filter({ hasText: label }),
+      });
+      assert.equal(await card.locator(".structure-graph__summary-value").innerText(), String(expected), table + " " + label);
+    }
+  }
+  await graph.locator("canvas").first().waitFor();
+  await checkRelationships("listings", 1, 0);
+
+  // Read only the geometry from Cytoscape so Playwright exercises the real canvas hit testing.
+  const { count, midpoint, target, visible } = await graph.evaluate(el => {
+    const cy = el._cyreg.cy;
+    const edges = cy.edges().filter(edge => edge.data("sourceTable") === "listings");
+    const visible = cy.nodes().every(node => {
+      const { x, y } = node.renderedPosition();
+      return x >= 0 && x <= cy.width() && y >= 0 && y <= cy.height();
+    });
+    return {
+      count: edges.length, visible,
+      midpoint: edges.first().renderedMidpoint(),
+      target: edges.first().target().renderedPosition(),
+    };
+  });
+  assert.ok(visible, "a cycle must not push the other tables out of the viewport");
+  assert.equal(count, 1);
+  await graph.click({ position: midpoint });
+  const sql = inspector.locator("[data-structure-graph-join-sql]");
+  await sql.waitFor();
+  assert.equal((await sql.textContent()).trim().replace(/\s+/g, " "),
+    'SELECT * FROM "listings" JOIN "markets" ON "listings"."country" = "markets"."country" AND "listings"."market" = "markets"."code";');
+
+  const other = await graph.evaluate(el =>
+    el._cyreg.cy.edges().filter(edge => edge.data("sourceTable") === "invoices").first().renderedMidpoint());
+  await graph.hover({ position: other });
+  await readout.getByText("invoices.receipt_id", { exact: true }).waitFor();
+  await page.mouse.move(1, 1);
+  await readout.getByText("listings.market", { exact: true }).waitFor();
+  assert.deepEqual(await readout.locator(".structure-graph__edge-readout-path").allTextContents(), [
+    "listings.country → markets.country",
+    "listings.market → markets.code",
+  ]);
+  await graph.click({ position: target });
+  await checkRelationships("markets", 0, 1);
+  await readout.waitFor({ state: "hidden" });
+});
+
+test("Structure distinguishes both sides of a self-reference in the join preview", async t => {
+  const { page, url, connectionManager } = await createBrowserSession(t);
+  const db = connectionManager.getActiveDatabase();
+  db.exec("CREATE TABLE folders (id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES folders(id))");
+  await page.goto(url + "/#/structure/folders");
+  const graph = page.locator("[data-structure-graph-canvas]");
+  await graph.locator("canvas").first().waitFor();
+  const position = await graph.evaluate(el => el._cyreg.cy.edges().first().renderedMidpoint());
+  await graph.click({ position });
+  const preview = await page.locator("[data-structure-graph-join-sql]").textContent();
+  assert.match(preview, /"source"\."parent_id" = "target"\."id"/);
+  assert.doesNotThrow(() => db.prepare(preview));
+});
+
 const advisorPath = "/api/data/notes/advisor";
 
 async function openAdvisor(t) {
