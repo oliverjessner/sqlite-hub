@@ -1,6 +1,6 @@
 const express = require("express");
 const { DatabaseRequiredError, route, successResponse } = require("../utils/errors");
-const { registerChartDeletion } = require("./chartDeletion");
+const { registerChartDeletion, registerDeletion } = require("./chartDeletion");
 
 function parseBooleanFlag(value) {
   if (typeof value === "boolean") {
@@ -118,19 +118,18 @@ function createSqlRouter({ appStateStore, chartImageService, connectionManager, 
     })
   );
 
-  registerChartDeletion(router, "/history", {
-    appStateStore,
+  registerDeletion(router, "/history", {
     connectionManager,
-    getCharts: databaseKey => appStateStore.getQueryHistoryChartsForDatabase(databaseKey, { onlyUnsaved: true }),
-    remove(databaseKey, charts) {
-      const deletedCount = appStateStore.clearRecentQueryHistoryForDatabase(databaseKey);
+    preview: databaseKey => appStateStore.getUnsavedHistoryDeletion(databaseKey).impact,
+    remove(databaseKey, params, checkImpact) {
+      const { deletedCount, charts } = appStateStore.deleteUnsavedHistory(databaseKey, checkImpact);
 
       charts.forEach((chart) => chartImageService?.deleteChartImage(databaseKey, chart.id));
 
       return {
         message: deletedCount
-          ? "Recent query history cleared for the active database. Saved queries were kept."
-          : "No non-saved query history was found for the active database.",
+          ? `Deleted ${deletedCount} unsaved ${deletedCount === 1 ? "query" : "queries"}.`
+          : "No unsaved queries to delete.",
         data: { deletedCount },
       };
     },

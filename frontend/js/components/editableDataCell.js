@@ -1,4 +1,4 @@
-import { escapeHtml, formatCellValue, isBlobPreview, truncateMiddle } from '../utils/format.js';
+import { escapeHtml, formatCellValue, formatNumber, isBlobPreview, truncateMiddle } from '../utils/format.js';
 import { renderDataValueBadge } from './badges.js';
 
 const editHint = 'Enter saves changes. Tab saves changes and moves. Escape cancels.';
@@ -60,16 +60,16 @@ export function getAdjacentDataCell(state, cell, direction) {
     return null;
 }
 
-export function renderEditableDataCell(state, row, rowIndex, columnName, widthClass) {
+export function renderEditableDataCell(state, row, rowIndex, columnName) {
     const reason = getDataCellReadonlyReason(state, row, columnName);
     const editing = !reason && isSameDataCell(state.dataBrowser.editingCell, rowIndex, columnName);
     const attrs = `data-sheet-cell data-row-index="${rowIndex}" data-column-name="${escapeHtml(columnName)}"`;
-    const cellAttrs = `${attrs} ${reason ? '' : 'data-action="edit-data-cell" tabindex="0"'} title="${escapeHtml(reason || `Click to edit. ${editHint} Untouched NULL values stay NULL.`)}"`;
+    const cellAttrs = `${attrs} tabindex="0" ${reason ? 'aria-readonly="true"' : 'data-action="edit-data-cell"'} title="${escapeHtml(reason || `Click to edit. ${editHint} Untouched NULL values stay NULL.`)}"`;
     if (!editing) {
         const value = row[columnName];
         return {
             attrs: cellAttrs,
-            markup: renderDataValueBadge(value) || `<span class="block ${widthClass} overflow-hidden text-ellipsis whitespace-nowrap">${escapeHtml(truncateMiddle(formatCellValue(value), 48))}</span>`,
+            markup: renderDataValueBadge(value) || `<span class="block overflow-hidden text-ellipsis whitespace-nowrap">${escapeHtml(truncateMiddle(formatCellValue(value), 48))}</span>`,
         };
     }
 
@@ -112,9 +112,58 @@ export function focusDataCellEditor(root) {
     }
 }
 
+// Focus follows the mounted cells, including virtual rows. Never read or save a draft here.
+export function syncSheetFocus(target) {
+    const cell = target.closest('[data-sheet-cell], [data-data-sheet-header]');
+    if (!cell) return;
+    const workspace = cell.closest('[data-data-workspace]');
+    const status = workspace.querySelector('[data-sheet-cell-status]');
+    const { columnName, rowIndex } = cell.dataset;
+    const heading = rowIndex == null;
+    const location = document.createElement('code');
+    location.textContent = heading ? columnName : `Row ${formatNumber(Number(rowIndex) + 1)} · ${columnName}`;
+    const reason = heading
+        ? cell.querySelector('summary')?.getAttribute('aria-description') || cell.querySelector('[data-sheet-column-lock]')?.title
+        : cell.getAttribute('aria-readonly') ? cell.title : '';
+    const hint = heading ? 'Column actions' : cell.hasAttribute('data-sheet-editing') ? 'Editing' : 'Enter to edit';
+    status.replaceChildren(location, ` ${reason || hint}`);
+
+    // Don't move a pointer target between pointerdown and click.
+    if (heading || !target.matches(':focus-visible')) return;
+    // Tab can move an editor past the viewport or behind the sticky row numbers.
+    const scroll = cell.closest('[data-sheets-infinite-scroll]');
+    const bounds = scroll.getBoundingClientRect();
+    const rect = cell.getBoundingClientRect();
+    const left = bounds.left + cell.parentElement.firstElementChild.offsetWidth;
+    const right = bounds.left + scroll.clientWidth;
+    if (rect.left < left || rect.width > right - left) scroll.scrollLeft += rect.left - left;
+    else if (rect.right > right) scroll.scrollLeft += rect.right - right;
+    const top = cell.closest('table').tHead.getBoundingClientRect().height + bounds.top;
+    const bottom = bounds.top + scroll.clientHeight;
+    if (rect.top < top) scroll.scrollTop -= Math.ceil(top - rect.top);
+    else if (rect.bottom > bottom) scroll.scrollTop += Math.ceil(rect.bottom - bottom);
+}
+
+export function positionSheetColumnMenu(menu) {
+    const panel = menu.querySelector('[role="menu"]');
+    const scroll = menu.closest('[data-sheets-infinite-scroll]');
+    const bounds = scroll.getBoundingClientRect();
+    const end = menu.getBoundingClientRect().right - bounds.left;
+    const available = bounds.top + scroll.clientHeight - panel.getBoundingClientRect().top;
+    panel.style.maxHeight = `${Math.max(0, available)}px`;
+    panel.style.maxWidth = `${scroll.clientWidth}px`;
+    const right = Math.max(panel.offsetWidth, Math.min(end, scroll.clientWidth));
+    panel.style.right = `${end - right}px`;
+    // A disabled menu item is skipped by Tab. Keep its reason reachable in short windows.
+    const reason = panel.querySelector('.data-sheet-column-menu__reason');
+    if (reason) reason.tabIndex = panel.scrollHeight > panel.clientHeight ? 0 : -1;
+}
+
 // Keep the existing grid and scroll container mounted when only cell content changed.
 export function patchDataGridCells(currentWorkspace, nextWorkspace) {
-    const stripRows = markup => markup.replace(/(<tbody\b[^>]*>)[\s\S]*?<\/tbody>/, '$1</tbody>');
+    const stripRows = markup => markup
+        .replace(/(<tbody\b[^>]*>)[\s\S]*?<\/tbody>/, '$1</tbody>')
+        .replace(/(<span data-sheet-cell-status[^>]*>)[\s\S]*?<\/span>/, '$1</span>');
     if (stripRows(currentWorkspace.innerHTML) !== stripRows(nextWorkspace.innerHTML)) return false;
     const currentCells = currentWorkspace.querySelectorAll('[data-sheet-cell]');
     const nextCells = nextWorkspace.querySelectorAll('[data-sheet-cell]');

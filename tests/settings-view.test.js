@@ -15,7 +15,7 @@ function loadSettingsViewModule() {
   return settingsViewModulePromise;
 }
 
-test("settings view shows SQLite runtime version and custom port command", async () => {
+test("Settings Information labels the installed app and runtime, with a copyable command and project links", async () => {
   const { renderSettingsView } = await loadSettingsViewModule();
   const rendered = renderSettingsView({
     settings: {
@@ -26,12 +26,15 @@ test("settings view shows SQLite runtime version and custom port command", async
     },
   });
 
-  assert.match(rendered.main, /SQLite_Runtime/);
-  assert.match(rendered.main, /3\.53\.1/);
-  assert.match(rendered.main, /sqlite-hub serve --port PORT/);
-  assert.match(rendered.main, /Version_Check/);
+  assert.match(rendered.main, /Installed version/);
+  assert.match(rendered.main, /SQLite Hub 1\.2\.3/);
+  assert.match(rendered.main, /SQLite runtime 3\.53\.1/);
+  assert.match(rendered.main, /<code[^>]*data-cli-command>sqlite-hub serve --port 4181<\/code>/);
+  assert.match(rendered.main, /data-action="copy-cli-command"/);
+  assert.match(rendered.main, /<footer[^>]*>[\s\S]*href="https:\/\/oliverjessner\.at"[\s\S]*href="https:\/\/github\.com\/oliverjessner\/sqlite-hub"[\s\S]*<\/footer>/);
+  assert.doesNotMatch(rendered.main, /--port PORT|Current_Version|Version_Check/);
   assert.match(rendered.main, /data-action="check-app-version"/);
-  assert.match(rendered.main, /Check Updates/);
+  assert.match(rendered.main, /Check for updates/);
   assert.match(rendered.main, /No version check has been run yet\./);
   assert.match(rendered.main, /data-section="information"/);
   assert.match(rendered.main, /data-section="api-tokens"/);
@@ -58,9 +61,35 @@ test("settings view shows available app updates", async () => {
     },
   });
 
-  assert.match(rendered.main, /New Version Available/);
-  assert.match(rendered.main, /Current v1\.0\.1 · Latest v1\.1\.0/);
-  assert.match(rendered.main, /Open Release/);
+  assert.match(rendered.main, /Update available\./);
+  assert.match(rendered.main, /Latest release<\/span> <strong>1\.1\.0<\/strong>/);
+  assert.match(rendered.main, /Open release/);
+  assert.match(rendered.main, /href="https:\/\/www\.npmjs\.com\/package\/sqlite-hub\/v\/1\.1\.0"/);
+});
+
+test("Settings distinguishes an equal release from a newer installation and hides stale results while offline", async () => {
+  const { renderSettingsView } = await loadSettingsViewModule();
+  const currentVersion = "1.10.0";
+  const render = (latestVersion, state = {}) => renderSettingsView({ settings: {
+    appVersion: currentVersion,
+    versionCheck: { currentVersion, latestVersion, updateAvailable: false },
+    ...state,
+  } }).main;
+
+  assert.match(render("1.10.0"), /up to date/i);
+  assert.match(render("v1.10.0+build.2"), /up to date/i);
+  const ahead = render("1.9.9");
+  assert.match(ahead, /Your installed version is newer\./);
+  assert.match(ahead, /1\.9\.9/);
+  assert.doesNotMatch(ahead, /up to date|Open release/i);
+  const loading = render("1.9.9", { versionCheckLoading: true });
+  assert.match(loading, /aria-disabled="true"/);
+  const offline = render("1.9.9", { versionCheckError: { code: "VERSION_CHECK_FAILED" } });
+  assert.match(offline, /Could not check for updates/);
+  assert.match(offline, /SQLite Hub 1\.10\.0/);
+  for (const html of [loading, offline, render(null)]) {
+    assert.doesNotMatch(html, /1\.9\.9|up to date|is newer|Open release/i);
+  }
 });
 
 test("settings view scopes API token controls to the active database", async () => {
@@ -113,8 +142,8 @@ test("settings view scopes API token controls to the active database", async () 
   assert.match(rendered.main, /data-action="open-delete-api-token-modal"/);
   assert.match(rendered.main, /<span class="material-symbols-outlined text-sm">delete<\/span>\s*Delete/);
   assert.match(rendered.main, /bg-surface-container-lowest/);
-  assert.doesNotMatch(rendered.main, /sqlite-hub serve --port PORT/);
-  assert.doesNotMatch(rendered.main, /Open Github/);
+  assert.doesNotMatch(rendered.main, /data-cli-command|sqlite-hub serve --port/);
+  assert.doesNotMatch(rendered.main, /github\.com\/oliverjessner\/sqlite-hub/);
   assert.doesNotMatch(rendered.main, /token_hash/);
 });
 

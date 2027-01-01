@@ -1,3 +1,11 @@
+export const TEXT_EXPORT_FORMAT_LABELS = {
+  csv: "CSV",
+  tsv: "TSV",
+  md: "Markdown",
+  json: "JSON",
+  parquet: "Parquet",
+};
+
 export const TEXT_EXPORT_EXTENSIONS = {
   csv: "csv",
   tsv: "tsv",

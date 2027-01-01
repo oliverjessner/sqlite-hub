@@ -75,7 +75,9 @@ SQLite Hub keeps that workflow sharp:
 
 [![SQLite Hub relationship graph](./frontend/assets/mockups/structure_1.webp)](./frontend/assets/mockups/structure_1.webp)
 
-Inspect tables, views, indexes, triggers, columns, declared types, primary keys, nullability, foreign keys, and DDL without losing pace. The searchable object list and relationship graph support fit, relayout, selection clearing, direct navigation to table data, and a hideable inspector/sidebar. Virtual tables and SQLite shadow tables are visually marked; shadow tables are grouped separately and connected to their owning virtual table in the graph. Clicking a relationship edge opens a join preview with the mapped columns and a copyable SQL `JOIN` snippet.
+Inspect tables, views, indexes, triggers, columns, declared types, primary keys, nullability, foreign keys, and DDL without losing pace. The searchable object list and relationship graph support fit, relayout, selection clearing, direct navigation to table data, and a hideable inspector/sidebar. Virtual tables and SQLite shadow tables are visually marked; shadow tables are grouped separately and connected to their owning virtual table in the graph.
+
+The table inspector shows outgoing foreign keys under **References** and incoming ones under **Referenced by**. Each foreign key draws one arrow, even if it spans several columns. Select an arrow to see all column pairs, with the source in turquoise and the target in yellow, and copy the SQL `JOIN` from the inspector.
 
 ### Generate Types
 
@@ -112,7 +114,9 @@ Selecting a table in **Browse** or **Sheets** updates the address so you can rel
 
 Browse is the focused database view for scanning rows, filtering and sorting columns, opening the row editor, moving through pages, and exporting full tables as CSV, TSV, Markdown, JSON, or Parquet. Virtual and shadow tables are tagged in the table list, and shadow tables open read-only.
 
-Sheets provides a spreadsheet-like view at `#/sheets`. It keeps column headers and row numbers visible and lets you edit writable cells directly. Locks indicate editing restrictions and links mark foreign keys. Each column has a settings menu for sorting, inserting a column to either side, renaming and deleting. Drag column borders to resize them. Widths are saved per database and table.
+Sheets provides a spreadsheet-like view at `#/sheets`. It keeps column headers and row numbers visible and lets you edit writable cells directly. Locks indicate editing restrictions and links mark foreign keys. Focus a cell to see its position and any editing restriction below the grid. Each column has a settings menu for sorting, inserting a column to either side, renaming and deleting.
+
+Sheets sizes each column from its heading and up to 32 loaded rows. Drag a column border to override its width. Sheets remembers manual widths per database and table in the current browser.
 
 Choose **Add row** in the Sheets header to insert a row using SQLite defaults without scrolling to the end. **Show new row** opens the latest addition in the Row Editor, even if it falls outside the current filter. **Add row** is disabled when a required column has no usable default. SQLite checks constraints and triggers when you insert the row.
 
@@ -124,7 +128,9 @@ Use `Generate` in Browse to create local synthetic test rows from the current ta
 
 [![SQLite Hub synthetic data generator](./frontend/assets/mockups/browse_3_generate_data_modal.webp)](./frontend/assets/mockups/browse_3_generate_data_modal.webp)
 
-Browse also supports duplicating exports as a new table, searchable and hideable table navigation, page sizes up to 250 rows, and advanced filters with column/operator/value controls. Text filters support case-insensitive `contains`, `not contains`, and exact `equals` matching. Browse and Sheets remember hidden table navigation independently.
+In Browse, choose **Export**, select a format and edit the file name. The extension follows the format. The export button shows the row count when available. **Duplicate table…** opens a separate draft in Table Designer. Both actions include all matching rows across all pages in the current sort order. On narrow screens, find both actions under **More**.
+
+Browse also supports searchable and hideable table navigation, page sizes up to 250 rows, and advanced filters with column/operator/value controls. Text filters support case-insensitive `contains`, `not contains`, and exact `equals` matching. Browse and Sheets remember hidden table navigation independently.
 
 Browse waits 200 ms after you stop typing. Press **Enter** to search immediately or clear the value to restore all rows. Changing the filter or leaving the page cancels the previous search. Results and totals come from the same read-only snapshot. You can use **Next** while Browse is still counting matches.
 
@@ -153,7 +159,9 @@ The Row Editor adds contextual previews without changing the stored raw value:
 
 [![SQLite Hub SQL editor with Performance details open](./frontend/assets/mockups/sql_editor_1.webp)](./frontend/assets/mockups/sql_editor_1.webp)
 
-Write queries in a syntax-highlighted editor, execute them with the Run button or `Shift + Enter`, format SQL with the editor Format button, inspect results in the same workflow, and export result sets as CSV, TSV, Markdown, JSON, Parquet, or duplicate them as a table.
+Write queries in a syntax-highlighted editor. Use **Editor → Format** to format SQL and **Execute** or `Shift + Enter` to run it. Export result sets as CSV, TSV, Markdown, JSON or Parquet, or duplicate them as a table.
+
+Opening a named query from History shows its title in the tab. Before the first run, a single status line leaves room for SQL. Once results or an error appear, drag the divider or focus it and press ↑ or ↓ to resize the panes.
 
 Query drafts survive reloads, query history can be searched and saved, and direct single-table `SELECT` results can be edited or deleted from the result grid when a stable row identity is available.
 
@@ -161,18 +169,18 @@ Use **+** beside the SQL tabs or **Editor → New tab** to start a blank query. 
 
 Use **×** to close a SQL tab. Closing the last tab leaves an empty editor. **Editor → Reopen closed tab** restores the last nonempty draft you closed. This option is available until you reload the page or switch databases.
 
-For results over 100 rows, the grid renders a window of rows as you scroll. Use ↑, ↓, Home and End to move between rows. Enter opens an editable row and Escape returns to it. Sorting, column actions and **Export displayed rows** use the entire loaded result. The browser’s Find command can only search rows currently in the page.
+For results over 100 rows, the grid renders a window of rows as you scroll. Use ↑, ↓, Home and End to move between rows. Enter opens an editable row and Escape returns to it. Sorting, column actions and exports from **Displayed rows** use the entire loaded result. The browser’s Find command can only search rows currently in the page.
 
 You can navigate to another view while a query runs. Leaving the editor does not cancel the query. The server runs SQL, chart queries, and exports in submission order on a background worker. The editor keeps its transaction and temporary tables across runs until you switch or close the database. The data browser uses a separate connection and sees committed changes.
 
 While **Transaction open** is visible, use **COMMIT** to save changes or **ROLLBACK** to discard them. Both actions keep the SQL draft. Switching databases asks you to commit, roll back, or cancel the switch and keep working. If the commit fails, SQLite Hub stays on the current database.
 
-**Query modified** means the SQL draft differs from the query that produced the grid. Choose the source before choosing an export format or duplicating the result as a table.
+In **Export**, choose a source, format and file name. Changing the format updates the file extension and shows sample data or an example schema for Parquet. The example uses no query data and runs no SQL. **Query modified** means the SQL draft differs from the query that produced the grid.
 
-- **Export displayed rows** is selected when a result is available. It keeps the grid order, the 5,000-row preview limit and any BLOB previews, even if the draft or database has changed. CSV, TSV, Markdown and JSON are generated in the browser. For Parquet, only the displayed columns and values go to the local server, subject to the 10 MiB JSON request limit.
-- **Run and export all** runs the current read-only SQL again on the active database. It exports the complete result, including full BLOBs, in query order. It can pick up later changes and is selected by default if there is no grid result.
+- **Displayed rows** is selected whenever a result set is available, even with zero rows. The export button shows the row count. Exporting keeps the grid order, the 5,000-row preview limit and any BLOB previews without running SQL again. CSV, TSV, Markdown and JSON are generated in the browser. For Parquet, only the displayed columns and values go to the local server, subject to the 10 MiB JSON request limit.
+- **Run full query** is selected when there is no grid result. Confirm with **Run query & export CSV** or the corresponding button for your format. SQLite Hub runs the current SQL in read-only mode on the active database and exports all results, including full BLOBs, in query order. This can pick up later changes.
 
-Displayed rows may contain uncommitted changes. **Run and export all** and Browse exports use the editor connection and can also include uncommitted changes, even when Browse displays only committed rows. Both export dialogs warn you while a transaction is open. Rolling back later cannot remove changes from a downloaded file.
+Displayed rows may contain uncommitted changes. **Run full query** and Browse exports use the editor connection and can also include uncommitted changes, even when Browse displays only committed rows. Both export dialogs warn you while a transaction is open. Rolling back later cannot remove changes from a downloaded file.
 
 [![SQLite Hub query export](./frontend/assets/mockups/sql_editor_3_query_export_modal.webp)](./frontend/assets/mockups/sql_editor_3_query_export_modal.webp)
 
@@ -208,6 +216,8 @@ The editor shows which statement failed when SQLite can identify it. For example
 
 SQLite Hub stores query history per database. You can browse recent and saved tabs, search SQL, titles, and notes, assign titles and notes, mark useful queries as saved, delete history entries, load older entries, re-run previous queries, reopen them in the editor, and execute saved queries from the CLI.
 
+**Query History → ⋯ → Delete all unsaved queries…** covers the entire active database, even when a search or tab hides some entries. The confirmation shows the number of unsaved queries and recorded runs, plus any affected charts. Deletion also removes their published chart PNGs. Saved queries, their runs and charts stay intact. If the selection changes, review the new counts before confirming again.
+
 ### Logs
 
 Logs combines SQL runs and access events for the active database. Server-wide MCP errors also appear here. The first page shows up to 80 entries. **Load More** keeps the original time window and excludes later arrivals so that new entries do not shift page boundaries. Select **Apply** to include the latest activity.
@@ -238,9 +248,9 @@ Create bar, line, pie/donut, and scatter charts from chartable `SELECT` query-hi
 
 Create and edit SQLite tables from the UI. The Table Designer includes a searchable table list, validation and migration warnings, and controls for column names, SQLite types, `NOT NULL`, `UNIQUE`, primary keys, SQL defaults, foreign-key tables/columns, and check constraints. Existing composite unique constraints are surfaced as schema metadata.
 
-**Duplicate as table** opens a draft from the chosen SQL editor result or the filtered, sorted Browse export. It preserves SQLite values and their order, including `NULL`, empty strings, whitespace and numeric-looking text. Mixed columns use BLOB affinity so SQLite can store different types in the same column. The draft copies values and column names. It does not recreate source indexes, keys or constraints.
+In SQL Editor, open **Export** and choose **Duplicate as table** for the displayed result or **Run query & duplicate as table** for a fresh read. In Browse, **Duplicate table…** uses all rows matching the current filter. The draft preserves SQLite values and their order, including `NULL`, empty strings, whitespace and numeric-looking text. Mixed columns use BLOB affinity so SQLite can store different types in the same column. The draft copies values and column names. It does not recreate source indexes, keys or constraints.
 
-Compare the source and target row counts before saving. Turn off **Fill** to create an empty table. If a displayed BLOB is incomplete, choose **Run and export all** for a fresh read of the full value. The original data stays untouched. Saving a draft is subject to the 10 MiB JSON request limit.
+Compare the source and target row counts before saving. Turn off **Fill** to create an empty table. If a displayed BLOB is incomplete, choose **Run full query** for a fresh read of the full value. The original data stays untouched. Saving a draft is subject to the 10 MiB JSON request limit.
 
 CSV, TSV, and JSON file imports use separate type inference and can also fill a new table. Every change produces a copyable live SQL preview that can be hidden or shown before the schema operation is applied.
 

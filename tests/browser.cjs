@@ -4,6 +4,7 @@ const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 const Database = require("better-sqlite3");
+const { ParquetReader } = require("parquetjs-lite");
 const { chromium } = require("playwright");
 const { createRuntime } = require("../server/bootstrap/createRuntime");
 const { listen } = require("../server/bootstrap/listen");
@@ -69,10 +70,11 @@ test("Load More keeps a log snapshot until the filters are applied again", async
   const names = Array.from({ length: 85 }, (_, i) => `Note ${i + 1}`);
   for (const name of names) record(name);
 
-  async function clickAndRead(selector) {
+  async function requestLogs(selector, option) {
+    const control = page.locator(selector);
     const [response] = await Promise.all([
       page.waitForResponse(r => new URL(r.url()).pathname === "/api/logs"),
-      page.locator(selector).click(),
+      option ? control.selectOption(option) : control.click(),
     ]);
     assert.equal(response.status(), 200);
     const params = new URL(response.url()).searchParams;
@@ -83,14 +85,14 @@ test("Load More keeps a log snapshot until the filters are applied again", async
   await page.goto(url + "/#/logs");
   const more = '[data-action="load-more-logs"]';
   await page.locator(more).waitFor();
-  const first = await clickAndRead('[data-action="set-log-filter"][data-field="range"][data-value="1h"]');
+  const first = await requestLogs('select[data-field="range"]', "1h");
   assert.ok(first.metadata.snapshot && first.metadata.from && first.metadata.to);
   assert.equal(first.params.has("snapshot"), false);
   await page.locator('[data-logs-meta="visible"][title="80"]').waitFor();
 
   // The new entry sorts first and is inside the original time window.
   record("New arrival", time + 60_000);
-  const next = await clickAndRead(more);
+  const next = await requestLogs(more);
   for (const key of ["snapshot", "from", "to"]) assert.equal(next.params.get(key), first.metadata[key]);
   assert.equal(next.params.get("offset"), "80");
   await page.locator('[data-logs-meta="visible"][title="85"]').waitFor();
@@ -99,7 +101,7 @@ test("Load More keeps a log snapshot until the filters are applied again", async
   assert.deepEqual((await targets.allTextContents()).map(text => text.trim()).sort(), names.sort());
   assert.equal(await page.locator(more).count(), 0);
 
-  const fresh = await clickAndRead('[data-form="logs-search"] button[type="submit"]');
+  const fresh = await requestLogs('[data-form="logs-search"] button[type="submit"]');
   for (const key of ["snapshot", "from", "to"]) assert.equal(fresh.params.has(key), false);
   assert.equal(fresh.params.get("offset"), "0");
   await page.locator('[data-logs-meta="matched"][title="86"]').waitFor();
@@ -110,16 +112,91 @@ test("Load More keeps a log snapshot until the filters are applied again", async
     databaseKey: sample.id, rawSql: "SELECT 42", status: "success",
     executedAt: new Date(time + 90_000).toISOString(),
   });
-  await clickAndRead('[data-form="logs-search"] button[type="submit"]');
+  await requestLogs('[data-form="logs-search"] button[type="submit"]');
   await page.locator('[data-logs-meta="matched"][title="87"]').waitFor();
   services.appStateStore.deleteQueryHistoryItem(historyId, sample.id);
-  await clickAndRead(more);
+  await requestLogs(more);
   await page.locator('[data-logs-meta="matched"][title="86"]').waitFor();
   assert.equal(await targets.count(), 80);
   assert.equal((await targets.first().textContent()).trim(), "New arrival");
-  await clickAndRead(more);
+  await requestLogs(more);
   await page.locator('[data-logs-meta="visible"][title="86"]').waitFor();
   assert.deepEqual((await targets.allTextContents()).map(text => text.trim()).sort(), [...names, "New arrival"].sort());
+});
+
+test("Logs keep active filters visible and group repeated errors locally across pages", async t => {
+  const { page, url, sample, services } = await createBrowserSession(t);
+  const store = services.appStateStore;
+  const time = Date.now() - 300_000;
+  for (let requestId = 1; requestId <= 82; requestId++) {
+    store.recordAccessLog({
+      databaseKey: sample.id, source: "mcp", action: "mcp.request.error", targetName: "notes",
+      status: "error", errorMessage: "Database is locked", startedAt: new Date(time + requestId * 1000).toISOString(),
+      metadata: { method: "tools/call", toolName: "read_table", requestId },
+    });
+  }
+  store.recordAccessLog({ databaseKey: sample.id, source: "user", action: "notes.view", status: "success" });
+  const requests = [];
+  page.on("request", request => {
+    if (new URL(request.url()).pathname === "/api/logs") requests.push(request);
+  });
+  await page.goto(url + "/#/logs");
+  await page.locator('[data-logs-meta="matched"][title="83"]').waitFor();
+  const toggle = page.locator('[data-action="toggle-log-filters"]');
+  const actor = page.locator('select[data-field="actor"]');
+  const summary = page.locator("[data-active-log-filters]").filter({ hasText: /Executed by: MCP/i });
+  assert.equal(await actor.isVisible(), false);
+  await toggle.click();
+  assert.ok(await page.locator('select[data-field="kind"]').isVisible());
+  assert.ok(await page.locator('select[data-field="queryType"]').isVisible());
+  await actor.selectOption("mcp");
+  await page.locator('[data-logs-meta="matched"][title="82"]').waitFor();
+  await toggle.click();
+  assert.equal(await actor.isVisible(), false);
+  await summary.waitFor();
+  const response = await requests.at(-1).response();
+  const { metadata } = await response.json();
+  assert.ok(metadata.snapshot);
+
+  const grouping = page.locator('input[data-bind="group-log-errors"]');
+  const group = page.locator('[data-action="toggle-log-group"]');
+  const rows = page.locator("[data-logs-table] tbody tr");
+  assert.equal(await grouping.isChecked(), false);
+  assert.equal(await rows.count(), 80);
+  await grouping.check();
+  await group.filter({ hasText: "80 events" }).waitFor();
+  assert.equal(await rows.count(), 1);
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 320, height: 568 });
+  const list = page.locator("[data-logs-table-scroll]");
+  assert.ok(await list.evaluate(node => node.scrollWidth <= node.clientWidth));
+  assert.ok(await group.isVisible());
+  assert.ok(await list.locator(".logs-group-time").evaluate(node => node.scrollWidth <= node.clientWidth));
+  await page.setViewportSize(viewport);
+  await group.press("Enter");
+  assert.equal(await group.getAttribute("aria-expanded"), "true");
+  assert.ok(await group.evaluate(button => button === document.activeElement));
+  assert.equal(await rows.count(), 81);
+  assert.equal(requests.length, 2);
+
+  await page.locator('[data-action="load-more-logs"]').click();
+  await group.filter({ hasText: "82 events" }).waitFor();
+  assert.equal(requests.length, 3);
+  const params = new URL(requests.at(-1).url()).searchParams;
+  assert.equal(params.get("actor"), "mcp");
+  assert.equal(params.get("snapshot"), metadata.snapshot);
+  assert.equal(params.get("offset"), "80");
+  assert.equal(await group.getAttribute("aria-expanded"), "true");
+  assert.equal(await rows.count(), 83);
+  assert.match(await rows.last().innerText(), /Request 1\b/i);
+
+  const search = page.locator('[data-bind="logs-search"]');
+  await search.fill("pending search");
+  await page.locator('[data-action="reset-log-filters"]').click();
+  await page.locator('[data-logs-meta="matched"][title="83"]').waitFor();
+  assert.equal(await search.inputValue(), "");
+  assert.ok(await grouping.isChecked());
+  assert.equal(await summary.isVisible(), false);
 });
 
 test("backup comparison cancels a locked reader, restores focus and can be reopened", async t => {
@@ -298,9 +375,10 @@ async function checkExportSource(page, selected) {
 }
 
 async function downloadCsv(page, source = "query") {
+  const action = `[data-form="${source}-export"] button[type="submit"]`;
   const [download] = await Promise.all([
     page.waitForEvent("download"),
-    page.locator(`[data-action="export-${source}-format"][data-export-format="csv"]`).click(),
+    page.locator(action).click(),
   ]);
   assert.match(download.suggestedFilename(), /\.csv$/i);
   const csv = fs.readFileSync(await download.path(), "utf8");
@@ -528,6 +606,81 @@ test("Overview fits long database names on mobile and links isolated tables to S
   await page.keyboard.press("Enter");
   await page.locator("[data-structure-graph-inspector] .structure-graph__title").filter({ hasText: table }).waitFor({ state: "attached" });
   assert.equal(new URL(page.url()).hash, hash);
+});
+
+test("Structure counts a composite foreign key once and keeps both column pairs visible after selection", async t => {
+  const { page, url, connectionManager } = await createBrowserSession(t);
+  connectionManager.getActiveDatabase().exec(`
+    CREATE TABLE markets (country TEXT, code TEXT, PRIMARY KEY (country, code));
+    CREATE TABLE listings (country TEXT, market TEXT, FOREIGN KEY (country, market) REFERENCES markets);
+    CREATE TABLE receipts (id INTEGER PRIMARY KEY, invoice_id INTEGER REFERENCES invoices(id));
+    CREATE TABLE invoices (id INTEGER PRIMARY KEY, receipt_id INTEGER REFERENCES receipts(id));
+  `);
+  await page.goto(url + "/#/structure/listings");
+  const graph = page.locator("[data-structure-graph-canvas]");
+  const inspector = page.locator("[data-structure-graph-inspector]");
+  const readout = page.locator("[data-structure-graph-edge-readout]");
+  async function checkRelationships(table, references, referencedBy) {
+    await inspector.locator(".structure-graph__title").filter({ hasText: table }).waitFor();
+    for (const [label, expected] of [["References", references], ["Referenced by", referencedBy]]) {
+      const card = inspector.locator(".structure-graph__summary-card").filter({
+        has: page.locator(".structure-graph__summary-label").filter({ hasText: label }),
+      });
+      assert.equal(await card.locator(".structure-graph__summary-value").innerText(), String(expected), table + " " + label);
+    }
+  }
+  await graph.locator("canvas").first().waitFor();
+  await checkRelationships("listings", 1, 0);
+
+  // Read only the geometry from Cytoscape so Playwright exercises the real canvas hit testing.
+  const { count, midpoint, target, visible } = await graph.evaluate(el => {
+    const cy = el._cyreg.cy;
+    const edges = cy.edges().filter(edge => edge.data("sourceTable") === "listings");
+    const visible = cy.nodes().every(node => {
+      const { x, y } = node.renderedPosition();
+      return x >= 0 && x <= cy.width() && y >= 0 && y <= cy.height();
+    });
+    return {
+      count: edges.length, visible,
+      midpoint: edges.first().renderedMidpoint(),
+      target: edges.first().target().renderedPosition(),
+    };
+  });
+  assert.ok(visible, "a cycle must not push the other tables out of the viewport");
+  assert.equal(count, 1);
+  await graph.click({ position: midpoint });
+  const sql = inspector.locator("[data-structure-graph-join-sql]");
+  await sql.waitFor();
+  assert.equal((await sql.textContent()).trim().replace(/\s+/g, " "),
+    'SELECT * FROM "listings" JOIN "markets" ON "listings"."country" = "markets"."country" AND "listings"."market" = "markets"."code";');
+
+  const other = await graph.evaluate(el =>
+    el._cyreg.cy.edges().filter(edge => edge.data("sourceTable") === "invoices").first().renderedMidpoint());
+  await graph.hover({ position: other });
+  await readout.getByText("invoices.receipt_id", { exact: true }).waitFor();
+  await page.mouse.move(1, 1);
+  await readout.getByText("listings.market", { exact: true }).waitFor();
+  assert.deepEqual(await readout.locator(".structure-graph__edge-readout-path").allTextContents(), [
+    "listings.country → markets.country",
+    "listings.market → markets.code",
+  ]);
+  await graph.click({ position: target });
+  await checkRelationships("markets", 0, 1);
+  await readout.waitFor({ state: "hidden" });
+});
+
+test("Structure distinguishes both sides of a self-reference in the join preview", async t => {
+  const { page, url, connectionManager } = await createBrowserSession(t);
+  const db = connectionManager.getActiveDatabase();
+  db.exec("CREATE TABLE folders (id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES folders(id))");
+  await page.goto(url + "/#/structure/folders");
+  const graph = page.locator("[data-structure-graph-canvas]");
+  await graph.locator("canvas").first().waitFor();
+  const position = await graph.evaluate(el => el._cyreg.cy.edges().first().renderedMidpoint());
+  await graph.click({ position });
+  const preview = await page.locator("[data-structure-graph-join-sql]").textContent();
+  assert.match(preview, /"source"\."parent_id" = "target"\."id"/);
+  assert.doesNotThrow(() => db.prepare(preview));
 });
 
 const advisorPath = "/api/data/notes/advisor";
@@ -787,6 +940,107 @@ test("the SQL editor preserves drafts and history on reload and shows committed 
   assert.equal(await editor.inputValue(), draft);
 });
 
+test("the SQL editor opens named drafts without results and resizes real output without rerunning SQL", async t => {
+  const { page, url, sample, services } = await createBrowserSession(t);
+  page.setDefaultTimeout(7500);
+  const title = 'Notes & "ideas"';
+  const rawSql = "SELECT title FROM notes WHERE id < 0";
+  const historyId = services.appStateStore.recordQueryExecution({ databaseKey: sample.id, rawSql, status: "success" });
+  services.appStateStore.saveQueryHistoryItem(historyId, title, sample.id);
+  const queries = [];
+  page.on("request", r => {
+    if (new URL(r.url()).pathname === "/api/sql/execute") queries.push(r.postDataJSON().sql);
+  });
+  await page.goto(url + "/#/editor");
+  const editor = page.locator('[data-bind="current-query"]');
+  const idle = page.getByText("No query run yet", { exact: true });
+  const splitter = page.getByRole("separator", { name: "SQL editor height" });
+  const height = () => editor.evaluate(input => input.getBoundingClientRect().height);
+  const historyLoading = page.locator(".query-history-panel").getByText("Loading query history...", { exact: true });
+  await idle.waitFor();
+  const full = await height();
+  assert.ok((await idle.boundingBox()).height < 48);
+  assert.equal(await splitter.count(), 0);
+  assert.doesNotMatch(await page.locator(".status-bar-secondary").textContent(), /no query executed/i);
+  await page.locator('[data-action="open-query-history"]').click();
+  const tab = page.getByRole("tab", { name: title, exact: true });
+  await tab.waitFor();
+  assert.equal(await tab.getAttribute("title"), title);
+  assert.equal(await editor.inputValue(), rawSql);
+  assert.deepEqual(queries, []);
+  await editor.press("Shift+Enter");
+  // The results route refreshes History and replaces the editor before it settles.
+  await page.waitForURL("**/#/editor/results");
+  await historyLoading.waitFor({ state: "hidden" });
+  await page.locator('[data-tab="results"][aria-pressed="true"]').waitFor();
+  assert.equal(await page.locator('[data-tab="results"] span').textContent(), "0");
+  assert.equal(await idle.count(), 0);
+  const start = await height();
+  assert.ok(start < full);
+  const box = await splitter.boundingBox();
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y + 80);
+  assert.ok(await height() > start + 70);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  assert.equal(await height(), start);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y - 70);
+  await page.mouse.up();
+  const dragged = await height();
+  assert.ok(dragged < start - 60);
+  await splitter.press("ArrowDown");
+  assert.ok(await height() > dragged);
+  await splitter.press("ArrowUp");
+  assert.equal(await height(), dragged);
+  await page.locator('[data-tab="messages"]').click();
+  await page.waitForURL("**/#/editor");
+  await historyLoading.waitFor({ state: "hidden" });
+  assert.equal(await height(), dragged);
+  await page.locator('[data-action="toggle-editor-panel"]').click();
+  assert.equal(await splitter.count(), 0);
+  await page.locator('[data-action="toggle-editor-panel"]').click();
+  assert.equal(await height(), dragged);
+  await page.getByRole("button", { name: "New query tab" }).click();
+  await idle.waitFor();
+  await tab.click();
+  assert.equal(await editor.inputValue(), rawSql);
+  assert.equal(await splitter.count(), 0);
+  assert.deepEqual(queries, [rawSql]);
+});
+
+test("wrapped SQL lines stay numbered and short windows reveal output after execution", async t => {
+  const { page, editor, execute } = await openEditor(t, {
+    beforeOpen: page => page.setViewportSize({ width: 390, height: 720 }),
+  });
+  const statement = "SELECT title FROM notes WHERE title LIKE 'A long title%';";
+  await editor.fill(Array(20).fill(statement).join("\n\n"));
+  const lines = page.locator(".query-editor-line");
+  await lines.last().waitFor();
+  assert.equal(await lines.count(), 39);
+  assert.ok((await lines.first().boundingBox()).height > (await lines.nth(1).boundingBox()).height);
+  await editor.evaluate(input => { input.scrollTop = input.scrollHeight; });
+  await page.waitForFunction(() => {
+    const input = document.querySelector('[data-bind="current-query"]');
+    const last = document.querySelector('.query-editor-line[data-line="39"]');
+    return input.scrollTop > 0 && Math.abs(last.getBoundingClientRect().bottom - input.getBoundingClientRect().bottom) < 2;
+  });
+
+  await page.setViewportSize({ width: 844, height: 390 });
+  for (const [sql, target] of [
+    ["SELECT 42 AS answer", page.getByRole("cell", { name: "42" })],
+    ["SELECT * FROM unknown_table", page.getByRole("alert").filter({ hasText: "unknown_table" })],
+  ]) {
+    await execute(sql);
+    await target.waitFor();
+    const bounds = await page.locator(".editor-results-surface").boundingBox();
+    assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= 390, JSON.stringify(bounds));
+  }
+});
+
 test("SQL performance details use existing results and keep Messages and keyboard focus intact", async t => {
   const { formatBytes, formatExecutionTimeMs } = await import("../frontend/js/utils/format.js");
   const { page, execute, results } = await openEditor(t, {
@@ -800,11 +1054,10 @@ test("SQL performance details use existing results and keep Messages and keyboar
   page.on("request", r => {
     if (new URL(r.url()).pathname.startsWith("/api/sql/")) requests.push(r.method() + " " + new URL(r.url()).pathname);
   });
-  await toggle.waitFor();
-  assert.equal(await page.locator('[data-action="set-editor-tab"]').count(), 2);
+  await page.getByText("No query run yet", { exact: true }).waitFor();
+  assert.equal(await page.locator('[data-action="set-editor-tab"]').count(), 0);
+  assert.equal(await toggle.count(), 0);
   assert.equal(await page.evaluate(() => localStorage.getItem("sqlite_hub_sql_editor_active_tab")), "results");
-  assert.equal(await results.getAttribute("aria-pressed"), "true");
-  assert.ok(await panel.isHidden());
 
   for (const [sql, returned, affected, statements, visible = returned] of [
     ["SELECT title FROM notes", 0, 0, 1],
@@ -817,6 +1070,9 @@ test("SQL performance details use existing results and keep Messages and keyboar
     const [response] = await Promise.all([waitForSuccessfulPost(page, "/api/sql/execute"), execute(sql)]);
     const { data } = await response.json();
     await page.locator('[data-action="execute-query"]:enabled').waitFor();
+    await toggle.waitFor();
+    assert.equal(await page.locator('[data-action="set-editor-tab"]').count(), 2);
+    assert.equal(await results.getAttribute("aria-pressed"), "true");
     assert.equal(await results.locator("span").textContent(), String(visible));
     assert.match(await page.locator(".status-bar-secondary").textContent(), new RegExp("last query " + data.timingMs + "ms"));
     assert.ok(await panel.isHidden());
@@ -1205,16 +1461,38 @@ test("query export keeps displayed rows separate from a modified single-line SQL
   await openExport.click();
   await checkExportSource(page, "displayed");
   await page.locator("[data-query-export-modified]").waitFor();
+  const form = page.locator('[data-form="query-export"]');
+  const submit = form.locator('button[type="submit"]');
+  assert.equal((await submit.textContent()).trim(), "Export 1 row");
   assert.equal(await downloadCsv(page), "wert\n1");
   assert.deepEqual(posts, []);
 
   await openExport.click();
-  const filename = page.locator('[data-export-modal] input[name="filename"]');
+  const filename = form.locator('input[name="filename"]');
+  const format = form.locator('select[name="format"]');
+  assert.deepEqual(await format.locator("option").evaluateAll(options => options.map(o => o.value)),
+    ["csv", "tsv", "md", "json", "parquet"]);
   await filename.fill("custom.csv");
+  await format.selectOption("json");
+  const example = form.locator("[data-query-export-example] pre");
+  assert.deepEqual(JSON.parse(await example.textContent()), [{ id: 1, city: "Oslo" }]);
+  assert.equal(await filename.inputValue(), "custom.json");
   await page.locator('[data-action="set-query-export-source"][data-source="run"]').click();
   await checkExportSource(page, "run");
   await page.locator('[data-action="set-query-export-source"][data-source="run"]:focus').waitFor();
+  assert.equal(await format.inputValue(), "json");
+  assert.deepEqual(JSON.parse(await example.textContent()), [{ id: 1, city: "Oslo" }]);
+  assert.equal(await filename.inputValue(), "custom.json");
+  assert.equal((await submit.textContent()).trim(), "Run query & export JSON");
+  await format.selectOption("csv");
   assert.equal(await filename.inputValue(), "custom.csv");
+  assert.equal((await submit.textContent()).trim(), "Run query & export CSV");
+  await filename.focus();
+  await page.keyboard.down("Enter");
+  assert.ok(await submit.evaluate(button => button.matches(":focus")));
+  await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  assert.deepEqual(posts, []);
   assert.equal(await downloadDraftCsv(page, draft), "wert\n2");
   assert.deepEqual(posts, ["/api/export/query.csv"]);
 
@@ -1236,6 +1514,43 @@ test("displayed query CSV follows the visible sort order without re-running unch
   await checkExportSource(page, "displayed");
   assert.equal(await downloadCsv(page), "wert\n1\n2");
   assert.deepEqual(posts, []);
+});
+
+test("query export distinguishes a limited preview from a single full run even on repeated submit", async t => {
+  const sql = `WITH RECURSIVE seq(n) AS (
+    VALUES (1) UNION ALL SELECT n + 1 FROM seq WHERE n < 5001
+  ) SELECT n FROM seq ORDER BY n`;
+  const { page, posts } = await openQueryResults(t, sql);
+  const open = page.locator('[data-action="open-query-export-modal"]');
+  const form = page.locator('[data-form="query-export"]');
+  await open.click();
+  await checkExportSource(page, "displayed");
+  assert.match(await form.innerText(), /preview.*5,000/i);
+  assert.equal((await form.locator('button[type="submit"]').textContent()).trim(), "Export 5,000 rows");
+  const preview = (await downloadCsv(page)).split("\n");
+  assert.equal(preview.length, 5001);
+  assert.equal(preview.at(-1), "5000");
+  assert.deepEqual(posts, []);
+
+  await open.click();
+  await form.locator('[data-source="run"]').click();
+  await form.locator('select[name="format"]').selectOption("json");
+  await form.locator('input[name="filename"]').fill("complete.json");
+  assert.deepEqual(posts, []);
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    form.evaluate(node => {
+      node.requestSubmit();
+      // Submitting may have replaced the form with its busy state.
+      document.querySelector('[data-form="query-export"]').requestSubmit();
+    }),
+  ]);
+  await form.waitFor({ state: "detached" });
+  assert.equal(download.suggestedFilename(), "complete.json");
+  const rows = JSON.parse(fs.readFileSync(await download.path(), "utf8"));
+  assert.equal(rows.length, 5001);
+  assert.equal(rows.at(-1).n, 5001);
+  assert.deepEqual(posts, ["/api/export/query.json"]);
 });
 
 async function scrollSqlResults(page, fraction) {
@@ -1380,6 +1695,83 @@ test("virtual read-only results wrap long values and keep the next row visible o
 
 const phoneSize = { width: 390, height: 720 };
 
+test("Settings Information copies the visible CLI command and distinguishes release checks, errors and retries", async t => {
+  const { page, url } = await createBrowserSession(t, { sampleFile: null });
+  page.setDefaultTimeout(7500);
+  const currentVersion = require("../package.json").version;
+  const major = Number(currentVersion.split(".")[0]);
+  const newer = `${major + 1}.0.0`;
+  const older = `${major - 1}.0.0`;
+  const release = version => `https://www.npmjs.com/package/sqlite-hub/v/${version}`;
+  let latestVersion = newer;
+  let checks = 0;
+  await page.route("**/api/settings/version-check", route => {
+    checks++;
+    if (!latestVersion) return route.fulfill({ status: 502, json: {
+      success: false, error: { code: "VERSION_CHECK_FAILED", message: "Offline" },
+    } });
+    return route.fulfill({ json: { success: true, data: {
+      currentVersion, latestVersion, updateAvailable: latestVersion === newer, releaseUrl: release(latestVersion),
+    } } });
+  });
+  await page.addInitScript(() => {
+    window.copiedCommands = [];
+    Object.defineProperty(navigator, "clipboard", { value: {
+      async writeText(command) {
+        if (window.copiedCommands.length) throw new DOMException("Denied", "NotAllowedError");
+        window.copiedCommands.push(command);
+      },
+    } });
+  });
+
+  await page.goto(url + "/#/settings");
+  const info = page.locator(".settings-information");
+  const check = info.locator('[data-action="check-app-version"]');
+  const link = info.getByRole("link", { name: "Open release" });
+  async function expectRelease(status) {
+    await info.getByText(status).waitFor();
+    await info.getByText("Latest release", { exact: true }).waitFor();
+    assert.ok((await info.innerText()).includes(latestVersion));
+  }
+  await expectRelease("Update available.");
+  assert.equal(checks, 1);
+  assert.equal(await link.getAttribute("href"), release(newer));
+  assert.ok(await info.getByRole("button", { name: "Check for updates" }).isVisible());
+
+  const command = info.locator("code[data-cli-command]");
+  const copy = info.locator('[data-action="copy-cli-command"]');
+  const visible = await command.innerText();
+  assert.equal(visible, "sqlite-hub serve --port 4181");
+  await copy.press("Enter");
+  await page.waitForFunction(() => window.copiedCommands.length > 0);
+  assert.deepEqual(await page.evaluate(() => window.copiedCommands), [visible]);
+  await copy.click();
+  await page.getByText(/Could not copy/i).waitFor();
+
+  latestVersion = null;
+  await check.click();
+  await info.getByText(/Could not check for updates/i).waitFor();
+  assert.equal(await link.isVisible(), false);
+  await check.and(page.locator(":focus")).waitFor();
+  await page.setViewportSize(phoneSize);
+  latestVersion = older;
+  await check.press("Enter");
+  await expectRelease("Your installed version is newer.");
+  await page.locator("#toast-root").getByText("Your installed version is newer.", { exact: true }).waitFor();
+  await check.and(page.locator(":focus")).waitFor();
+  assert.equal(await info.getByText(/Could not check for updates/i).isVisible(), false);
+  latestVersion = currentVersion;
+  await check.click();
+  await expectRelease(/up to date/i);
+  assert.equal(checks, 4);
+  assert.ok(await info.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+  await page.setViewportSize({ width: 320, height: 720 });
+  const website = info.getByRole("link", { name: "Website" });
+  const github = info.getByRole("link", { name: "GitHub" });
+  assert.equal((await website.boundingBox()).y, (await github.boundingBox()).y);
+  assert.ok(await info.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+});
+
 test("mobile navigation opens the sidebar for Browse, Settings and the database picker", async t => {
   const { page, editor, sample, other, connectionManager } = await openEditor(t, {
     withSecondConnection: true,
@@ -1466,7 +1858,7 @@ for (const size of [phoneSize, { width: 768, height: 800 }]) {
     await checkControl(page.locator('select[data-bind="data-page-size"]'));
 
     await actions.click();
-    for (const action of ["open-generate-data-modal", "open-data-export-modal", "refresh-view"]) {
+    for (const action of ["open-generate-data-modal", "open-data-export-modal", "duplicate-data-table", "refresh-view"]) {
       await checkControl(page.locator(`details[open] [data-action="${action}"]`));
     }
     await page.keyboard.press("Escape");
@@ -1500,6 +1892,7 @@ for (const size of [phoneSize, { width: 768, height: 800 }]) {
     const title = page.locator('[data-row-editor-column-name="title"] [data-row-editor-value-source]');
     await title.click({ trial: true });
     assert.equal(await title.inputValue(), "keep this");
+    await checkControl(page.locator('[data-browse-row-editor] [data-action="copy-row-key"]'));
     await page.keyboard.press("Escape");
     await title.waitFor({ state: "hidden" });
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -1548,6 +1941,7 @@ test("Browse moves one tab stop between rows and restores it when the Row Editor
   await title.waitFor({ state: "hidden" });
   await checkFocus(2);
   assert.equal(await page.locator(`${row}.is-selected`).count(), 0);
+  assert.equal(await page.locator(`${row}[aria-current="true"]`).count(), 0);
 
   for (let i = 2; i < 30; i++) await page.keyboard.press("ArrowDown");
   await checkFocus(30);
@@ -1564,6 +1958,79 @@ test("Browse moves one tab stop between rows and restores it when the Row Editor
   await page.locator('[data-action="clear-data-row-selection"]').click();
   await title.waitFor({ state: "hidden" });
   await checkFocus(29);
+});
+
+test("Browse identifies the active record, copies its key and shows field details on focus", async t => {
+  const { page, url, sample, connectionManager } = await createBrowserSession(t);
+  connectionManager.getActiveDatabase().exec(`
+    ALTER TABLE notes ADD COLUMN body TEXT;
+    INSERT INTO notes VALUES (0, 'First', '\nLine one\nLine two'), (7, 'Second', '');
+    CREATE TABLE sites (region TEXT, code INTEGER, canonical_name TEXT, PRIMARY KEY (region, code)) WITHOUT ROWID;
+    INSERT INTO sites VALUES ('West', 0, 'Wind farm');
+  `);
+  // Keep the copied keys in this page, off the system clipboard.
+  await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", { value: {
+    async writeText(text) { window.copiedKey = text; },
+  } }));
+  const rows = page.locator('[data-action="select-data-row"]');
+  const panel = page.locator("[data-browse-row-editor]");
+  const copy = panel.locator('[data-action="copy-row-key"]');
+  async function select(name) {
+    await rows.filter({ hasText: name }).locator("td").first().click({ position: { x: 12, y: 12 } });
+    assert.equal((await panel.locator("h2").textContent()).trim(), name);
+    const active = page.locator('.data-browser-row.is-selected[aria-current="true"]');
+    assert.equal(await active.count(), 1);
+    assert.ok((await active.innerText()).includes(name));
+  }
+
+  await page.goto(url + "/" + tableHash(sample));
+  await select("First");
+  await copy.press("Enter");
+  assert.equal(await page.evaluate(() => window.copiedKey), "0");
+  await select("Second");
+  await copy.click();
+  assert.equal(await page.evaluate(() => window.copiedKey), "7");
+  await select("First");
+  const title = panel.locator('[data-row-editor-column-name="title"]');
+  const input = title.locator("[data-row-editor-value-source]");
+  const body = panel.locator('[data-row-editor-column-name="body"] textarea');
+  const length = title.locator("[data-row-editor-char-count]");
+  assert.equal(await input.evaluate(node => node.rows), 1);
+  assert.ok(await body.evaluate(node => node.rows > 1));
+  assert.equal(await body.inputValue(), "\nLine one\nLine two");
+  assert.equal(await panel.locator('[data-value-state="value"]').filter({ visible: true }).count(), 0);
+  assert.equal(await panel.getByText("VALUE", { exact: true }).count(), 0);
+  const type = title.locator("[data-row-editor-type]");
+  assert.equal(await type.isVisible(), false);
+  assert.equal(await length.isVisible(), false);
+  await input.focus();
+  await length.waitFor();
+  assert.equal(await type.innerText(), "TEXT");
+  assert.ok((await body.boundingBox()).height > (await input.boundingBox()).height);
+  assert.match(await length.innerText(), /^5\b/);
+  await input.fill("");
+  await title.locator('[data-value-state="empty"]').waitFor();
+  await input.fill("Test");
+  assert.equal(await title.locator('[data-value-state="value"]').isVisible(), false);
+  assert.match(await length.innerText(), /^4\b/);
+  await body.focus();
+  assert.equal(await length.isVisible(), false);
+  await input.fill("First");
+  await page.keyboard.press("Escape");
+
+  await page.goto(url + "/" + tableHash(sample, "sites"));
+  await select("Wind farm");
+  await copy.click();
+  assert.deepEqual(JSON.parse(await page.evaluate(() => window.copiedKey)), { region: "West", code: 0 });
+
+  const name = panel.locator('[data-row-editor-column-name="canonical_name"] [data-row-editor-value-source]');
+  await name.fill("Pending edit");
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async () => { throw new DOMException("Denied", "NotAllowedError"); };
+  });
+  await copy.click();
+  await page.locator("#toast-root").getByText(/could not be copied/i).waitFor();
+  assert.equal(await name.inputValue(), "Pending edit");
 });
 
 test("Browse debounces typing for 200 ms, applies Enter immediately once and restores all rows on Clear", async t => {
@@ -1622,6 +2089,119 @@ test("Browse debounces typing for 200 ms, applies Enter immediately once and res
   }
 });
 
+test("Browse exports all pages in each file format and opens duplication as a separate draft", async t => {
+  const { page, url, sample, connectionManager } = await createBrowserSession(t);
+  const db = connectionManager.getActiveDatabase();
+  db.exec(`
+    WITH RECURSIVE seq(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM seq WHERE id < 53)
+    INSERT INTO notes (id, title) SELECT id, 'Note ' || id FROM seq;
+  `);
+  const expected = db.prepare("SELECT id, title FROM notes ORDER BY id").all();
+  const tables = () => db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").pluck().all();
+  await page.goto(url + "/" + tableHash(sample));
+  await page.locator("[data-table-scope]").filter({ hasText: /53 rows/i }).waitFor();
+  assert.equal(await page.locator('[data-action="select-data-row"]').count(), 50);
+
+  const requests = [];
+  const downloads = [];
+  page.on("request", request => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith("/api/export/table")) requests.push(path);
+  });
+  page.on("download", download => downloads.push(download.suggestedFilename()));
+  const open = page.locator('[data-action="open-data-export-modal"]');
+  const modal = page.locator("[data-export-modal]");
+  const format = modal.locator('select[name="format"]');
+  const filename = modal.locator('input[name="filename"]');
+  const submit = modal.locator('button[type="submit"]');
+  const formats = ["csv", "tsv", "md", "json", "parquet"];
+  await open.click();
+  await modal.locator('select[name="format"]:focus').waitFor();
+  assert.deepEqual(await format.locator("option").evaluateAll(options => options.map(o => o.value)), formats);
+  assert.equal(await modal.locator('[data-action="duplicate-data-table"]').count(), 0);
+  await page.keyboard.press("Tab");
+  await modal.locator('input[name="filename"]:focus').waitFor();
+  await filename.fill("cancel.csv");
+  await page.keyboard.press("Escape");
+  assert.equal(await filename.inputValue(), "");
+  await page.keyboard.press("Escape");
+  await modal.waitFor({ state: "detached" });
+  assert.ok(await open.evaluate(button => button.matches(":focus")));
+
+  for (const [index, ext] of formats.entries()) {
+    await open.click();
+    await filename.fill("notes.archive.csv");
+    await format.selectOption(ext);
+    assert.equal(await filename.inputValue(), `notes.archive.${ext}`);
+    assert.match(await submit.textContent(), /Export 53 rows/);
+    assert.equal(requests.length, index);
+    assert.equal(downloads.length, index);
+    assert.deepEqual(tables(), ["notes"]);
+    const [download] = await Promise.all([page.waitForEvent("download"), submit.click()]);
+    await modal.waitFor({ state: "detached" });
+    assert.equal(requests[index], `/api/export/table.${ext}`);
+    assert.equal(download.suggestedFilename(), `notes.archive.${ext}`);
+    const bytes = fs.readFileSync(await download.path());
+    if (ext === "parquet") {
+      const reader = await ParquetReader.openBuffer(bytes);
+      try {
+        const cursor = reader.getCursor();
+        const rows = [];
+        let row;
+        while ((row = await cursor.next())) rows.push({ ...row, id: Number(row.id) });
+        assert.deepEqual(rows, expected);
+      } finally {
+        await reader.close();
+      }
+    } else if (ext === "json") {
+      assert.deepEqual(JSON.parse(bytes.toString("utf8")), expected);
+    } else {
+      const lines = bytes.toString("utf8").replace(/^\uFEFF/, "").trimEnd().split(/\r?\n/);
+      const delimiter = ext === "csv" ? "," : "\t";
+      assert.deepEqual(lines, ext === "md"
+        ? ["| id | title |", "| --- | --- |", ...expected.map(({ id, title }) => `| ${id} | ${title} |`)]
+        : [`id${delimiter}title`, ...expected.map(({ id, title }) => `${id}${delimiter}${title}`)]);
+    }
+  }
+
+  await Promise.all([
+    waitForSuccessfulPost(page, "/api/export/table.duplicate"),
+    page.locator('[data-action="duplicate-data-table"]').click(),
+  ]);
+  await page.waitForURL("**/#/table-designer/new");
+  assert.match(await page.locator("[data-duplicate-counts]").innerText(), /\b53\s+source rows\b/i);
+  assert.equal(downloads.length, formats.length);
+  assert.deepEqual(tables(), ["notes"]);
+});
+
+test("Browse keeps the format and filename after a failed export and returns focus to More on retry", async t => {
+  const { page, url, sample } = await createBrowserSession(t);
+  await page.setViewportSize({ width: 390, height: 720 });
+  await page.route("**/api/export/table.json", route => route.fulfill({
+    status: 500, json: { success: false, error: { code: "EXPORT_FAILED", message: "Export failed. Try again." } },
+  }), { times: 1 });
+  await page.goto(url + "/" + tableHash(sample));
+  const more = page.locator('summary[title="Table actions"]');
+  await more.click();
+  await page.locator('[data-action="open-data-export-modal"]').click();
+  const form = page.locator('[data-form="data-export"]');
+  const format = form.locator('select[name="format"]');
+  const filename = form.locator('input[name="filename"]');
+  await format.selectOption("json");
+  await filename.fill("notes backup.json");
+  await filename.press("Enter");
+  await form.getByText("Export failed. Try again.").waitFor();
+  assert.equal(await format.inputValue(), "json");
+  assert.equal(await filename.inputValue(), "notes backup.json");
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    form.locator('button[type="submit"]').click(),
+  ]);
+  assert.equal(download.suggestedFilename(), "notes backup.json");
+  await form.waitFor({ state: "detached" });
+  assert.ok(await more.evaluate(button => button.matches(":focus")));
+});
+
 test("Browse exports all filtered rows in order and Sheets shows and clears the same filter", async t => {
   const { page, editor, connectionManager, sample, services } = await openEditor(t);
   connectionManager.getActiveDatabase().exec(`
@@ -1676,6 +2256,7 @@ test("Browse exports all filtered rows in order and Sheets shows and clears the 
   await checkFilter(page.locator("[data-data-export-scope]"));
   assert.equal(await filename.inputValue(), "filtered-notes.csv");
   assert.match(await page.locator("[data-export-modal]").innerText(), /all matching rows across all pages/i);
+  assert.match(await page.locator('[data-export-modal] button[type="submit"]').textContent(), /Export 51 matching rows/);
   const csv = await downloadCsv(page, "data");
   const expected = Array.from({ length: 51 }, (_, i) => `${51 - i},keep-${51 - i}`);
   assert.deepEqual(csv.split("\n"), ["id,title", ...expected]);
@@ -1701,7 +2282,72 @@ test("query export defaults to running the draft when there is no result set", a
   await editor.fill(draft);
   await page.locator('[data-action="open-query-export-modal"]').click();
   await checkExportSource(page, "run");
+  const form = page.locator('[data-form="query-export"]');
+  assert.ok(await form.locator('[data-source="displayed"]').isDisabled());
+  assert.match(await form.innerText(), /read-only/i);
+  assert.equal((await form.locator('button[type="submit"]').textContent()).trim(), "Run query & export CSV");
   assert.equal(await downloadDraftCsv(page, draft), "wert\n3");
+});
+
+test("query export updates format examples without running SQL or moving focus at phone width", async t => {
+  const { page, editor } = await openEditor(t, {
+    beforeOpen: page => page.setViewportSize({ width: 320, height: 640 }),
+  });
+  const posts = [];
+  page.on("request", r => {
+    if (r.method() === "POST") posts.push(new URL(r.url()).pathname);
+  });
+  await editor.fill("SELECT 1");
+  const open = page.locator('[data-action="open-query-export-modal"]');
+  await open.click();
+  const dialog = page.getByRole("dialog", { name: "Export query result" });
+  await dialog.locator('[data-source="run"]:focus').waitFor();
+  const format = dialog.getByLabel("Format");
+  const preview = dialog.locator("[data-query-export-example]");
+  const sample = preview.locator("pre");
+  assert.match(await sample.textContent(), /^id,city\n1,Oslo/);
+  await format.press("t");
+  assert.match(await sample.textContent(), /^id\tcity\n1\tOslo/);
+  await format.press("Enter");
+  assert.ok(await format.evaluate(node => node.matches(":focus")));
+  assert.deepEqual(posts, []);
+  for (const [value, pattern] of [
+    ["md", /^\| id \| city \|\n\| --- \| --- \|\n\| 1 \| Oslo \|/],
+    ["json", /"city": "Oslo"/],
+    ["parquet", /id\s+INT64\ncity\s+UTF8/],
+    ["csv", /^id,city\n1,Oslo/],
+  ]) {
+    await format.selectOption(value);
+    assert.match(await sample.textContent(), pattern);
+    assert.equal(await preview.locator("figcaption").innerText(), value === "parquet" ? "Example schema" : "Format example");
+    assert.ok(await format.evaluate(node => node.matches(":focus")));
+    assert.ok(await sample.evaluate(node => node.scrollWidth <= node.clientWidth));
+    assert.ok(await dialog.locator(".app-modal-body").evaluate(node => node.scrollWidth <= node.clientWidth));
+  }
+  const filename = dialog.getByLabel("File name");
+  await filename.press("Escape");
+  assert.equal(await filename.inputValue(), "");
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  assert.ok(await open.evaluate(button => button.matches(":focus")));
+  assert.deepEqual(posts, []);
+});
+
+test("query export rejects a write with RETURNING without changing data or downloading", async t => {
+  const { page, editor, sample } = await openEditor(t);
+  const downloads = [];
+  page.on("download", download => downloads.push(download.suggestedFilename()));
+  await editor.fill("INSERT INTO notes(title) VALUES ('blocked') RETURNING id");
+  await page.locator('[data-action="open-query-export-modal"]').click();
+  const form = page.locator('[data-form="query-export"]');
+  const [response] = await Promise.all([
+    page.waitForResponse("**/api/export/query.csv"),
+    form.locator('button[type="submit"]').click(),
+  ]);
+  assert.equal(response.status(), 400);
+  await form.getByRole("alert").filter({ hasText: /read-only/i }).waitFor();
+  assert.deepEqual(committedTitles(sample), []);
+  assert.deepEqual(downloads, []);
 });
 
 for (const source of ["displayed", "run"]) {
@@ -1719,7 +2365,7 @@ for (const source of ["displayed", "run"]) {
     const expectedPosts = source === "run" ? ["/api/export/query.duplicate"] : [];
     await Promise.all([
       ...expectedPosts.map(pathname => waitForSuccessfulPost(page, pathname)),
-      page.locator('[data-action="export-query-format"][data-export-format="table"]').click(),
+      page.locator('[data-action="duplicate-query-as-table"]').click(),
     ]);
     await page.waitForURL("**/#/table-designer/new");
     const counts = page.locator("[data-duplicate-counts]");
@@ -1957,7 +2603,78 @@ test("only truncated charts warn on the card and in downloaded and published PNG
   assert.equal(await page.evaluate(hasWarningFooter, path), true);
 });
 
-test("chart and history deletion previews show chart counts before clearing recent queries", async t => {
+test("deleting unsaved queries counts all runs across search results and only affects the active database", async t => {
+  const { page, url, sample, other, services } = await createBrowserSession(t, { withSecondConnection: true });
+  const store = services.appStateStore;
+  const record = (rawSql, databaseKey = sample.id) => store.recordQueryExecution({ databaseKey, rawSql, status: "success" });
+  const visible = record("SELECT title AS needle FROM notes");
+  record("SELECT title AS needle FROM notes");
+  const hidden = record("SELECT COUNT(*) FROM notes");
+  const saved = record("SELECT * FROM notes");
+  store.saveQueryHistoryItem(saved, "All notes", sample.id);
+  const elsewhere = record("SELECT COUNT(*) FROM notes", other.id);
+  const runs = () => store.db.prepare("SELECT history_id FROM query_runs ORDER BY id").pluck().all();
+  const deletes = [];
+  page.on("request", r => {
+    if (r.method() === "DELETE") deletes.push(new URL(r.url()).pathname);
+  });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(url + "/#/editor");
+  await page.locator(showHistory).click();
+  const hit = id => page.locator(`.query-history-item-hit[data-history-id="${id}"]`);
+  await hit(hidden).waitFor();
+  const search = page.locator('[data-bind="query-history-search"]');
+  await search.fill("needle");
+  await hit(hidden).waitFor({ state: "detached" });
+  await hit(visible).waitFor();
+  assert.equal(await page.locator(".query-history-item-hit").count(), 1);
+
+  const menu = page.locator('summary[aria-label="Query history actions"]');
+  const dialog = page.getByRole("dialog");
+  const submit = dialog.locator('button[type="submit"]');
+  async function openConfirmation() {
+    await menu.click();
+    const action = page.getByRole("menuitem", { name: /Delete all unsaved queries/ });
+    const bounds = await action.boundingBox();
+    assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= page.viewportSize().width);
+    await action.click();
+    await dialog.getByRole("heading", { name: /Delete all 2 unsaved queries\?/i }).waitFor();
+    await dialog.locator('form [data-action="close-modal"]:focus').waitFor();
+    assert.match(await dialog.innerText(), /3 recorded runs/i);
+    assert.match(await dialog.innerText(), /Search and tab filters/i);
+    assert.doesNotMatch(await dialog.innerText(), /0 charts/i);
+    assert.ok(await dialog.locator(".app-modal-body").evaluate(node => node.scrollWidth <= node.clientWidth));
+  }
+  await openConfirmation();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  assert.ok(await menu.evaluate(node => node.matches(":focus")));
+  assert.equal(await search.inputValue(), "needle");
+  assert.deepEqual(deletes, []);
+  assert.deepEqual(runs(), [visible, visible, hidden, saved, elsewhere]);
+
+  await page.setViewportSize({ width: 420, height: 844 });
+  await openConfirmation();
+  const [response] = await Promise.all([
+    page.waitForResponse(r => r.request().method() === "DELETE" && r.url().endsWith("/api/sql/history")),
+    submit.click(),
+  ]);
+  assert.equal((await response.json()).data.deletedCount, 2);
+  await dialog.waitFor({ state: "detached" });
+  assert.deepEqual(runs(), [saved, elsewhere]);
+  assert.equal(store.getQueryHistoryItemById(saved, sample.id).title, "All notes");
+  assert.equal(store.getQueryHistoryItemById(elsewhere, other.id).id, elsewhere);
+
+  await menu.click();
+  await page.locator('[data-action="open-clear-query-history-modal"]').click();
+  await dialog.getByText(/No unsaved queries/i).first().waitFor();
+  assert.ok(await submit.isDisabled());
+  await page.keyboard.press("Escape");
+  assert.deepEqual(deletes, ["/api/sql/history"]);
+});
+
+test("chart and history deletion previews show chart counts before deleting unsaved queries", async t => {
   const session = await openEditor(t);
   const { page, sample, services } = session;
   const { appStateStore, chartImageService } = services;
@@ -2001,14 +2718,15 @@ test("chart and history deletion previews show chart counts before clearing rece
   await page.locator('[data-action="clear-query-history-selection"]').click();
 
   const summary = 'summary[aria-label="Query history actions"]';
-  async function openClearRecent() {
+  async function openDeleteUnsaved() {
     await page.locator(summary).click();
     await page.locator('[data-action="open-clear-query-history-modal"]').click();
     return checkImpact("clear-query-history-confirm", 2);
   }
-  await cancel(await openClearRecent());
+  await cancel(await openDeleteUnsaved());
   await page.locator(`${summary}:focus`).waitFor();
-  const clear = await openClearRecent();
+  const clear = await openDeleteUnsaved();
+  assert.match(await page.getByRole("dialog").innerText(), /Delete 1 unsaved query\?/i);
   const [response] = await Promise.all([
     page.waitForResponse(r => r.request().method() === "DELETE" && r.url().endsWith("/api/sql/history")),
     clear.locator('button[type="submit"]').click(),
@@ -2093,6 +2811,7 @@ test("Query and Browse exports warn while the editor has uncommitted changes", a
 
   await page.locator('nav a[data-group="data"]').click();
   await waitForTableUrl(page, sample);
+  await page.getByText(/table duplicates may include uncommitted changes/i).waitFor();
   await page.locator('[data-action="open-data-export-modal"]').click();
   await warning.waitFor();
   assert.match(await warning.innerText(), /uncommitted/i);
@@ -2472,6 +3191,70 @@ test("Open Database keeps the label and read-only choice when retrying a missing
   assert.equal(connectionManager.getActiveDatabase().readonly, true);
 });
 
+test("Generate Data updates examples without writing and inserts only the confirmed rows", async t => {
+  const { page, url, sample, connectionManager } = await createBrowserSession(t);
+  const db = connectionManager.getActiveDatabase();
+  db.exec("ALTER TABLE notes ADD COLUMN is_public INTEGER CHECK (is_public IN (0, 1))");
+  const stored = db.prepare("SELECT title, is_public FROM notes");
+  const preview = "/api/data/notes/generate/preview";
+  const write = "/api/data/notes/generate/insert";
+  const inserts = [];
+  page.on("request", request => {
+    if (request.method() === "POST" && new URL(request.url()).pathname === write) inserts.push(request.postDataJSON().rowCount);
+  });
+
+  await page.goto(url + "/" + tableHash(sample));
+  const form = page.locator('[data-form="generate-data"]');
+  const count = form.locator('input[name="rowCount"]');
+  const probability = form.locator('[data-field="trueProbability"]');
+  const rows = form.locator(".synthetic-generator-preview tbody tr");
+  const insert = form.locator('button[type="submit"]');
+  await Promise.all([
+    waitForSuccessfulPost(page, preview),
+    page.locator('[data-action="open-generate-data-modal"]').click(),
+  ]);
+  await rows.nth(2).waitFor();
+  assert.equal(await rows.count(), 3);
+  assert.match(await insert.textContent(), /Insert 100 rows into notes/);
+  assert.equal(await form.getByText("No options", { exact: true }).count(), 0);
+  assert.equal(await form.getByText("True probability (%)", { exact: true }).isVisible(), true);
+  assert.deepEqual(stored.all(), []);
+
+  await probability.fill("101");
+  await form.getByRole("alert").waitFor();
+  assert.equal(await insert.isDisabled(), true);
+  assert.equal(await rows.count(), 0);
+
+  for (const [percent, expected] of [["0", "0"], ["100", "1"]]) {
+    await Promise.all([waitForSuccessfulPost(page, preview), probability.fill(percent)]);
+    const flags = rows.locator("td:last-child");
+    await flags.nth(2).filter({ hasText: expected }).waitFor();
+    assert.deepEqual(await flags.allTextContents(), [expected, expected, expected]);
+    assert.ok(await probability.evaluate(node => document.activeElement === node));
+  }
+  await form.locator('select[data-column-name="title"]').selectOption("static");
+  await form.locator('input[data-column-name="title"][data-field="value"]').fill("Ready");
+  await rows.getByText("Ready", { exact: true }).nth(2).waitFor();
+
+  await count.fill("0");
+  await rows.first().waitFor({ state: "hidden" });
+  assert.equal(await count.evaluate(node => node.checkValidity()), false);
+  assert.equal(await insert.isDisabled(), true);
+  await count.press("Enter");
+  await Promise.all([waitForSuccessfulPost(page, preview), count.fill("1")]);
+  await rows.getByText("Ready", { exact: true }).first().waitFor();
+  assert.equal(await rows.count(), 1);
+  assert.match(await insert.textContent(), /Insert 1 row into notes/);
+  assert.ok(await count.evaluate(node => document.activeElement === node));
+  assert.deepEqual(inserts, []);
+  assert.deepEqual(stored.all(), []);
+
+  await Promise.all([waitForSuccessfulPost(page, write), insert.click()]);
+  await form.waitFor({ state: "detached" });
+  assert.deepEqual(inserts, [1]);
+  assert.deepEqual(stored.all(), [{ title: "Ready", is_public: 1 }]);
+});
+
 test("Generate Data previews rows on a read-only database without allowing insertion", async t => {
   const { page, other, connectionManager } = await openEditor(t, { withSecondConnection: true });
   await page.locator('nav a[href="#/connections"]').click();
@@ -2490,9 +3273,13 @@ test("Generate Data previews rows on a read-only database without allowing inser
     const { pathname } = new URL(request.url());
     if (request.method() === "POST" && /\/generate\/(preview|insert)$/.test(pathname)) posts.push(pathname);
   });
-  await page.locator('[data-action="open-generate-data-modal"]').click();
+  const preview = "/api/data/notes/generate/preview";
+  await Promise.all([
+    waitForSuccessfulPost(page, preview),
+    page.locator('[data-action="open-generate-data-modal"]').click(),
+  ]);
   const form = page.locator('[data-form="generate-data"]');
-  const insert = form.locator('button[type="submit"]').filter({ hasText: "Insert Rows" });
+  const insert = form.locator('button[type="submit"]');
   const count = form.locator('input[name="rowCount"]');
   const reason = form.getByText(/read-only/i);
   await reason.waitFor();
@@ -2500,23 +3287,28 @@ test("Generate Data previews rows on a read-only database without allowing inser
   assert.ok(reasonId);
   assert.ok((await insert.getAttribute("aria-describedby"))?.split(/\s+/).includes(reasonId));
   assert.equal(await insert.evaluate(button => button.disabled), true);
-  await count.fill("2");
-  const preview = "/api/data/notes/generate/preview";
-  await Promise.all([
-    waitForSuccessfulPost(page, preview),
-    form.locator('[data-action="preview-generate-data"]').click(),
-  ]);
   const rows = form.locator(".synthetic-generator-preview tbody tr");
+  await rows.nth(2).waitFor();
+  await Promise.all([waitForSuccessfulPost(page, preview), count.fill("2")]);
+  await rows.nth(2).waitFor({ state: "detached" });
   await rows.first().waitFor();
   assert.equal(await rows.count(), 2);
+  assert.match(await insert.textContent(), /Insert 2 rows into notes/);
   assert.equal(await insert.evaluate(button => button.disabled), true);
 
+  const refresh = form.locator('[data-action="preview-generate-data"]');
+  await Promise.all([
+    waitForSuccessfulPost(page, preview),
+    refresh.press("Enter"),
+  ]);
+  await rows.nth(1).waitFor();
+  assert.ok(await refresh.evaluate(node => document.activeElement === node));
   await count.press("Enter");
   assert.ok(await form.evaluate(node => node.checkValidity()));
   await form.evaluate(node => node.requestSubmit());
   await form.locator('[data-action="close-modal"]').click();
   await form.waitFor({ state: "detached" });
-  assert.deepEqual(posts, [preview]);
+  assert.deepEqual(posts, [preview, preview, preview]);
   assert.deepEqual(committedTitles(other), ["Other database"]);
 });
 
@@ -2798,6 +3590,171 @@ test("compact Sheets reviews and updates the newly inserted row outside the acti
   assert.deepEqual(committedTitles(sample), ["keep", "outside", "Added"]);
 });
 
+test("Sheets fits columns to sample values and retains a dragged width on a narrow reload", async t => {
+  const { page, url, sample, connectionManager } = await createBrowserSession(t);
+  connectionManager.getActiveDatabase().exec(`
+    CREATE TABLE companies (
+      id INTEGER PRIMARY KEY, canonical_name TEXT NOT NULL, ticker TEXT, is_public INTEGER,
+      exchange TEXT, sector TEXT, country TEXT, currency TEXT, website TEXT, code TEXT
+    );
+    INSERT INTO companies (canonical_name, ticker, is_public, code)
+    VALUES ('Apex', 'APX', 0, 'AT1'), ('Northern Industrial Engineering Group', 'NIE', 1, 'AT2');
+  `);
+  await page.goto(url + "/" + tableHash(sample, "companies", "sheets"));
+  const grid = page.locator("[data-sheets-infinite-scroll]");
+  const header = name => grid.locator(`[data-data-sheet-header][data-column-name="${name}"]`);
+  const width = name => header(name).evaluate(node => Math.round(node.getBoundingClientRect().width));
+  const longName = grid.getByText("Northern Industrial Engineering Group", { exact: true });
+  await longName.waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  const nameWidth = await width("canonical_name");
+  const flagWidth = await width("is_public");
+  assert.ok(nameWidth > 192 && flagWidth < 192, `name: ${nameWidth}px, flag: ${flagWidth}px`);
+  assert.ok(await longName.evaluate(node => node.scrollWidth <= node.clientWidth));
+
+  const grip = await header("canonical_name").locator("[data-data-sheet-column-resizer]").boundingBox();
+  const x = grip.x + 1;
+  const y = grip.y + grip.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 48, y);
+  await page.mouse.up();
+  assert.equal(await width("canonical_name"), nameWidth + 48);
+
+  await page.setViewportSize(phoneSize);
+  await page.reload();
+  await longName.waitFor();
+  assert.equal(await width("canonical_name"), nameWidth + 48);
+  assert.equal(await width("is_public"), flagWidth);
+  const firstMenu = header("id").locator("summary");
+  await firstMenu.click();
+  const panel = header("id").locator('[role="menu"]');
+  await panel.waitFor();
+  await page.waitForFunction(() => {
+    const menu = document.querySelector('[data-data-sheet-column-menu][open] [role="menu"]');
+    return menu && menu.getBoundingClientRect().left >= menu.closest('[data-sheets-infinite-scroll]').getBoundingClientRect().left;
+  });
+  await page.keyboard.press("Escape");
+  await longName.click();
+  await grid.locator('[data-bind="data-sheet-value"]').press("Tab");
+  const ticker = grid.locator('[data-sheet-cell][data-column-name="ticker"][data-row-index="1"]');
+  await ticker.locator('input:focus').waitFor();
+  const rect = await ticker.boundingBox();
+  assert.ok(rect.x >= 0 && rect.x + rect.width <= phoneSize.width);
+  await page.keyboard.press("Escape");
+
+  await grid.evaluate(node => { node.scrollLeft = node.scrollWidth; });
+  assert.ok(await grid.evaluate(node => node.scrollLeft > 0 && document.documentElement.scrollWidth <= innerWidth));
+  const last = grid.getByText("AT2", { exact: true });
+  await last.click({ trial: true });
+});
+
+test("Sheets validates column names before writing and keeps the filtered column in place", async t => {
+  const { page, url, sample, connectionManager } = await createBrowserSession(t);
+  const db = connectionManager.getActiveDatabase();
+  db.exec("INSERT INTO notes (title) VALUES ('keep'), ('other')");
+  await page.goto(url + "/" + tableHash(sample));
+  await page.locator('[data-bind="data-search-column"]').selectOption("title");
+  await page.locator('[data-bind="data-search-query"]').fill("keep");
+  const scope = page.locator("[data-table-scope]");
+  await scope.filter({ hasText: /1 of 2 rows/i }).waitFor();
+  await page.locator('nav a[href="#/sheets"]').click();
+  const header = page.locator('[data-data-sheet-header][data-column-name="title"]');
+  const trigger = header.locator("summary");
+  const dialog = page.getByRole("dialog", { name: "Rename notes.title" });
+  const input = dialog.getByLabel("New column name");
+  const submit = dialog.getByRole("button", { name: "Rename column" });
+  const feedback = dialog.getByRole("status");
+  const writes = [];
+  page.on("request", request => {
+    if (request.method() === "PATCH") writes.push(request.postDataJSON());
+  });
+  async function openRename() {
+    await trigger.click();
+    await header.locator('[data-action="open-rename-data-sheet-column-modal"]').click();
+    assert.ok(await input.evaluate(node => node.matches(":focus")));
+    assert.equal(await input.inputValue(), "title");
+    assert.ok(await submit.isDisabled());
+  }
+  await openRename();
+  await dialog.getByText("This changes the database schema.").waitFor();
+  for (const [name, reason] of [["   ", /enter a column name/i], ["title", /different/i], ["ID", /already exists/i]]) {
+    await input.fill(name);
+    assert.match(await feedback.textContent(), reason);
+    assert.equal(await input.getAttribute("aria-invalid"), "true");
+    assert.ok(await submit.isDisabled());
+    await input.press("Enter");
+  }
+  await input.fill("discard");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  assert.ok(await trigger.evaluate(node => node.matches(":focus")));
+  assert.deepEqual(writes, []);
+
+  await openRename();
+  const name = 'Display "Name"';
+  await input.fill(name);
+  assert.equal(await feedback.textContent(), "title → " + name);
+  assert.equal(await input.getAttribute("aria-invalid"), "false");
+  assert.ok(await submit.isEnabled());
+  await input.press("Enter");
+  await scope.filter({ hasText: name + " contains keep" }).waitFor();
+  assert.deepEqual(writes, [{ name }]);
+  assert.deepEqual(await page.locator("[data-data-sheet-header]").evaluateAll(nodes => nodes.map(n => n.dataset.columnName)), ["id", name]);
+  assert.deepEqual(db.prepare("SELECT * FROM notes ORDER BY id").all(), [{ id: 1, [name]: "keep" }, { id: 2, [name]: "other" }]);
+});
+
+test("Sheets protects a referenced key and confirms column deletion across all rows despite a filter", async t => {
+  const { page, url, sample, connectionManager } = await createBrowserSession(t);
+  const db = connectionManager.getActiveDatabase();
+  // Keep the fixture's UNIQUE constraint on the surviving column.
+  db.exec(`
+    ALTER TABLE notes RENAME COLUMN title TO body;
+    ALTER TABLE notes ADD COLUMN title TEXT;
+    INSERT INTO notes (body, title) VALUES ('First', 'visible'), ('Second', 'hidden');
+    CREATE TABLE mentions (note_id INTEGER REFERENCES notes(id));
+    INSERT INTO mentions VALUES (1);
+  `);
+  const deletes = [];
+  page.on("request", request => {
+    if (request.method() === "DELETE") deletes.push(new URL(request.url()).pathname);
+  });
+  await page.goto(url + "/" + tableHash(sample));
+  await page.locator('[data-bind="data-search-column"]').selectOption("title");
+  await page.locator('[data-bind="data-search-query"]').fill("visible");
+  await page.locator("[data-table-scope]").filter({ hasText: /1 of 2 rows/i }).waitFor();
+  await page.locator('nav a[href="#/sheets"]').click();
+  const header = name => page.locator(`[data-data-sheet-header][data-column-name="${name}"]`);
+  const remove = '[data-action="open-delete-data-sheet-column-modal"]';
+  await header("id").locator("summary").click();
+  const menu = header("id").getByRole("menu");
+  assert.ok(await menu.locator(remove).isDisabled());
+  assert.ok(await menu.locator('[data-action="open-rename-data-sheet-column-modal"]').isEnabled());
+  assert.match(await menu.innerText(), /primary key/i);
+  await menu.getByText("mentions.note_id").first().waitFor();
+  await page.keyboard.press("Escape");
+
+  const trigger = header("title").locator("summary");
+  const dialog = page.getByRole("dialog", { name: /^Delete notes\.title\s*\??$/i });
+  async function openDelete() {
+    await trigger.click();
+    await header("title").locator(remove).click();
+    assert.match(await dialog.innerText(), /all 2 rows/i);
+  }
+  await openDelete();
+  const cancel = dialog.getByRole("button", { name: "Cancel" });
+  assert.ok(await cancel.evaluate(node => node.matches(":focus")));
+  await cancel.click();
+  assert.ok(await trigger.evaluate(node => node.matches(":focus")));
+  assert.deepEqual(deletes, []);
+  await openDelete();
+  await dialog.getByRole("button", { name: "Delete column" }).click();
+  await page.locator('[data-sheet-cell][data-column-name="body"]').getByText("Second", { exact: true }).waitFor();
+  assert.equal(await header("title").count(), 0);
+  assert.deepEqual(deletes, ["/api/data/notes/columns/title"]);
+  assert.deepEqual(db.pragma("table_info(notes)").map(column => column.name), ["id", "body"]);
+  assert.deepEqual(db.prepare("SELECT * FROM notes ORDER BY id").all(), [{ id: 1, body: "First" }, { id: 2, body: "Second" }]);
+});
+
 test("Sheets marks editable foreign keys as links and locks primary and generated columns", async t => {
   const { page, editor, connectionManager } = await openEditor(t);
   const db = connectionManager.getActiveDatabase();
@@ -2823,16 +3780,26 @@ test("Sheets marks editable foreign keys as links and locks primary and generate
   assert.equal(await link.getAttribute("title"), "Foreign key → accounts.id");
   assert.equal(await link.getAttribute("aria-label"), "Foreign key → accounts.id");
   assert.equal(await header("account_id").locator("[data-sheet-column-lock]").count(), 0);
+  const status = page.locator("[data-sheet-cell-status]");
   for (const name of ["id", "reference"]) {
     const lock = header(name).locator("[data-sheet-column-lock]");
     await lock.waitFor();
     assert.equal((await lock.textContent()).trim(), "lock");
     assert.equal(await cell(name).getAttribute("data-action"), null);
+    assert.equal(await cell(name).getAttribute("aria-readonly"), "true");
+    await cell(name).press("Enter");
+    assert.ok(await cell(name).evaluate(node => node.matches(":focus")));
+    assert.equal(await cell(name).evaluate(node => getComputedStyle(node).outlineWidth), "2px");
+    const reason = await lock.getAttribute("title");
+    assert.ok(reason && (await status.innerText()).includes(reason));
+    assert.equal(await cell(name).locator("input").count(), 0);
   }
 
   await checkMenuEscape(page, header("account_id").locator("[data-data-sheet-column-menu]"));
   await cell("account_id").click();
   const input = cell("account_id").locator("input");
+  assert.match(await status.innerText(), /Row 1\s*·\s*account_id/);
+  assert.doesNotMatch(await status.innerText(), /cannot be edited/i);
   await input.fill("2");
   await input.press("Enter");
   await cell("reference").getByText("A-2", { exact: true }).waitFor();

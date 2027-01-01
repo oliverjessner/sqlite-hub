@@ -224,12 +224,15 @@ test("generate data modal renders schema mappings and preview controls", async (
     },
   });
 
-  assert.match(html, /Create test rows for "contacts"\./);
+  assert.match(html, /<code>contacts<\/code>/);
   assert.doesNotMatch(html, /Generated locally from the current table schema/);
   assert.match(html, /data-form="generate-data"/);
   assert.match(html, /data-bind="generate-data-field"/);
   assert.match(html, /data-action="preview-generate-data"/);
-  assert.match(html, /Insert Rows/);
+  assert.match(html, /Insert 100 rows into contacts/);
+  assert.doesNotMatch(html, /No options/);
+  assert.match(renderGenerateDataForm({ ...modal, tableName: "A&B <test>", rowCount: 1 }),
+    /Insert 1 row into A&amp;B &lt;test&gt;/);
   assert.match(html, /Auto increment \/ skipped/);
   assert.match(html, /<option value="email" selected>Email<\/option>/);
   assert.match(html, /ada\.lovelace\.1@example\.test/);

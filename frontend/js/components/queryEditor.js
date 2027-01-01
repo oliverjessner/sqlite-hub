@@ -1,38 +1,76 @@
 import { renderDropdownButton } from "./dropdownButton.js";
 import { escapeHtml, highlightSql } from "../utils/format.js";
 
-function renderLineNumbers(query) {
-  const lineCount = Math.max(1, String(query || "").split("\n").length);
+// Keep the split across workspace renders without saving a browser preference.
+let editorShare;
 
-  return Array.from({ length: lineCount }, (_, index) => index + 1)
-    .map((value) => `<span>${String(value).padStart(2, "0")}</span>`)
-    .join("");
-}
+export function mountEditorSplitter(view) {
+  const splitter = view.querySelector(".editor-splitter");
+  if (!splitter) return;
+  const workspace = splitter.parentElement;
+  let drag = null;
 
-function renderHighlightedQuery(query) {
-  if (query) {
-    return highlightSql(query);
+  function resize(value) {
+    editorShare = Math.max(0, Math.min(100, Math.round(value)));
+    workspace.style.setProperty("--editor-share", editorShare);
+    splitter.setAttribute("aria-valuenow", editorShare);
   }
 
-  return '<span class="text-on-surface-variant/35">SELECT name FROM sqlite_master WHERE type = \'table\';</span>';
+  resize(editorShare ?? Number(splitter.getAttribute("aria-valuenow")));
+  splitter.addEventListener("pointerdown", event => {
+    if (event.button !== 0 || drag) return;
+    // Only the space above both panes' minimum heights is adjustable.
+    const panes = [splitter.previousElementSibling, splitter.nextElementSibling];
+    const range = panes.reduce((sum, pane) => sum + pane.offsetHeight - parseFloat(getComputedStyle(pane).flexBasis), 0);
+    if (range <= 0) return;
+    event.preventDefault();
+    splitter.focus({ preventScroll: true });
+    splitter.setPointerCapture(event.pointerId);
+    drag = { id: event.pointerId, y: event.clientY, share: editorShare, range };
+  });
+  splitter.addEventListener("pointermove", event => {
+    if (event.pointerId === drag?.id) resize(drag.share + (event.clientY - drag.y) * 100 / drag.range);
+  });
+  splitter.addEventListener("pointercancel", event => {
+    if (event.pointerId === drag?.id) resize(drag.share);
+  });
+  splitter.addEventListener("lostpointercapture", event => {
+    if (event.pointerId === drag?.id) drag = null;
+  });
+  splitter.addEventListener("keydown", event => {
+    if (event.key === "Escape" && drag) {
+      event.preventDefault();
+      resize(drag.share);
+      splitter.releasePointerCapture(drag.id);
+      drag = null;
+      return;
+    }
+    const steps = { ArrowUp: editorShare - 5, ArrowDown: editorShare + 5, Home: 0, End: 100 };
+    if (!Object.hasOwn(steps, event.key) || drag) return;
+    event.preventDefault();
+    resize(steps[event.key]);
+  });
+}
+
+export function renderHighlightedQuery(query) {
+  const placeholder = '<span class="text-on-surface-variant/35">SELECT name FROM sqlite_master WHERE type = \'table\';</span>';
+  // Keep each number with its logical line, including blank lines and soft wraps.
+  return String(query ?? "").split("\n")
+    .map((line, index) => `<span class="query-editor-line" data-line="${String(index + 1).padStart(2, "0")}">${query ? highlightSql(line) : placeholder}</span>`)
+    .join("");
 }
 
 function renderEditorSurface({ query }) {
   return [
-    '<div class="query-editor-shell flex min-h-0 flex-1 overflow-hidden">',
-    '<div class="flex w-12 min-h-0 overflow-hidden bg-surface-container-lowest py-4 font-mono text-xs select-none text-outline-variant/30">',
-    '<div class="query-editor-gutter-track flex w-full flex-col items-center" data-query-editor-gutter>',
-    renderLineNumbers(query),
-    "</div></div>",
-    '<div class="relative min-h-0 flex-1 overflow-hidden bg-surface-container p-6 font-mono text-sm leading-relaxed">',
+    '<div id="sql-editor-input" class="query-editor-shell relative min-h-0 overflow-hidden bg-surface-container font-mono text-sm leading-relaxed">',
     '<div class="pointer-events-none absolute right-0 top-0 p-4 opacity-5"><span class="material-symbols-outlined text-[120px] font-thin">terminal</span></div>',
-    '<div class="query-editor-layer relative z-10 h-full min-h-[140px]">',
-    '<div aria-hidden="true" class="query-editor-highlight" data-query-editor-highlight>',
+    '<div class="query-editor-layer relative z-10">',
+    '<div aria-hidden="true" class="query-editor-highlight custom-scrollbar" data-query-editor-highlight>',
     renderHighlightedQuery(query),
     "</div>",
-    '<textarea class="query-editor-input custom-scrollbar relative z-10 h-full min-h-[140px] w-full resize-none border-none focus:ring-0" data-bind="current-query" placeholder="SELECT name FROM sqlite_master WHERE type = \'table\';" spellcheck="false">',
+    '<textarea class="query-editor-input custom-scrollbar relative z-10 h-full resize-none border-none focus:ring-0" data-bind="current-query" aria-label="SQL query" placeholder="SELECT name FROM sqlite_master WHERE type = \'table\';" spellcheck="false">',
     escapeHtml(query),
-    "</textarea></div></div></div>",
+    "</textarea></div></div>",
   ].join("");
 }
 
@@ -48,7 +86,7 @@ function renderQueryTabs(tabs = [], activeTabId = '', busy = false) {
 
           return `
             <div
-              class="query-editor-tab flex min-w-36 max-w-64 shrink-0 gap-1 border-r border-outline-variant/10 ${active ? "bg-surface-container text-primary-container" : "text-on-surface-variant/60 hover:bg-surface-container-low"}"
+              class="query-editor-tab flex min-w-36 max-w-80 shrink-0 gap-1 border-r border-outline-variant/10 ${active ? "bg-surface-container text-primary-container" : "text-on-surface-variant/60 hover:bg-surface-container-low"}"
               role="presentation"
             >
               <button
@@ -56,6 +94,7 @@ function renderQueryTabs(tabs = [], activeTabId = '', busy = false) {
                 data-action="select-editor-query-tab"
                 data-tab-id="${id}"
                 role="tab"
+                title="${title}"
                 aria-selected="${active}"
                 type="button"
               >
@@ -104,6 +143,7 @@ export function renderQueryEditor({
   exporting = false,
   editorVisible = true,
   historyVisible = true,
+  output = "",
 }) {
   const secondaryButtonClass = "standard-button";
   const busy = executing || resolvingTransaction;
@@ -188,24 +228,17 @@ export function renderQueryEditor({
   `;
 
   return `
-    <div class="flex h-full min-h-0 flex-col">
-      <div class="workspace-header workspace-header--low">
+      <div class="workspace-header workspace-header--low shrink-0">
         <div class="query-editor-toolbar">
           <div class="query-editor-toolbar__left">${left}</div>
           <div class="query-editor-toolbar__center">${center}</div>
           <div class="query-editor-toolbar__right">${right}</div>
         </div>
       </div>
-      ${
-        editorVisible
-          ? `
-            <div class="flex min-h-0 flex-1 flex-col">
-              ${renderQueryTabs(queryTabs, activeQueryTabId, busy)}
-              ${renderEditorSurface({ query })}
-            </div>
-          `
-          : ""
-      }
-    </div>
+      ${editorVisible ? renderQueryTabs(queryTabs, activeQueryTabId, busy) : ""}
+      <div class="editor-panes flex min-h-0 flex-1 flex-col">
+        ${editorVisible ? renderEditorSurface({ query }) : ""}
+        ${output}
+      </div>
   `;
 }

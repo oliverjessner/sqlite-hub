@@ -6,16 +6,16 @@ export function getRowEditorValueState(value) {
   return String(value) === "" ? "empty" : "value";
 }
 
-export function getRowEditorValueStateLabel(state) {
+export function getRowEditorValueStateLabel(state, compact = false) {
   if (state === "null") {
     return "NULL";
   }
 
   if (state === "empty") {
-    return "EMPTY STRING";
+    return compact ? "Empty string" : "EMPTY STRING";
   }
 
-  return "VALUE";
+  return compact ? "" : "VALUE";
 }
 
 export function buildRowEditorSubmittedValues(formData, fieldMetadata = {}) {

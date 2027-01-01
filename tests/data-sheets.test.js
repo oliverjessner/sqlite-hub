@@ -513,17 +513,20 @@ test('Sheets uses real metadata for editable, primary key, generated, BLOB, unsa
   const state = store.getState();
   const row = state.dataBrowser.table.rows[0];
   assert.equal(getDataCellReadonlyReason(state, row, 'name'), '');
-  assert.match(renderEditableDataCell(state, row, 0, 'name', '').attrs, /data-action="edit-data-cell"/);
+  assert.match(renderEditableDataCell(state, row, 0, 'name').attrs, /data-action="edit-data-cell"/);
   for (const [column, message] of [['id', /Primary-key/], ['derived', /Generated/], ['payload', /BLOB/]]) {
     assert.match(getDataCellReadonlyReason(state, row, column), message);
-    assert.doesNotMatch(renderEditableDataCell(state, row, 0, column, '').attrs, /data-action/);
+    const { attrs } = renderEditableDataCell(state, row, 0, column);
+    assert.match(attrs, /tabindex="0" aria-readonly="true"/);
+    assert.match(attrs, message);
+    assert.doesNotMatch(attrs, /data-action/);
     assert.equal(store.startDataCellEdit(0, column), false);
   }
   for (const property of ['notSafelyUpdatable', 'isShadow', 'readOnly']) {
     const copy = structuredClone(state);
     copy.dataBrowser.table[property] = true;
     assert.ok(getDataCellReadonlyReason(copy, row, 'name'));
-    assert.doesNotMatch(renderEditableDataCell(copy, row, 0, 'name', '').attrs, /data-action/);
+    assert.doesNotMatch(renderEditableDataCell(copy, row, 0, 'name').attrs, /data-action/);
   }
   state.connections.active.readOnly = true;
   assert.match(getDataCellReadonlyReason(state, row, 'name'), /read-only/);
@@ -1342,17 +1345,59 @@ test('a missing linked table never opens a row in another table and can be repla
   assert.equal(store.getState().route.params.rowPrimaryKey, null);
 });
 
-test('Sheets persists bounded column widths and applies column settings operations', async t => {
+function sheetLayoutStorage() {
   const values = new Map();
-  const localStorage = {
+  return {
     getItem: key => values.get(key) ?? null,
     setItem: (key, value) => values.set(key, String(value)),
   };
+}
+
+test('Sheets sizes headers and sampled values once per opening and persists only manual widths', async t => {
+  const localStorage = sheetLayoutStorage();
+  const layoutKey = 'sqlite_hub_data_sheet_layout:test:companies';
+  const { store, db, requests } = await fixture(t, { localStorage });
+  const { parseHash } = await import(moduleUrl('router.js'));
+  db.exec(`CREATE TABLE companies (name TEXT, ticker TEXT, is_public INTEGER, company_registration_number TEXT);
+    WITH RECURSIVE seq(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM seq WHERE id < 350)
+    INSERT INTO companies SELECT
+      CASE WHEN id = 3 THEN 'Northwest International Research Institute' ELSE 'Labs' END,
+      CASE WHEN id >= 90 THEN 'Late outlier outside the initial sample' ELSE 'LAB' END,
+      id % 2, 'A' FROM seq`);
+  const widths = () => store.getState().dataBrowser.sheetColumnWidths;
+  await store.setRoute(parseHash('#/sheets/companies'));
+  const initial = widths();
+  assert.ok(initial.name > 192);
+  assert.ok(initial.is_public < 192);
+  assert.ok(initial.ticker < 192);
+  assert.ok(initial.company_registration_number > initial.is_public);
+  assert.equal(requests.filter(request => request.url.startsWith('/api/data/companies?')).length, 1);
+  assert.equal(localStorage.getItem(layoutKey), null);
+
+  assert.equal(store.setDataSheetColumnWidth('is_public', 167), 167);
+  assert.deepEqual(JSON.parse(localStorage.getItem(layoutKey)).widths, { is_public: 167 });
+  assert.equal(await store.loadMoreDataSheets(320), true);
+  assert.equal(store.getState().dataBrowser.table.offset, 300);
+  assert.deepEqual(widths(), { ...initial, is_public: 167 });
+
+  await store.selectDataTable('items');
+  db.exec("UPDATE companies SET ticker = 'New value in the opening sample' WHERE rowid = 1");
+  await store.selectDataTable('companies');
+  assert.equal(widths().is_public, 167);
+  assert.ok(widths().ticker > initial.ticker);
+});
+
+test('Sheets persists bounded column widths and applies column settings operations', async t => {
+  const localStorage = sheetLayoutStorage();
+  const layoutKey = 'sqlite_hub_data_sheet_layout:test:items';
+  localStorage.setItem(layoutKey, JSON.stringify({ order: ['id', 'name'], widths: { id: 192, payload: 253 } }));
   const { store, db } = await fixture(t, { localStorage });
   const { parseHash } = await import(moduleUrl('router.js'));
   const { renderDataView } = await import(moduleUrl('views/data.js'));
 
   await store.setRoute(parseHash('#/sheets'));
+  assert.equal(store.getState().dataBrowser.sheetColumnWidths.id, 192);
+  assert.equal(store.getState().dataBrowser.sheetColumnWidths.payload, 253);
   assert.equal(store.setDataSheetColumnWidth('name', 20), 96);
   assert.equal(store.setDataSheetColumnWidth('score', 900), 480);
   let html = renderDataView(store.getState()).main;
@@ -1364,16 +1409,156 @@ test('Sheets persists bounded column widths and applies column settings operatio
   assert.ok(columns.indexOf('column_1') < columns.indexOf('name'));
   assert.ok(db.prepare('PRAGMA table_info(items)').all().some(column => column.name === 'column_1'));
 
+  assert.equal(store.setDataSheetColumnWidth('column_1', 231), 231);
   store.openRenameDataSheetColumnModal('column_1');
   assert.equal(await store.submitRenameDataSheetColumn('notes'), true);
   columns = store.getState().dataBrowser.table.columns;
   assert.ok(columns.includes('notes'));
   assert.ok(!columns.includes('column_1'));
+  assert.equal(store.getState().dataBrowser.sheetColumnWidths.notes, 231);
 
   store.openDeleteDataSheetColumnModal('notes');
   assert.equal(await store.submitDeleteDataSheetColumn(), true);
   assert.ok(!store.getState().dataBrowser.table.columns.includes('notes'));
   assert.ok(!db.prepare('PRAGMA table_info(items)').all().some(column => column.name === 'notes'));
+  assert.deepEqual(JSON.parse(localStorage.getItem(layoutKey)).widths, { id: 192, payload: 253, name: 96, score: 480 });
+});
+
+async function assertSheetDeleteBlocked({ store, requests }, column) {
+  const { renderDataView } = await import(moduleUrl('views/data.js'));
+  const header = sheetHeader(renderDataView(store.getState()).main, column);
+  assert.match(header, /<button\b(?=[^>]*data-action="open-delete-data-sheet-column-modal")[^>]*\sdisabled\b/);
+  const count = requests.length;
+  store.openDeleteDataSheetColumnModal(column);
+  assert.equal(store.getState().modal, null);
+  assert.equal(await store.submitDeleteDataSheetColumn(), false);
+  assert.equal(requests.length, count);
+  return header;
+}
+
+test('Sheets protects each key column and names incoming references in declared key order', async t => {
+  const context = await fixture(t);
+  const { db, store } = context;
+  db.exec(`CREATE TABLE parents (label TEXT, code TEXT, sku TEXT, PRIMARY KEY (code, label));
+    CREATE UNIQUE INDEX sku_idx ON parents(sku);
+    CREATE TABLE children (first_key TEXT, second_key TEXT,
+      FOREIGN KEY (first_key, second_key) REFERENCES parents);
+    CREATE TABLE "other<&>" (product TEXT REFERENCES PARENTS(SKU));`);
+  await store.setRoute({ name: 'data', path: '/sheets/parents', params: { mode: 'sheets', tableName: 'parents' } });
+  const code = await assertSheetDeleteBlocked(context, 'code');
+  const label = await assertSheetDeleteBlocked(context, 'label');
+  assert.match(code, /primary[- ]key/i);
+  assert.match(code, /children\.first_key/);
+  assert.doesNotMatch(code, /second_key/);
+  assert.match(label, /children\.second_key/);
+  assert.doesNotMatch(label, /first_key/);
+  const sku = await assertSheetDeleteBlocked(context, 'sku');
+  assert.match(sku, /other&lt;&amp;&gt;/);
+  assert.match(sku, /product/);
+  assert.doesNotMatch(sku, /other<&>/);
+  assert.throws(() => context.service.deleteTableColumn('parents', 'code'), /primary key/i);
+  assert.throws(() => context.service.deleteTableColumn('parents', 'sku'), /foreign key/i);
+  assert.deepEqual(db.pragma('table_info(parents)').map(column => column.name), ['label', 'code', 'sku']);
+});
+
+test('Sheets blocks deletion of the primary key and last visible column before any write', async t => {
+  const context = await fixture(t);
+  const { db, store, service } = context;
+  db.exec('CREATE TABLE labels (name TEXT)');
+  await store.setRoute({ name: 'data', path: '/sheets', params: { mode: 'sheets' } });
+  await assertSheetDeleteBlocked(context, 'id');
+  await store.setRoute({ name: 'data', path: '/sheets/labels', params: { mode: 'sheets', tableName: 'labels' } });
+  await assertSheetDeleteBlocked(context, 'name');
+  assert.throws(() => service.deleteTableColumn('labels', 'name'), /at least one column/i);
+});
+
+test('Sheets refuses column deletion on read-only connections', async t => {
+  const context = await fixture(t, { readOnly: true });
+  await context.store.setRoute({ name: 'data', path: '/sheets', params: { mode: 'sheets' } });
+  await assertSheetDeleteBlocked(context, 'score');
+});
+
+test('Sheets rechecks references at deletion time if the schema changed while confirming', async t => {
+  const { db, store } = await fixture(t);
+  await store.setRoute({ name: 'data', path: '/sheets', params: { mode: 'sheets' } });
+  store.openDeleteDataSheetColumnModal('score');
+  db.exec('CREATE UNIQUE INDEX score_key ON items(score); CREATE TABLE ratings (value INTEGER REFERENCES items(score))');
+  assert.equal(await store.submitDeleteDataSheetColumn(), false);
+  assert.match(store.getState().modal.error.message, /foreign key/i);
+  assert.equal(db.prepare('SELECT score FROM items WHERE id = 1').pluck().get(), 5);
+});
+
+test('Sheets can drop a generated column even though its cells cannot be edited', async t => {
+  const { store, db } = await fixture(t);
+  await store.setRoute({ name: 'data', path: '/sheets', params: { mode: 'sheets' } });
+  assert.equal(store.startDataCellEdit(0, 'derived'), false);
+  store.openDeleteDataSheetColumnModal('derived');
+  assert.equal(await store.submitDeleteDataSheetColumn(), true);
+  assert.deepEqual(db.pragma('table_xinfo(items)').map(column => column.name), ['id', 'name', 'score', 'payload']);
+  assert.deepEqual(db.prepare('SELECT name FROM items ORDER BY id').pluck().all(), ['Alpha', 'Beta']);
+});
+
+test('Sheets rejects invalid column renames before contacting the server', async t => {
+  const { store, requests } = await fixture(t);
+  await store.setRoute({ name: 'data', path: '/sheets', params: { mode: 'sheets' } });
+  store.openRenameDataSheetColumnModal('name');
+  const count = requests.length;
+  for (const candidate of ['', '   ', 'name', ' name ', 'score', ' ScOrE ', 'a\0b', '__identity', '__rowid__']) {
+    assert.equal(await store.submitRenameDataSheetColumn(candidate), false, JSON.stringify(candidate));
+    assert.equal(store.getState().modal.columnName, 'name');
+    assert.equal(requests.length, count);
+  }
+});
+
+test('Sheets protects rowid aliases while allowing the same names in WITHOUT ROWID tables', async t => {
+  const { store, db, requests } = await fixture(t);
+  db.exec('CREATE TABLE labels (label TEXT); CREATE TABLE codes (code TEXT PRIMARY KEY, label TEXT) WITHOUT ROWID');
+  await store.setRoute({ name: 'data', path: '/sheets/labels', params: { mode: 'sheets', tableName: 'labels' } });
+  store.openRenameDataSheetColumnModal('label');
+  const count = requests.length;
+  for (const candidate of ['RowID', '_rowid_', 'OID']) {
+    assert.equal(await store.submitRenameDataSheetColumn(candidate), false);
+    assert.match(store.getState().modal.nameError, /identify rows/);
+  }
+  assert.equal(requests.length, count);
+  store.closeModal();
+  await store.setRoute({ name: 'data', path: '/sheets/codes', params: { mode: 'sheets', tableName: 'codes' } });
+  store.openRenameDataSheetColumnModal('label');
+  assert.equal(await store.submitRenameDataSheetColumn('RowID'), true);
+});
+
+test('Sheets cannot open or submit a column rename on a read-only connection', async t => {
+  const { store, requests } = await fixture(t, { readOnly: true });
+  await store.setRoute({ name: 'data', path: '/sheets', params: { mode: 'sheets' } });
+  const count = requests.length;
+  store.openRenameDataSheetColumnModal('name');
+  assert.equal(store.getState().modal, null);
+  assert.equal(await store.submitRenameDataSheetColumn('title'), false);
+  assert.equal(requests.length, count);
+});
+
+test('Sheets keeps the layout, filter and sort when renaming a column with spaces and quotes', async t => {
+  const localStorage = sheetLayoutStorage();
+  const layoutKey = 'sqlite_hub_data_sheet_layout:test:items';
+  localStorage.setItem(layoutKey, JSON.stringify({ order: ['name', 'id'], widths: { name: 234 } }));
+  const { store } = await fixture(t, { localStorage });
+  await store.setDataSearchColumn('name');
+  await store.setDataSearchQuery('Alpha');
+  await store.sortDataTableByColumn('name');
+  await store.setRoute({ name: 'data', path: '/sheets', params: { mode: 'sheets' } });
+  const [, ...remaining] = store.getState().dataBrowser.table.columns;
+  const quoted = 'Display "Name"';
+  for (const [from, to] of [['name', quoted], [quoted, 'name']]) {
+    store.openRenameDataSheetColumnModal(from);
+    assert.equal(await store.submitRenameDataSheetColumn(to), true);
+    const { table, sheetColumnWidths } = store.getState().dataBrowser;
+    assert.deepEqual(table.columns, [to, ...remaining]);
+    assert.deepEqual(JSON.parse(localStorage.getItem(layoutKey)).widths, { [to]: 234 });
+    assert.equal(sheetColumnWidths[to], 234);
+    assert.equal(table.filter.column, to);
+    assert.equal(table.sort.column, to);
+    assert.deepEqual(table.rows.map(row => row[to]), ['Alpha']);
+  }
 });
 
 function sheetHeaderAction(html, action) {
@@ -1527,12 +1712,15 @@ for (const { reason, tableName, readOnly, shadow } of [
     const { main } = renderDataView(state);
     const add = sheetHeaderAction(main, 'insert-data-sheet-row');
     assert.match(add, /\sdisabled[\s=>]/);
+    assert.match(add, /aria-describedby="sheet-insert-reason"/);
+    assert.match(main, /data-sheet-cell-status/);
     if (readOnly || shadow) {
-      assert.match(add, /aria-describedby="sheet-insert-reason"/);
       assert.match(main, /id="sheet-insert-reason"[^>]*>[^<]*read-only/i);
+      assert.match(main, /data-action="insert-data-sheet-column-left"[^>]*disabled[^>]*title="[^"]*read-only/i);
     } else {
       assert.equal(state.dataBrowser.table.defaultInsertRequiresValues, true);
-      assert.doesNotMatch(main, /sheet-insert-reason/);
+      assert.match(main, /id="sheet-insert-reason"[^>]*>Missing required values for &quot;name&quot;/);
+      assert.doesNotMatch(main, /A default row would leave|Sheets needs values for required/);
     }
     const count = requests.length;
     assert.equal(await store.insertDataSheetRow(), false);

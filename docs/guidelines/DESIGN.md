@@ -115,7 +115,7 @@ All app modals use the shared shell in `frontend/js/components/modal.js` through
 | `chart-editor`                       | Charts detail actions in `frontend/js/views/charts.js`                                                                 | `openCreateQueryChartModal()` and `openEditQueryChartModal()` in `frontend/js/store.js`; `open-create-query-chart-modal` and `open-edit-query-chart-modal` actions in `frontend/js/app.js` | `renderChartEditorForm()`                    |
 | `delete-chart`                       | Charts detail chart actions in `frontend/js/views/charts.js`                                                           | `openDeleteQueryChartModal()` in `frontend/js/store.js`; `open-delete-query-chart-modal` action in `frontend/js/app.js`                                                                    | `renderDeleteChartForm()`                    |
 | `delete-query-history`               | Query history detail/actions in `frontend/js/components/queryHistoryDetail.js`                                         | `openDeleteQueryHistoryModal()` in `frontend/js/store.js`; `open-delete-query-history-modal` action in `frontend/js/app.js`                                                                | `renderDeleteQueryHistoryForm()`             |
-| `clear-query-history`                | Clear Recent in the SQL Editor query history menu                                                                      | `openClearQueryHistoryModal()` in `frontend/js/store.js` opens the dialog. `frontend/js/app.js` handles `open-clear-query-history-modal`.                                                  | `renderClearQueryHistoryForm()`              |
+| `clear-query-history`                | Delete all unsaved queries… in the SQL Editor query history menu                                                      | `openClearQueryHistoryModal()` in `frontend/js/store.js` opens the dialog. `frontend/js/app.js` handles `open-clear-query-history-modal`.                                                  | `renderClearQueryHistoryModal()`             |
 | `discard-table-draft`                | Discarding a Table Designer draft or replacing it with an import or duplicate                                          | `frontend/js/app.js` handles `confirm-discard-table-draft` and `close-modal` for the pending draft change.                                                                                 | `renderDiscardTableDraftModal()`             |
 | `delete-api-token`                   | Settings API token actions in `frontend/js/views/settings.js`                                                          | `openDeleteSettingsApiTokenModal()` in `frontend/js/store.js`; `open-delete-api-token-modal` action in `frontend/js/app.js`                                                                | `renderDeleteApiTokenForm()`                 |
 | `query-export`                       | SQL Editor toolbar in `frontend/js/components/queryEditor.js`                                                          | `openQueryExportModal()` in `frontend/js/store.js` opens the dialog. `frontend/js/app.js` handles `open-query-export-modal` and `set-query-export-source`.                                 | `renderQueryExportModal()`                   |
@@ -140,7 +140,8 @@ All app modals use the shared shell in `frontend/js/components/modal.js` through
 
 ## Chart and query history deletion
 
-- Show the number of charts affected and warn that any published PNGs will be deleted. Clear Recent keeps saved queries and their charts.
+- Show the number of charts affected and warn that any published PNGs will be deleted.
+- **Delete all unsaved queries…** shows counts for the active database across all tabs and search results. Count recorded runs separately and omit zero charts. Identify the database and explain that saved queries, their runs and charts stay. Focus **Cancel** and disable deletion when there are no unsaved queries.
 - Keep deletion disabled until the impact check succeeds and during submission. If the chart selection changes, show the updated impact and require confirmation again.
 
 ## Browse and Sheets
@@ -152,7 +153,13 @@ All app modals use the shared shell in `frontend/js/components/modal.js` through
 - Keep the table name, row count, active filter and sort order visible above the grid in both views. Use the applied filter returned by SQLite Hub, including the distinction between **contains** and **equals**.
 - **Clear filter** keeps the sort order and starts at the first page. Leave unsaved cell edits intact.
 - In Sheets, use a link icon for foreign keys. Show each referenced table and column in the tooltip and accessible label. Use a lock for column-wide restrictions and show both icons when both apply. Restrictions on individual values, such as BLOBs, belong on the cell.
-- In the Browse export dialog, show the same selection and explain that Export and Duplicate include all matching rows across all pages.
+- Size Sheets columns from their headers and a small sample of loaded rows. Preserve saved widths and keep columns stable as virtual pages load. Outline the focused cell and use the status area below the grid to explain editing restrictions and unavailable actions.
+- In Browse, keep **Duplicate table…** separate from file export. Both use the applied filter and sort order across all pages. Show that selection in the export dialog, then the format and file name. Update the extension when the format changes and show the row count on the export button once available.
+
+## Structure
+
+- Count each foreign key once per direction. **References** counts outgoing keys and **Referenced by** counts incoming keys. A self-reference appears once in each count. Keep shadow ownership links separate.
+- Draw one arrow per foreign key. Keep all mapped columns readable at any zoom while the arrow is selected. Use turquoise for the source and yellow for the target, with an arrow to indicate direction independently of color.
 
 ## SQL Editor tabs
 
@@ -166,7 +173,8 @@ All app modals use the shared shell in `frontend/js/components/modal.js` through
 
 - Keep the `Query modified` indicator with the result tabs so it stays visible when the editor is collapsed.
 - Use two `standard-button panel-toggle-button` controls with `aria-pressed` for the export source. Describe the displayed row count, sort order and preview limits separately from the fresh read-only run on the active database.
-- Default to displayed rows for any result set, including one with zero rows. Otherwise select the current SQL. All formats, including Duplicate, use the same selection.
+- Default to **Displayed rows** for any result set, including one with zero rows. Otherwise select **Run full query**. Use the Browse file export form and show either the row count or the new run and format on the primary action. Keep table duplication as a separate action using the selected source.
+- Update the format example in place using synthetic rows and the configured CSV delimiter. Show an example schema for binary Parquet files. Changing the format must preserve focus and never run SQL.
 
 ## Table Designer drafts
 

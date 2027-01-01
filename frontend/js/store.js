@@ -1,8 +1,8 @@
-import { getDataCellReadonlyReason, getAdjacentDataCell, isNullableDataColumn } from './components/editableDataCell.js';
-import { SHEET_BATCH_SIZE, SHEET_CACHE_SIZE, mergeSheetPage, sheetPageStart, sheetRow, sheetRowActions } from './utils/sheetRows.js';
+import { getDataCellReadonlyReason, getDataColumnLock, getAdjacentDataCell, isNullableDataColumn } from './components/editableDataCell.js';
+import { SHEET_BATCH_SIZE, SHEET_CACHE_SIZE, mergeSheetPage, sheetColumnActions, sheetPageStart, sheetRow, sheetRowActions } from './utils/sheetRows.js';
 import * as api from './api.js';
 import { dataConnectionMismatch, dataTablePath } from './router.js';
-import { formatCellValue, inferStatusTone, truncateMiddle } from './utils/format.js';
+import { formatCellValue, formatVersionCheck, inferStatusTone, truncateMiddle } from './utils/format.js';
 import {
     addTableDesignerColumn,
     addTableDesignerCheckConstraint,
@@ -26,7 +26,7 @@ import {
     suggestQueryChartType,
     validateQueryChartConfig,
 } from './lib/queryCharts.js';
-import { buildTextExportFilename } from './utils/exportFilenames.js';
+import { buildTextExportFilename, TEXT_EXPORT_FORMAT_LABELS } from './utils/exportFilenames.js';
 import { trackResultNumbers, trackEditedNumbers } from './utils/tableDuplicate.js';
 import { downloadTextFile } from './utils/download.js';
 import { displayedParquetPayload, displayedTextExport, hasDisplayedRows, isQueryModified } from './utils/queryExport.js';
@@ -35,6 +35,7 @@ import { buildRiskySqlBackupContext, detectRiskySqlOperations } from './utils/ri
 import {
     buildSyntheticDataMappings,
     getDefaultSyntheticOptions,
+    getSyntheticInputError,
     normalizeSyntheticGeneratorType,
 } from './utils/syntheticData.js';
 import {
@@ -60,7 +61,7 @@ const COPY_COLUMN_LINE_BREAKS_STORAGE_KEY = 'sqlitehub.copyColumn.lineBreaks';
 const DATA_SHEET_LAYOUT_STORAGE_PREFIX = 'sqlite_hub_data_sheet_layout';
 const DATA_SHEET_MIN_COLUMN_WIDTH = 96;
 const DATA_SHEET_MAX_COLUMN_WIDTH = 480;
-const DATA_SHEET_DEFAULT_COLUMN_WIDTH = 192;
+const DATA_SHEET_WIDTH_SAMPLE_SIZE = 32;
 const UI_PREFERENCE_STORAGE_KEYS = {
     sqlEditorHistoryVisible: 'sqlite_hub_sql_editor_history_visible',
     sqlEditorEditorVisible: 'sqlite_hub_sql_editor_editor_visible',
@@ -90,13 +91,6 @@ const TYPE_GENERATION_NAMING = new Set(['preserve', 'camel', 'pascal', 'snake'])
 const TYPE_GENERATION_NULLABLE = new Set(['native', 'optional']);
 const TYPE_GENERATION_JSON_TYPES = new Set(['unknown', 'record', 'json-value']);
 const COPY_COLUMN_MODES = new Set(['column', 'column-with-header', 'first-10', 'markdown-todo']);
-const TEXT_EXPORT_FORMAT_LABELS = {
-    csv: 'CSV',
-    tsv: 'TSV',
-    md: 'Markdown',
-    json: 'JSON',
-    parquet: 'Parquet',
-};
 const MISSING_DATABASE_ERROR = {
     code: 'ACTIVE_DATABASE_REQUIRED',
     message: 'No active SQLite database selected.',
@@ -117,6 +111,7 @@ let initializing = false;
 let browseController = null;
 let sheetRequest = null;
 let dataSearchTimer = null;
+let generatePreviewTimer = null;
 let advisorController = null;
 let backupDiffController = null;
 let connectionsLoadVersion = 0;
@@ -241,8 +236,33 @@ function getDataSheetLayoutStorageKey(tableName) {
 
 function normalizeDataSheetColumnWidth(value) {
     const numericValue = Math.round(Number(value));
-    if (!Number.isFinite(numericValue)) return DATA_SHEET_DEFAULT_COLUMN_WIDTH;
+    if (!Number.isFinite(numericValue)) return null;
     return Math.min(DATA_SHEET_MAX_COLUMN_WIDTH, Math.max(DATA_SHEET_MIN_COLUMN_WIDTH, numericValue));
+}
+
+function measureSheetColumns(table, manualWidths) {
+    const sample = table.rows.slice(0, DATA_SHEET_WIDTH_SAMPLE_SIZE);
+    const source = { dataBrowser: { table }, connections: state.connections };
+    const links = new Set((table.foreignKeys ?? []).flatMap(key =>
+        (key.mappings ?? []).map(mapping => mapping.from?.toLowerCase())));
+    return Object.fromEntries(table.columns.map(column => {
+        if (Object.hasOwn(manualWidths, column)) return [column, manualWidths[column]];
+
+        // The monospace grid uses about 7px per character. Reserve space for
+        // padding, the column menu and the visible header icons.
+        const icons = Number(Boolean(getDataColumnLock(source, column))) +
+            Number(links.has(column.toLowerCase())) + Number(table.sort?.column === column);
+        const header = 62 + 7 * column.length + 18 * icons;
+        let longest = 0;
+        for (const row of sample) {
+            const value = row[column];
+            const length = value === '' ? 'EMPTY STRING'.length : formatCellValue(value).length;
+            longest = Math.max(longest, length);
+            if (longest >= 48) break;
+        }
+        const cells = 36 + 7 * Math.min(longest, 48);
+        return [column, normalizeDataSheetColumnWidth(Math.max(header, cells))];
+    }));
 }
 
 function readDataSheetLayout(tableName, columns = []) {
@@ -257,9 +277,13 @@ function readDataSheetLayout(tableName, columns = []) {
         ...(Array.isArray(stored?.order) ? stored.order : []).filter(column => available.includes(column)),
         ...available.filter(column => !stored?.order?.includes?.(column)),
     ];
-    const widths = Object.fromEntries(
-        available.map(column => [column, normalizeDataSheetColumnWidth(stored?.widths?.[column])]),
-    );
+    // Older layouts also saved untouched defaults. A saved 192px width
+    // cannot be distinguished from an explicit resize, so honor it.
+    const widths = Object.create(null);
+    for (const column of available) {
+        const width = stored?.widths?.[column];
+        if (Number.isFinite(width)) widths[column] = normalizeDataSheetColumnWidth(width);
+    }
     return { order, widths };
 }
 
@@ -274,7 +298,7 @@ function storeDataSheetLayout(tableName, layout) {
 function applyDataSheetLayout(table) {
     if (!table || state.dataBrowser.mode !== 'sheets') return table;
     const layout = readDataSheetLayout(table.name, table.columns ?? []);
-    state.dataBrowser.sheetColumnWidths = layout.widths;
+    state.dataBrowser.sheetColumnWidths = measureSheetColumns(table, layout.widths);
     return { ...table, columns: layout.order };
 }
 
@@ -303,7 +327,7 @@ export function normalizeEditorResultTab(tab) {
     return tab === 'messages' ? 'messages' : 'results';
 }
 
-function readStoredEditorActiveTab(fallback = 'messages') {
+function readStoredEditorActiveTab(fallback = 'results') {
     try {
         const value = globalThis.localStorage?.getItem(UI_PREFERENCE_STORAGE_KEYS.sqlEditorActiveTab);
         if (value === null || value === undefined) return fallback;
@@ -382,9 +406,12 @@ function normalizeLogFilters(filters = {}) {
     };
 }
 
-function createLogsState(filters = normalizeLogFilters()) {
+function createLogsState(filters = normalizeLogFilters(), { moreFiltersOpen = false, groupErrors = false } = {}) {
     return {
         items: [],
+        moreFiltersOpen,
+        groupErrors,
+        expandedGroups: new Set(),
         total: 0,
         limit: LOG_PAGE_SIZE,
         offset: 0,
@@ -1225,20 +1252,6 @@ function syncChartsQuerySummaryForHistory(historyId) {
     };
 }
 
-function resolveQueryHistorySql(historyId) {
-    const historyIdAsString = String(historyId);
-
-    if (String(state.editor.historyDetail?.id ?? '') === historyIdAsString) {
-        return state.editor.historyDetail.rawSql;
-    }
-
-    if (String(state.charts.detail?.item?.id ?? '') === historyIdAsString) {
-        return state.charts.detail.item.rawSql;
-    }
-
-    return findQueryHistoryItem(historyId)?.rawSql ?? null;
-}
-
 function clearRouteSlices() {
     state.overview.error = null;
     state.logs.error = null;
@@ -1567,7 +1580,7 @@ async function loadLogs(options = {}) {
     }
 
     // A refresh or filter change replaces the page, invalidating pending responses.
-    if (!append) state.logs = createLogsState(state.logs.filters);
+    if (!append) state.logs = createLogsState(state.logs.filters, state.logs);
     const logs = state.logs;
     const connectionId = state.connections.active?.id;
     const { snapshot, from, to } = logs.metadata ?? {};
@@ -1672,6 +1685,28 @@ export function setSettingsSection(section) {
     emitChange();
 }
 
+export function toggleLogFilters() {
+    state.logs.moreFiltersOpen = !state.logs.moreFiltersOpen;
+    emitChange();
+}
+
+export function setLogGrouping(enabled) {
+    state.logs.groupErrors = enabled;
+    state.logs.expandedGroups.clear();
+    emitChange();
+}
+
+export function toggleLogGroup(id) {
+    const expanded = state.logs.expandedGroups;
+    if (!expanded.delete(id)) expanded.add(id);
+    emitChange();
+}
+
+export async function resetLogFilters() {
+    state.logs.filters = normalizeLogFilters();
+    await loadLogs();
+}
+
 export async function setLogFilter(field, value) {
     if (!Object.prototype.hasOwnProperty.call(state.logs.filters, field)) {
         return;
@@ -1721,16 +1756,14 @@ export async function checkSettingsAppVersion(options = {}) {
 
         state.settings.versionCheck = result;
         if (!silent) {
-            pushToast(
-                result?.updateAvailable ? `SQLite Hub v${result.latestVersion} is available.` : 'SQLite Hub is up to date.',
-                'success',
-            );
+            const message = formatVersionCheck(result);
+            pushToast(message ?? 'Could not check for updates.', message ? 'success' : 'alert');
         }
         return result;
     } catch (error) {
         state.settings.versionCheckError = normalizeError(error);
         if (!silent) {
-            pushToast('Version check failed.', 'alert');
+            pushToast('Could not check for updates.', 'alert');
         }
         return null;
     } finally {
@@ -2316,7 +2349,7 @@ async function loadDataTable(version, options = {}) {
             filterValue: state.dataBrowser.searchQuery,
         };
         let response = await api.getDataTable(tableName, {
-            ...request, signal: controller.signal, stream: !sheetsMode,
+            ...request, signal: controller.signal, stream: !sheetsMode, includeReferences: sheetsMode,
         });
 
         if (version !== routeLoadVersion || controller.signal.aborted) return;
@@ -2324,7 +2357,7 @@ async function loadDataTable(version, options = {}) {
         // A filtered edit can remove the last row of the previous window.
         if (sheetsMode && request.offset && !response.data.rows.length) {
             request.offset = sheetPageStart(response.data.rowCount - 1);
-            response = await api.getDataTable(tableName, { ...request, signal: controller.signal });
+            response = await api.getDataTable(tableName, { ...request, signal: controller.signal, includeReferences: true });
             if (version !== routeLoadVersion || controller.signal.aborted) return;
         }
         // Refresh only the bounded range, even near the end of a large sheet.
@@ -2986,6 +3019,10 @@ function startModalSubmission() {
 }
 
 function closeModalInternal() {
+    if (state.modal?.kind === 'generate-data') {
+        if (state.modal.submitting) return;
+        clearTimeout(generatePreviewTimer);
+    }
     if (state.modal?.kind === 'backup-restore-preview') {
         const { backupId, connectionId } = state.modal;
         resetBackupDiff();
@@ -3188,6 +3225,7 @@ export function openQueryExportModal() {
     state.modal = {
         kind: 'query-export',
         source,
+        format: 'csv',
         filename: getCurrentQueryExportFilename('csv', '', source),
         error: null,
         submitting: false,
@@ -3201,8 +3239,8 @@ export function setQueryExportSource(source, filename) {
     if (!canUseQueryExportSource(source)) return;
 
     const currentName = filename ?? modal.filename;
-    modal.filename = currentName === getCurrentQueryExportFilename('csv', '', modal.source)
-        ? getCurrentQueryExportFilename('csv', '', source) : currentName;
+    modal.filename = currentName === getCurrentQueryExportFilename(modal.format, '', modal.source)
+        ? getCurrentQueryExportFilename(modal.format, '', source) : currentName;
     modal.source = source;
     modal.error = null;
     emitChange();
@@ -3218,10 +3256,11 @@ function getExportableDataTable() {
 }
 
 export function openDataExportModal() {
-    if (!getExportableDataTable()) return;
+    if (state.dataBrowser.exportLoading || !getExportableDataTable()) return;
 
     state.modal = {
         kind: 'data-export',
+        format: 'csv',
         filename: getCurrentDataTableExportFilename('csv'),
         error: null,
         submitting: false,
@@ -3229,17 +3268,39 @@ export function openDataExportModal() {
     emitChange();
 }
 
+export function updateExportDraft(filename, format) {
+    const { modal } = state;
+    if (!['data-export', 'query-export'].includes(modal?.kind) || modal.submitting) return;
+    if (format && Object.hasOwn(TEXT_EXPORT_FORMAT_LABELS, format)) {
+        modal.format = format;
+        modal.filename = modal.kind === 'query-export'
+            ? getCurrentQueryExportFilename(format, filename, modal.source)
+            : getCurrentDataTableExportFilename(format, filename);
+    } else {
+        modal.filename = filename;
+    }
+    return modal.filename;
+}
+
 function getGenerateDataModalColumn(modal, columnName) {
     return (modal?.columns ?? []).find(column => column.name === columnName) ?? null;
 }
 
-function resetGenerateDataPreview(modal) {
-    if (!modal) {
-        return;
-    }
-
+function scheduleGenerateDataPreview(modal, options, controlsChanged = false) {
+    clearTimeout(generatePreviewTimer);
+    // Invalidate any in-flight response immediately, including during the debounce.
+    modal.previewRequestId = (modal.previewRequestId ?? 0) + 1;
     modal.previewRows = [];
-    modal.previewColumns = (modal.columns ?? []).map(column => column.name);
+    modal.error = null;
+    modal.previewLoading = !getSyntheticInputError(modal);
+    if (modal.previewLoading) {
+        generatePreviewTimer = setTimeout(() => {
+            if (state.modal === modal) void previewGenerateDataRows();
+        }, 250);
+    }
+    // Typing only needs the dialog snapshot, not a clone of the entire workspace.
+    if (options.notify === false) return clone({ modal, connection: state.connections.active });
+    emitChange(controlsChanged ? undefined : 'generate-data-preview');
 }
 
 function buildGenerateDataPayload(modal) {
@@ -3282,11 +3343,11 @@ export function openGenerateDataModal() {
         error: null,
         submitting: false,
     };
-    emitChange();
+    void previewGenerateDataRows();
 }
 
 export function updateGenerateDataModal(field, value, options = {}) {
-    if (state.modal?.kind !== 'generate-data') {
+    if (state.modal?.kind !== 'generate-data' || state.modal.submitting) {
         return;
     }
 
@@ -3298,18 +3359,14 @@ export function updateGenerateDataModal(field, value, options = {}) {
         }
 
         state.modal.rowCount = nextValue;
-        state.modal.error = null;
-        resetGenerateDataPreview(state.modal);
-        if (options.notify !== false) {
-            emitChange();
-        }
+        return scheduleGenerateDataPreview(state.modal, options);
     }
 }
 
 export function updateGenerateDataMapping(columnName, field, value, options = {}) {
     const modal = state.modal;
 
-    if (modal?.kind !== 'generate-data') {
+    if (modal?.kind !== 'generate-data' || modal.submitting) {
         return;
     }
 
@@ -3343,47 +3400,43 @@ export function updateGenerateDataMapping(columnName, field, value, options = {}
         };
     }
 
-    modal.error = null;
-    resetGenerateDataPreview(modal);
-    if (options.notify !== false) {
-        emitChange();
-    }
+    return scheduleGenerateDataPreview(modal, options, field === 'generator' || field === 'range');
 }
 
 export async function previewGenerateDataRows() {
     const modal = state.modal;
 
-    if (modal?.kind !== 'generate-data') {
+    if (modal?.kind !== 'generate-data' || modal.submitting || getSyntheticInputError(modal)) {
         return null;
     }
 
+    clearTimeout(generatePreviewTimer);
     const requestId = (modal.previewRequestId ?? 0) + 1;
     modal.previewRequestId = requestId;
-    modal.previewLoading = true;
-    modal.error = null;
-    emitChange();
+    const current = () => state.modal === modal && modal.previewRequestId === requestId;
+    if (!modal.previewLoading) {
+        modal.previewLoading = true;
+        modal.previewRows = [];
+        modal.error = null;
+        emitChange('generate-data-preview');
+    }
 
     try {
         const response = await api.previewSyntheticDataRows(modal.tableName, buildGenerateDataPayload(modal));
 
-        if (state.modal?.kind !== 'generate-data' || state.modal.previewRequestId !== requestId) {
-            return null;
-        }
+        if (!current()) return null;
 
-        state.modal.previewColumns = response.data?.columns ?? [];
-        state.modal.previewRows = response.data?.rows ?? [];
-        state.modal.error = null;
+        modal.previewColumns = response.data?.columns ?? [];
+        modal.previewRows = response.data?.rows ?? [];
         return response.data;
     } catch (error) {
-        if (state.modal?.kind === 'generate-data' && state.modal.previewRequestId === requestId) {
-            state.modal.error = normalizeError(error);
-        }
+        if (current()) modal.error = normalizeError(error);
 
         return null;
     } finally {
-        if (state.modal?.kind === 'generate-data' && state.modal.previewRequestId === requestId) {
-            state.modal.previewLoading = false;
-            emitChange();
+        if (current()) {
+            modal.previewLoading = false;
+            emitChange('generate-data-preview');
         }
     }
 }
@@ -3392,7 +3445,8 @@ export async function submitGenerateDataRows() {
     const modal = state.modal;
     const connection = state.connections.active;
 
-    if (modal?.kind !== 'generate-data' || modal.submitting || !connection || connection.readOnly) {
+    if (modal?.kind !== 'generate-data' || modal.submitting || !connection || connection.readOnly ||
+        modal.previewLoading || !modal.previewRows?.length || getSyntheticInputError(modal)) {
         return null;
     }
 
@@ -3402,7 +3456,8 @@ export async function submitGenerateDataRows() {
         const response = await api.insertSyntheticDataRows(modal.tableName, buildGenerateDataPayload(modal));
         scheduleDatabaseStatusRefresh();
 
-        if (state.modal?.kind === 'generate-data') {
+        if (state.modal === modal) {
+            modal.submitting = false;
             closeModalInternal();
         }
 
@@ -3841,18 +3896,19 @@ export function openDeleteQueryHistoryModal(historyId) {
 
 export function openClearQueryHistoryModal() {
     if (!state.connections.active?.id) {
-        pushToast('Select a database before clearing query history.', 'alert');
+        pushToast('Select a database before deleting unsaved queries.', 'alert');
         return;
     }
 
     return openChartDeletionModal({
         kind: 'clear-query-history',
         databaseLabel: state.connections.active.label || state.connections.active.name || state.connections.active.id,
+        filtered: Boolean(state.editor.historySearchInput.trim() || state.editor.historySearch || state.editor.historyTab !== 'recent'),
     });
 }
 
 export function closeModal() {
-    if (state.modal?.kind === 'row-update-preview' && state.modal.submitting) return;
+    if (state.modal?.submitting && ['row-update-preview', 'data-export', 'query-export', 'rename-data-sheet-column', 'delete-data-sheet-column'].includes(state.modal.kind)) return;
     closeModalInternal();
 }
 
@@ -5170,7 +5226,8 @@ export function clearQueryHistorySelection(options = {}) {
 }
 
 export function openQueryHistoryInEditor(historyId, options = {}) {
-    const rawSql = resolveQueryHistorySql(historyId);
+    const item = resolveQueryHistoryItem(historyId);
+    const rawSql = item?.rawSql;
 
     if (!rawSql) {
         pushToast('The selected history query could not be loaded.', 'alert');
@@ -5183,7 +5240,7 @@ export function openQueryHistoryInEditor(historyId, options = {}) {
     state.editor.sqlText = options.append ? [state.editor.sqlText.trim(), rawSql].filter(Boolean).join('\n\n') : rawSql;
     updateActiveQueryTab({
         sqlText: state.editor.sqlText,
-        ...(!options.append ? { origin: '', title: 'History query' } : {}),
+        ...(!options.append ? { origin: '', title: item.title?.trim() || 'History query' } : {}),
     });
     persistEditorTabs();
     if (options.notify !== false) {
@@ -6502,8 +6559,9 @@ export async function loadMoreDataSheets(index, { onError } = {}) {
                 data = (await readPage(sheetPageStart(data.rowCount - 1))).data;
                 if (!current()) return false;
             }
-            // Keep the table object stable for a concurrent cell save.
-            Object.assign(table, applyDataSheetLayout(mergeSheetPage(table, data)));
+            // A new virtual page keeps the mounted column order and widths
+            // as well as the table object used by an in-flight cell save.
+            Object.assign(table, mergeSheetPage(table, data), { columns: table.columns });
             browser.sheetsHasMore = table.offset + table.rows.length < table.rowCount;
             browser.sheetRevision++;
             return true;
@@ -6556,12 +6614,12 @@ export async function sortDataTableByColumn(columnName) {
 export function setDataSheetColumnWidth(columnName, width) {
     const browser = state.dataBrowser;
     const table = browser.table;
-    const normalizedColumn = String(columnName ?? '').trim();
-    if (browser.mode !== 'sheets' || !table?.columns?.includes(normalizedColumn)) return false;
+    if (browser.mode !== 'sheets' || !table?.columns?.includes(columnName)) return false;
     const normalizedWidth = normalizeDataSheetColumnWidth(width);
+    if (normalizedWidth == null) return false;
     const layout = readDataSheetLayout(table.name, table.columns);
-    layout.widths[normalizedColumn] = normalizedWidth;
-    browser.sheetColumnWidths = layout.widths;
+    layout.widths[columnName] = normalizedWidth;
+    browser.sheetColumnWidths[columnName] = normalizedWidth;
     storeDataSheetLayout(table.name, layout);
     return normalizedWidth;
 }
@@ -6589,7 +6647,6 @@ export async function insertDataSheetColumn(columnName, direction = 'right') {
         const layout = readDataSheetLayout(table.name, table.columns);
         const targetIndex = Math.max(0, layout.order.indexOf(targetColumn));
         layout.order.splice(targetIndex + (direction === 'left' ? 0 : 1), 0, savedName);
-        layout.widths[savedName] = DATA_SHEET_DEFAULT_COLUMN_WIDTH;
         storeDataSheetLayout(table.name, layout);
         pushToast(response.message || `Column ${savedName} added.`, 'success');
         await loadDataTable(++routeLoadVersion);
@@ -6605,27 +6662,62 @@ export async function insertDataSheetColumn(columnName, direction = 'right') {
 
 export function openRenameDataSheetColumnModal(columnName) {
     const table = state.dataBrowser.table;
-    const normalizedColumn = String(columnName ?? '').trim();
-    if (state.dataBrowser.mode !== 'sheets' || sheetRowActions(state).busy || !table?.columns?.includes(normalizedColumn)) return;
+    if (state.dataBrowser.mode !== 'sheets' || sheetRowActions(state).schemaReason || !table?.columns?.includes(columnName)) return;
     state.modal = {
         kind: 'rename-data-sheet-column',
         tableName: table.name,
-        columnName: normalizedColumn,
-        newColumnName: normalizedColumn,
+        columnName,
+        newColumnName: columnName,
+        nameError: '',
         error: null,
         submitting: false,
     };
     emitChange();
 }
 
-export function openDeleteDataSheetColumnModal(columnName) {
+function sheetColumnNameError(value, currentName, table) {
+    const name = value.trim();
+    if (!name) return 'Enter a column name.';
+    if (name.includes('\0')) return 'Column names cannot contain null characters.';
+    if (value === currentName || name === currentName) return 'Enter a different column name.';
+    const key = name.toLowerCase();
+    const columns = table.columnMeta ?? table.columns;
+    if (columns.some(column => (column.name ?? column).toLowerCase() === key)) return 'A column with this name already exists.';
+    // Data rows carry these keys separately from the visible SQLite columns.
+    if (name === '__identity' || name === '__rowid__') return 'Sheets uses this name to identify rows.';
+    if (table.identityStrategy?.type === 'rowid' && ['rowid', '_rowid_', 'oid'].includes(key)) {
+        return 'SQLite uses this name to identify rows.';
+    }
+    return '';
+}
+
+export function updateRenameDataSheetColumnDraft(value) {
+    const { modal, dataBrowser } = state;
+    if (modal?.kind !== 'rename-data-sheet-column' || modal.submitting || dataBrowser.table?.name !== modal.tableName) return;
+    modal.newColumnName = String(value ?? '');
+    modal.nameError = sheetColumnNameError(modal.newColumnName, modal.columnName, dataBrowser.table);
+    modal.error = null;
+    return modal;
+}
+
+function deletableSheetColumn(columnName) {
     const table = state.dataBrowser.table;
-    const normalizedColumn = String(columnName ?? '').trim();
-    if (state.dataBrowser.mode !== 'sheets' || sheetRowActions(state).busy || !table?.columns?.includes(normalizedColumn)) return;
+    if (state.dataBrowser.mode !== 'sheets' || !state.connections.active?.id || sheetRowActions(state).schemaReason) return;
+    const column = sheetColumnActions(table).get(columnName);
+    if (column && !column.reason && !column.sources.size) return column;
+}
+
+export function openDeleteDataSheetColumnModal(columnName) {
+    const column = deletableSheetColumn(columnName);
+    if (!column) return;
+    const table = state.dataBrowser.table;
     state.modal = {
         kind: 'delete-data-sheet-column',
+        connectionId: state.connections.active.id,
         tableName: table.name,
-        columnName: normalizedColumn,
+        columnName,
+        targets: [...column.targets],
+        totalRowCount: table.totalRowCount ?? (table.filter ? null : table.rowCount),
         error: null,
         submitting: false,
     };
@@ -6633,22 +6725,25 @@ export function openDeleteDataSheetColumnModal(columnName) {
 }
 
 export async function submitRenameDataSheetColumn(newColumnName) {
-    const modal = state.modal;
-    if (modal?.kind !== 'rename-data-sheet-column') return false;
-    const nextName = String(newColumnName ?? '').trim();
-    if (!nextName) {
-        modal.error = { message: 'Column name is required.' };
+    const modal = updateRenameDataSheetColumnDraft(newColumnName);
+    if (!modal) return false;
+    modal.nameError ||= sheetRowActions(state).schemaReason;
+    if (modal.nameError) {
         emitChange();
         return false;
     }
+    const nextName = modal.newColumnName.trim();
     startModalSubmission();
     try {
         const response = await api.renameDataTableColumn(modal.tableName, modal.columnName, { name: nextName });
         scheduleDatabaseStatusRefresh();
         const layout = readDataSheetLayout(modal.tableName, state.dataBrowser.table?.columns ?? []);
         layout.order = layout.order.map(column => column === modal.columnName ? nextName : column);
-        layout.widths[nextName] = layout.widths[modal.columnName] ?? DATA_SHEET_DEFAULT_COLUMN_WIDTH;
-        delete layout.widths[modal.columnName];
+        if (Object.hasOwn(layout.widths, modal.columnName)) {
+            const width = layout.widths[modal.columnName];
+            delete layout.widths[modal.columnName];
+            layout.widths[nextName] = width;
+        }
         storeDataSheetLayout(modal.tableName, layout);
         if (state.dataBrowser.searchColumn === modal.columnName) state.dataBrowser.searchColumn = nextName;
         if (state.dataBrowser.sortColumn === modal.columnName) state.dataBrowser.sortColumn = nextName;
@@ -6665,10 +6760,15 @@ export async function submitRenameDataSheetColumn(newColumnName) {
 
 export async function submitDeleteDataSheetColumn() {
     const modal = state.modal;
-    if (modal?.kind !== 'delete-data-sheet-column') return false;
+    if (modal?.kind !== 'delete-data-sheet-column' || modal.submitting) return false;
+    if (modal.connectionId !== state.connections.active?.id || modal.tableName !== state.dataBrowser.table?.name ||
+        !deletableSheetColumn(modal.columnName)) {
+        withModalError({ message: 'The table changed. Close this dialog and check the column again.' });
+        return false;
+    }
     startModalSubmission();
     try {
-        const response = await api.deleteDataTableColumn(modal.tableName, modal.columnName);
+        const response = await api.deleteDataTableColumn(modal.tableName, modal.columnName, modal.connectionId);
         scheduleDatabaseStatusRefresh();
         const layout = readDataSheetLayout(modal.tableName, state.dataBrowser.table?.columns ?? []);
         layout.order = layout.order.filter(column => column !== modal.columnName);
@@ -7066,6 +7166,7 @@ export async function toggleQueryChartTableVisibility(chartId) {
 async function submitChartDeletion(kind) {
     const modal = state.modal;
     if (modal?.kind !== kind || modal.submitting || !modal.impact?.token) return false;
+    if (kind === 'clear-query-history' && !(modal.impact.queryCount > 0)) return false;
     if (state.connections.active?.id !== modal.databaseKey) {
         modal.impact = null;
         withModalError(new Error('The active database changed. Reload the page before deleting.'));
@@ -7128,10 +7229,12 @@ function beginCurrentQueryExport(format, filename) {
         return null;
     }
 
-    const exportFilename = getCurrentQueryExportFilename(format, filename || modal?.filename, source);
+    const duplicating = format === 'table';
+    const exportFilename = getCurrentQueryExportFilename(duplicating ? 'csv' : format, filename || modal?.filename, source);
     editor.exportLoading = true;
     if (modal) {
-        modal.filename = exportFilename;
+        if (!duplicating) modal.filename = exportFilename;
+        modal.duplicating = duplicating;
         modal.source = source;
         modal.submitting = true;
         modal.error = null;
@@ -7154,13 +7257,15 @@ function finishCurrentQueryExport() {
     state.editor.exportLoading = false;
     if (state.modal?.kind === 'query-export') {
         state.modal.submitting = false;
+        state.modal.duplicating = false;
     }
     emitChange();
 }
 
 export async function exportCurrentQueryFormat(format = 'csv', filename = '') {
     const normalizedFormat = String(format ?? 'csv').toLowerCase();
-    const label = TEXT_EXPORT_FORMAT_LABELS[normalizedFormat] ?? TEXT_EXPORT_FORMAT_LABELS.csv;
+    if (!Object.hasOwn(TEXT_EXPORT_FORMAT_LABELS, normalizedFormat)) return false;
+    const label = TEXT_EXPORT_FORMAT_LABELS[normalizedFormat];
     const request = beginCurrentQueryExport(normalizedFormat, filename);
     if (!request) return false;
     const { source, exportFilename, sql, result, modal } = request;
@@ -7186,7 +7291,7 @@ export async function exportCurrentQueryFormat(format = 'csv', filename = '') {
 }
 
 export async function duplicateCurrentQueryAsTable(filename = '') {
-    const request = beginCurrentQueryExport('csv', filename);
+    const request = beginCurrentQueryExport('table', filename);
     if (!request) return null;
     const { source, exportFilename, sql, result, modal } = request;
 
@@ -7234,6 +7339,10 @@ function getCurrentDataTableExportOptions({ filter, sort }, format = 'csv') {
     };
 }
 
+function dataExportBusy() {
+    return state.dataBrowser.exportLoading || state.editor.executing || state.connections.resolvingTransaction;
+}
+
 function beginCurrentDataTableExport() {
     state.dataBrowser.exportLoading = true;
     if (state.modal?.kind === 'data-export') {
@@ -7249,8 +7358,7 @@ function reportCurrentDataTableExportError(error) {
         return;
     }
 
-    state.dataBrowser.error = normalizeError(error);
-    emitChange();
+    pushToast(normalizeError(error).message, 'alert');
 }
 
 function finishCurrentDataTableExport() {
@@ -7262,12 +7370,14 @@ function finishCurrentDataTableExport() {
 }
 
 export async function exportCurrentDataTableFormat(format = 'csv', filename = '') {
+    const normalizedFormat = String(format ?? 'csv').toLowerCase();
+    if (dataExportBusy() || !Object.hasOwn(TEXT_EXPORT_FORMAT_LABELS, normalizedFormat)) return false;
     const table = getExportableDataTable();
     if (!table) return false;
     const tableName = table.name;
 
-    const normalizedFormat = String(format ?? 'csv').toLowerCase();
-    const label = TEXT_EXPORT_FORMAT_LABELS[normalizedFormat] ?? TEXT_EXPORT_FORMAT_LABELS.csv;
+    const modal = state.modal;
+    const label = TEXT_EXPORT_FORMAT_LABELS[normalizedFormat];
     const exportFilename = getCurrentDataTableExportFilename(normalizedFormat, filename || state.modal?.filename);
 
     if (state.modal?.kind === 'data-export') {
@@ -7281,27 +7391,23 @@ export async function exportCurrentDataTableFormat(format = 'csv', filename = ''
             ...getCurrentDataTableExportOptions(table, normalizedFormat),
             filename: exportFilename,
         });
-        closeModalInternal();
-        pushToast(`${label} export started for ${tableName}.`, 'success');
-        return true;
+        if (modal?.kind === 'data-export' && state.modal === modal) state.modal = null;
     } catch (error) {
         reportCurrentDataTableExportError(error);
         return false;
     } finally {
         finishCurrentDataTableExport();
     }
+    pushToast(`${label} export started for ${tableName}.`, 'success');
+    return true;
 }
 
-export async function duplicateCurrentDataTableAsTable(filename = '') {
+export async function duplicateCurrentDataTableAsTable() {
+    if (state.modal || dataExportBusy()) return null;
     const table = getExportableDataTable();
     if (!table) return null;
     const tableName = table.name;
-
-    const exportFilename = getCurrentDataTableExportFilename('csv', filename || state.modal?.filename);
-
-    if (state.modal?.kind === 'data-export') {
-        state.modal.filename = exportFilename;
-    }
+    const exportFilename = getCurrentDataTableExportFilename();
 
     beginCurrentDataTableExport();
 
@@ -7314,7 +7420,6 @@ export async function duplicateCurrentDataTableAsTable(filename = '') {
         const imported = await queueTableDuplicate(response.data, exportFilename, tableName);
         if (!imported) return null;
 
-        closeModalInternal();
         pushToast(
             `Table draft created from ${imported.importedRowCount} row${imported.importedRowCount === 1 ? '' : 's'}.`,
             'success',
@@ -7414,13 +7519,7 @@ export function getQueryMessages(snapshot = state) {
     }
 
     if (!snapshot.editor.result) {
-        return [
-            {
-                tone: 'muted',
-                label: 'IDLE',
-                value: 'No SQL statements have been executed yet.',
-            },
-        ];
+        return [];
     }
 
     return [

@@ -1,5 +1,7 @@
 import { escapeHtml, formatDateTime, formatNumber, highlightSql, truncateMiddle } from '../utils/format.js';
 import { getQueryExportState } from '../utils/queryExport.js';
+import { renderTextExport } from '../lib/rowExport.mjs';
+import { TEXT_EXPORT_FORMAT_LABELS } from '../utils/exportFilenames.js';
 import {
     buildCopyColumnText,
     buildCopyColumnPreviewText,
@@ -13,14 +15,14 @@ import { renderRestorePreview } from '../views/backups.js';
 import { databaseActions } from './connectionActions.js';
 import { renderDataValueBadge } from './badges.js';
 import { renderTextInput } from './formControls.js';
-import { renderTableScope } from './tableScope.js';
+import { dataExportLabel, renderTableScope } from './tableScope.js';
 import {
     analyzeQueryChartResult,
     getQueryChartTypeLabel,
     isWidePieChartResult,
     QUERY_CHART_TYPES,
 } from '../lib/queryCharts.js';
-import { SYNTHETIC_GENERATOR_TYPES, getSyntheticGeneratorLabel } from '../utils/syntheticData.js';
+import { SYNTHETIC_GENERATOR_TYPES, getSyntheticGeneratorLabel, getSyntheticInputError } from '../utils/syntheticData.js';
 import {
     MAX_CONNECTION_TAG_NAME_LENGTH,
     normalizeConnectionTagKey,
@@ -881,6 +883,7 @@ function renderSyntheticOptionInput({
         min !== null ? `min="${escapeHtml(min)}"` : '',
         max !== null ? `max="${escapeHtml(max)}"` : '',
         step !== null ? `step="${escapeHtml(step)}"` : '',
+        option === 'trueProbability' ? 'required' : '',
     ].filter(Boolean);
 
     return `<input ${attributes.join(' ')} />`;
@@ -971,16 +974,20 @@ function renderSyntheticMappingOptions(mapping) {
               </div>
             `;
         case 'boolean':
-            return renderSyntheticOptionInput({
-                columnName,
-                option: 'trueProbability',
-                type: 'number',
-                value: options.trueProbability ?? 50,
-                min: 0,
-                max: 100,
-                step: 1,
-                placeholder: 'True %',
-            });
+            return `
+              <label class="synthetic-probability">
+                <span>True probability (%)</span>
+                ${renderSyntheticOptionInput({
+                    columnName,
+                    option: 'trueProbability',
+                    type: 'number',
+                    value: options.trueProbability ?? 50,
+                    min: 0,
+                    max: 100,
+                    step: 1,
+                })}
+              </label>
+            `;
         case 'timestamp':
             return `
               <div class="synthetic-generator-options-grid synthetic-generator-options-grid--timestamp">
@@ -1023,7 +1030,7 @@ function renderSyntheticMappingOptions(mapping) {
             });
         case 'skip':
         default:
-            return `<span class="font-mono text-[10px] uppercase tracking-[0.16em] text-on-surface-variant/45">No options</span>`;
+            return '';
     }
 }
 
@@ -1039,22 +1046,21 @@ function formatSyntheticPreviewValue(value) {
     return String(value);
 }
 
-function renderSyntheticPreview(modal) {
+function renderSyntheticPreview(modal, inputError) {
+    if (inputError) return `<p class="text-sm text-error" role="alert">${escapeHtml(inputError)}</p>`;
+    if (modal.error) return renderError(modal.error);
+    if (modal.previewLoading) return '<p>Generating examples…</p>';
     const rows = (modal.previewRows ?? []).slice(0, 3);
     const columns = modal.previewColumns?.length
         ? modal.previewColumns
         : (modal.columns ?? []).map(column => column.name);
 
     if (!rows.length) {
-        return `
-          <div class="border border-outline-variant/10 bg-surface-container-lowest px-4 py-4 text-sm text-on-surface-variant/55">
-            Preview creates up to 3 rows without writing to the database.
-          </div>
-        `;
+        return '<p>No examples available.</p>';
     }
 
     return `
-      <div class="synthetic-generator-preview">
+      <div class="synthetic-generator-preview" tabindex="0" role="region" aria-label="Example rows">
         <table>
           <thead>
             <tr>
@@ -1084,21 +1090,37 @@ function renderSyntheticPreview(modal) {
     `;
 }
 
-export function renderGenerateDataForm(modal, connection) {
-    const columns = modal.columns ?? [];
-    const mappings = modal.mappings ?? [];
-    const previewDisabled = modal.submitting || modal.previewLoading;
+export function getGenerateDataStatus(modal, connection) {
+    const count = Number(modal.rowCount);
+    const inputError = getSyntheticInputError(modal);
+    const previewDisabled = modal.submitting || modal.previewLoading || Boolean(inputError);
+    const insertLabel = modal.submitting ? 'Inserting…' : inputError ? 'Insert rows'
+        : `Insert ${formatNumber(count)} ${count === 1 ? 'row' : 'rows'} into ${modal.tableName}`;
     const insertHint = !connection
         ? 'Open a database to insert rows.'
         : connection.readOnly
           ? 'This database is read-only. You can preview rows but cannot insert them.'
           : '';
+    return {
+        previewDisabled,
+        preview: renderSyntheticPreview(modal, inputError),
+        insertLabel,
+        insertHint,
+        insertDisabled: previewDisabled || Boolean(insertHint) || !modal.previewRows?.length,
+    };
+}
+
+export function renderGenerateDataForm(modal, connection) {
+    const columns = modal.columns ?? [];
+    const mappings = modal.mappings ?? [];
+    const { previewDisabled, preview, insertHint, insertDisabled, insertLabel } = getGenerateDataStatus(modal, connection);
 
     return `
     <form class="generate-data-modal-form" data-form="generate-data">
-      <div class="synthetic-generator-count-row">
-        <label class="block space-y-2">
-          <span class="text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">Rows</span>
+      <div class="synthetic-generator-count-row" ${modal.submitting ? 'inert' : ''}>
+        <code>${escapeHtml(modal.tableName)}</code>
+        <label>
+          Rows
           <input
             class="control-input w-full border border-outline-variant/20 bg-surface-container-lowest text-sm text-on-surface outline-none transition-colors focus:border-primary-container"
             data-bind="generate-data-field"
@@ -1106,16 +1128,14 @@ export function renderGenerateDataForm(modal, connection) {
             max="10000"
             min="1"
             name="rowCount"
+            required
             step="1"
             type="number"
             value="${escapeHtml(modal.rowCount ?? 100)}"
           />
         </label>
-        <div class="flex items-end text-sm leading-6 text-on-surface-variant/60">
-          Create test rows for "${escapeHtml(modal.tableName ?? '')}".
-        </div>
       </div>
-      <div class="synthetic-generator-grid custom-scrollbar">
+      <div class="synthetic-generator-grid custom-scrollbar" ${modal.submitting ? 'inert' : ''}>
         <div class="synthetic-generator-grid__header">
           <div>Column</div>
           <div>SQLite Type</div>
@@ -1149,6 +1169,7 @@ export function renderGenerateDataForm(modal, connection) {
                                   data-bind="generate-data-mapping"
                                   data-column-name="${escapeHtml(mapping.columnName)}"
                                   data-field="generator"
+                                  aria-label="Generator for ${escapeHtml(mapping.columnName)}"
                                   title="${escapeHtml(getSyntheticGeneratorLabel(mapping.generator))}"
                                 >
                                   ${renderSyntheticGeneratorOptions(mapping.generator)}
@@ -1164,29 +1185,18 @@ export function renderGenerateDataForm(modal, connection) {
                 : `<div class="px-4 py-6 text-sm text-on-surface-variant/55">No writable columns available.</div>`
         }
       </div>
-      <div class="space-y-3">
-        <div class="font-mono text-[10px] uppercase tracking-[0.18em] text-primary-container">Preview</div>
-        ${renderSyntheticPreview(modal)}
+      <div class="synthetic-preview-heading">
+        <span>Preview <small>No data written</small></span>
+        <button class="standard-button" data-action="preview-generate-data" type="button" ${previewDisabled ? 'disabled' : ''}>Refresh</button>
       </div>
-      ${renderError(modal.error)}
-      <div class="flex flex-wrap items-center justify-between gap-3 pt-2">
-        <button class="standard-button" data-action="close-modal" type="button">Cancel</button>
-        ${insertHint ? `<p id="generate-data-insert-hint" class="text-sm text-on-surface-variant">${insertHint}</p>` : ''}
-        <div class="flex flex-wrap items-center justify-end gap-2">
-          <button class="standard-button" data-action="preview-generate-data" type="button" ${previewDisabled ? 'disabled aria-disabled="true"' : ''}>
-            <span class="material-symbols-outlined text-sm">visibility</span>
-            ${modal.previewLoading ? 'Previewing...' : 'Preview'}
-          </button>
-          <button
-            class="signature-button"
-            type="submit"
-            ${modal.submitting || insertHint ? 'disabled aria-disabled="true"' : ''}
-            ${insertHint ? 'aria-describedby="generate-data-insert-hint"' : ''}
-          >
-            <span class="material-symbols-outlined text-sm">auto_awesome</span>
-            ${modal.submitting ? 'Inserting...' : 'Insert Rows'}
-          </button>
-        </div>
+      <div data-generate-preview aria-live="polite" aria-busy="${Boolean(modal.previewLoading)}">${preview}</div>
+      ${insertHint ? `<p id="generate-data-insert-hint" class="text-sm text-on-surface-variant">${insertHint}</p>` : ''}
+      <div class="synthetic-generator-actions">
+        <button class="standard-button" data-action="close-modal" type="button" ${modal.submitting ? 'disabled' : ''}>Cancel</button>
+        <button class="signature-button" type="submit"
+          ${insertDisabled ? 'disabled' : ''}
+          ${insertHint ? 'aria-describedby="generate-data-insert-hint"' : ''}
+        >${escapeHtml(insertLabel)}</button>
       </div>
     </form>
   `;
@@ -1241,25 +1251,37 @@ function renderDeleteRowConfirmForm(modal) {
     ].join('');
 }
 
+export function getColumnRenameFeedback(modal) {
+    const error = modal.nameError || modal.error?.message;
+    const changed = modal.newColumnName !== modal.columnName;
+    const preview = changed && !error;
+    return {
+        invalid: Boolean(error),
+        disabled: modal.submitting || !changed || Boolean(modal.nameError),
+        preview,
+        text: error || (preview ? `${modal.columnName} → ${modal.newColumnName.trim()}` : 'Enter a different column name.'),
+    };
+}
+
 function renderRenameDataSheetColumnForm(modal) {
+    const feedback = getColumnRenameFeedback(modal);
     return `
       <form class="space-y-5" data-form="rename-data-sheet-column">
-        <label class="block space-y-2">
-          <span class="text-[10px] font-mono uppercase tracking-[0.18em] text-on-surface-variant/55">Column name</span>
+        <p id="rename-column-scope" class="text-sm text-on-surface-variant">This changes the database schema.</p>
+        <div class="space-y-2">
+          <label for="rename-column-name" class="block text-sm font-semibold">New column name</label>
           <input
-            class="control-input w-full border border-outline-variant/20 bg-surface-container-lowest px-3 text-sm text-on-surface outline-none"
-            name="columnName"
-            value="${escapeHtml(modal.newColumnName ?? modal.columnName ?? '')}"
-            autocomplete="off"
-            required
-            autofocus
+            class="control-input w-full border border-outline-variant/20 bg-surface-container-lowest font-mono text-sm text-on-surface outline-none"
+            id="rename-column-name" name="columnName" value="${escapeHtml(modal.newColumnName)}"
+            aria-describedby="rename-column-scope rename-column-feedback" aria-invalid="${feedback.invalid}"
+            autocomplete="off" autocapitalize="off" spellcheck="false" required autofocus ${modal.submitting ? 'readonly' : ''}
           />
-        </label>
-        ${renderError(modal.error)}
-        <div class="flex items-center justify-between gap-3 pt-2">
-          <button class="standard-button" data-action="close-modal" type="button">Cancel</button>
-          <button class="signature-button" type="submit" ${modal.submitting ? 'disabled aria-disabled="true"' : ''}>
-            ${modal.submitting ? 'Renaming...' : 'Rename Column'}
+          <p id="rename-column-feedback" role="status" class="${feedback.preview ? 'font-mono' : ''}">${escapeHtml(feedback.text)}</p>
+        </div>
+        <div class="flex items-center justify-between gap-3">
+          <button class="standard-button" data-action="close-modal" type="button" ${modal.submitting ? 'disabled' : ''}>Cancel</button>
+          <button class="signature-button" type="submit" ${feedback.disabled ? 'disabled' : ''}>
+            ${modal.submitting ? 'Renaming…' : 'Rename column'}
           </button>
         </div>
       </form>
@@ -1267,17 +1289,22 @@ function renderRenameDataSheetColumnForm(modal) {
 }
 
 function renderDeleteDataSheetColumnForm(modal) {
+    const count = modal.totalRowCount;
+    const scope = count === 0 ? 'This permanently removes the column. The table has 0 rows.'
+        : count === 1 ? 'This permanently removes the column and its value from 1 row.'
+        : `This permanently removes the column and its values from ${count == null ? 'all' : `all ${formatNumber(count)}`} rows.`;
+    const targets = modal.targets?.map(name => `<code>${escapeHtml(name)}</code>`).join(', ');
     return `
       <form class="space-y-5" data-form="delete-data-sheet-column">
-        <div class="space-y-3">
-          <p class="text-sm leading-7 text-on-surface">Delete column <span class="font-bold text-primary-container">${escapeHtml(modal.columnName ?? '')}</span> from <span class="font-bold text-primary-container">${escapeHtml(modal.tableName ?? '')}</span>?</p>
-          <p class="text-sm leading-7 text-on-surface-variant/65">The column and all of its values will be permanently deleted.</p>
+        <div id="delete-column-scope" class="space-y-2 text-sm leading-6 text-on-surface">
+          <p>${scope}</p>
+          ${targets ? `<p>References ${targets}.</p>` : ''}
         </div>
-        ${renderError(modal.error)}
-        <div class="flex items-center justify-between gap-3 pt-2">
-          <button class="standard-button" data-action="close-modal" type="button">Cancel</button>
-          <button class="delete-button" type="submit" ${modal.submitting ? 'disabled aria-disabled="true"' : ''}>
-            ${modal.submitting ? 'Deleting...' : 'Delete Column'}
+        ${modal.error ? `<p role="alert" class="text-sm text-error">${escapeHtml(modal.error.message)}</p>` : ''}
+        <div class="flex items-center justify-between gap-3">
+          <button class="standard-button" data-action="close-modal" type="button" autofocus ${modal.submitting ? 'disabled' : ''}>Cancel</button>
+          <button class="delete-button" type="submit" ${modal.submitting ? 'disabled' : ''}>
+            ${modal.submitting ? 'Deleting…' : 'Delete column'}
           </button>
         </div>
       </form>
@@ -1672,9 +1699,20 @@ function renderDeletionImpact({ impact, error }) {
     `;
 }
 
-function renderHistoryDeletionForm(modal, { form, question, target, description, submit, pending = 'Deleting...' }) {
-    const disabled = !modal.impact?.token || modal.submitting;
+function renderDeletionActions(modal, submit, unavailable = false) {
+    const disabled = !modal.impact?.token || modal.submitting || unavailable;
+    return `
+      <div class="flex flex-wrap items-center justify-between gap-3 pt-2">
+        <button class="standard-button" data-action="close-modal" type="button" autofocus>Cancel</button>
+        <button class="delete-button" type="submit" ${disabled ? 'disabled' : ''}>
+          <span class="material-symbols-outlined text-sm" aria-hidden="true">delete</span>
+          ${modal.submitting ? 'Deleting...' : submit}
+        </button>
+      </div>
+    `;
+}
 
+function renderHistoryDeletionForm(modal, { form, question, target, description, submit }) {
     return `
       <form class="space-y-5" data-form="${form}">
         <div class="space-y-3">
@@ -1685,13 +1723,7 @@ function renderHistoryDeletionForm(modal, { form, question, target, description,
         </div>
         ${renderDeletionImpact(modal)}
         ${renderError(modal.error)}
-        <div class="flex flex-wrap items-center justify-between gap-3 pt-2">
-          <button class="standard-button" data-action="close-modal" type="button" autofocus>Cancel</button>
-          <button class="delete-button" type="submit" ${disabled ? 'disabled' : ''}>
-            <span class="material-symbols-outlined text-sm" aria-hidden="true">delete</span>
-            ${modal.submitting ? pending : submit}
-          </button>
-        </div>
+        ${renderDeletionActions(modal, submit)}
       </form>
     `;
 }
@@ -1718,16 +1750,35 @@ function renderDeleteQueryHistoryForm(modal) {
     });
 }
 
-function renderClearQueryHistoryForm(modal) {
-    if (modal.kind !== 'clear-query-history') return '';
-    return renderHistoryDeletionForm(modal, {
-        form: 'clear-query-history-confirm',
-        question: 'Clear recent query history for',
-        target: modal.databaseLabel ?? 'the active database',
-        description: 'This permanently deletes all non-saved query-history entries and their recorded runs. Saved queries and their linked data are kept, including their charts.',
-        submit: 'Clear Recent',
-        pending: 'Clearing...',
-    });
+function renderClearQueryHistoryModal(modal) {
+    const { queryCount, runCount, chartCount } = modal.impact ?? {};
+    const hasQueries = queryCount > 0;
+    const queries = queryCount === 1 ? '1 unsaved query' : `${formatNumber(queryCount)} unsaved queries`;
+    const runs = runCount === 1 ? '1 recorded run' : `${formatNumber(runCount)} recorded runs`;
+    const submit = hasQueries ? `Delete ${queries}` : 'Delete unsaved queries';
+    let title = 'Delete all unsaved queries?';
+    if (queryCount === 0) title = 'No unsaved queries';
+    if (hasQueries) title = queryCount === 1 ? `${submit}?` : `Delete all ${queries}?`;
+
+    return {
+        title,
+        descriptionId: 'unsaved-history-impact',
+        body: `
+          <form class="space-y-4 text-sm" data-form="clear-query-history-confirm">
+            <div class="space-y-2 leading-6" id="unsaved-history-impact" role="status">
+              <p class="break-words font-mono font-semibold">${escapeHtml(modal.databaseLabel ?? 'Active database')}</p>
+              ${!modal.impact && !modal.error ? '<p>Checking query history…</p>' : ''}
+              ${hasQueries ? `
+                ${modal.filtered ? '<p>Search and tab filters do not limit this deletion.</p>' : ''}
+                <p>${runCount ? `This also deletes <strong>${runs}</strong>.` : 'No runs were recorded.'} You can’t undo this.</p>
+                ${chartCount ? renderDeletionImpact(modal) : ''}
+              ` : ''}
+              ${modal.impact ? '<p class="text-on-surface-variant">Saved queries, their runs and charts will stay.</p>' : ''}
+            </div>
+            ${modal.error ? `<p role="alert" class="text-error">${escapeHtml(modal.error.message)}</p>` : ''}
+            ${renderDeletionActions(modal, submit, !hasQueries)}
+          </form>`,
+    };
 }
 
 function renderDiscardTableDraftModal(modal) {
@@ -1778,117 +1829,74 @@ export function renderDeleteApiTokenForm(modal) {
     ].join('');
 }
 
-function renderQueryExportPreview(lines = []) {
-    return lines.map(line => `<span class="block whitespace-pre">${escapeHtml(line)}</span>`).join('');
-}
-
-function getExportOptions() {
-    return [
-        { label: 'CSV', format: 'csv', icon: 'table_rows', meta: '.csv', preview: ['id,name', '1,Acme'] },
-        { label: 'TSV', format: 'tsv', icon: 'view_column', meta: '.tsv', preview: ['id\tname', '1\tAcme'] },
-        {
-            label: 'Markdown',
-            format: 'md',
-            icon: 'article',
-            meta: '.md',
-            preview: ['| id | name |', '| --- | --- |'],
-        },
-        {
-            label: 'JSON',
-            format: 'json',
-            icon: 'data_object',
-            meta: '.json',
-            preview: ['[', '  {"id":1,"name":"Acme"}', ']'],
-        },
-        {
-            label: 'Parquet',
-            format: 'parquet',
-            icon: 'dataset',
-            meta: '.parquet',
-            preview: ['columnar binary', 'typed row groups'],
-        },
-        {
-            label: 'Duplicate',
-            format: 'table',
-            icon: 'table_chart',
-            meta: 'as table',
-            preview: ['Typed SQLite values', 'NULLs preserved'],
-        },
-    ];
-}
-
-function renderTextExportModal(modal, action, { transactionOpen, sqlBusy, sourceMarkup = '', sourceUnavailable = false }) {
-    const disabledAttribute = modal.submitting || sqlBusy || sourceUnavailable ? 'disabled aria-disabled="true"' : '';
-
+function renderTransactionExportWarning(transactionOpen) {
+    if (!transactionOpen) return '';
     return `
-    <div class="space-y-5" data-export-modal>
-      ${transactionOpen ? `
         <p class="border border-primary-container/25 bg-primary-container/10 px-4 py-3 text-sm text-primary-container"
            data-transaction-export-warning role="status">
           Transaction open. This export may include uncommitted changes. A rollback cannot remove them from downloaded files.
         </p>
-      ` : ''}
-      ${sourceMarkup}
-      <label class="block space-y-2">
-        <span class="text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">
-          Filename
-        </span>
-        <input
-          autocomplete="off"
-          class="control-input w-full border border-outline-variant/20 bg-surface-container-lowest text-sm text-on-surface outline-none transition-colors focus:border-primary-container"
-          name="filename"
-          spellcheck="false"
-          type="text"
-          value="${escapeHtml(modal.filename ?? '')}"
-          ${disabledAttribute}
-        />
-      </label>
-      ${sqlBusy ? '<p class="text-sm text-on-surface-variant" role="status">Waiting for the current database operation to finish.</p>' : ''}
-      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3">
-        ${getExportOptions()
-            .map(
-                option => `
-              <button
-                class="group flex min-h-36 flex-col justify-between border border-outline-variant/20 bg-surface-container-low px-5 py-5 text-left text-on-surface transition-colors hover:border-primary-container/45 hover:bg-surface-container-high focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-container disabled:cursor-wait disabled:opacity-60"
-                data-action="${escapeHtml(action)}"
-                data-export-format="${escapeHtml(option.format)}"
-                type="button"
-                ${disabledAttribute}
-              >
-                <span class="flex w-full items-start justify-between gap-4">
-                  <span class="flex min-w-0 items-center gap-3">
-                    <span class="flex h-10 w-10 shrink-0 items-center justify-center border border-outline-variant/20 bg-surface-container-highest text-primary-container group-hover:border-primary-container/35">
-                      <span class="material-symbols-outlined text-xl">${escapeHtml(option.icon)}</span>
-                    </span>
-                    <span class="min-w-0">
-                      <span class="block truncate font-body text-lg font-black uppercase tracking-normal text-primary-container">
-                        ${escapeHtml(option.label)}
-                      </span>
-                      <span class="mt-1 block font-mono text-[10px] uppercase tracking-[0.18em] text-on-surface-variant/55">
-                        ${escapeHtml(option.meta)}
-                      </span>
-                    </span>
-                  </span>
-                  <span class="material-symbols-outlined mt-1 text-base text-on-surface-variant/35 group-hover:text-primary-container">
-                    arrow_forward
-                  </span>
-                </span>
-                <span class="mt-5 block w-full overflow-hidden border border-outline-variant/10 bg-surface-container-lowest px-3 py-3 font-mono text-[11px] leading-5 text-on-surface-variant/70">
-                  ${renderQueryExportPreview(option.preview)}
-                </span>
-              </button>
-            `,
-            )
-            .join('')}
+    `;
+}
+
+export function renderQueryExportExample(format, csvDelimiter) {
+    const schema = format === 'parquet';
+    const rows = [{ id: 1, city: 'Oslo' }, { id: 2, city: 'Vienna' }, { id: 3, city: 'Paris' }];
+    const example = schema ? 'id    INT64\ncity  UTF8' : renderTextExport({
+        columns: ['id', 'city'],
+        rows: format === 'json' ? rows.slice(0, 1) : rows,
+        format,
+        csvDelimiter,
+    });
+    return `
+      <figcaption>${schema ? 'Example schema' : 'Format example'}</figcaption>
+      <pre class="min-h-28 flex-1 whitespace-pre-wrap break-words bg-surface-container-low px-3 py-2 font-mono text-[13px] leading-4 text-on-surface-variant">${escapeHtml(example)}</pre>
+    `;
+}
+
+function renderFileExportForm(modal, { transactionOpen, sqlBusy }, { context, unavailable, submitLabel, duplicateLabel, example }) {
+    const disabled = modal.submitting || sqlBusy || unavailable ? 'disabled' : '';
+    const format = modal.format ?? 'csv';
+    const submit = modal.submitting && !modal.duplicating ? 'Exporting…' : submitLabel;
+
+    return `
+    <form data-form="${escapeHtml(modal.kind)}" data-export-modal class="${duplicateLabel ? 'space-y-3 sm:space-y-5' : 'space-y-5'} text-sm">
+      ${renderTransactionExportWarning(transactionOpen)}
+      ${context}
+      <div class="${example ? 'query-export-fields grid gap-x-2 gap-y-3 sm:gap-x-4 sm:gap-y-5' : 'space-y-5'}">
+        <label class="block min-w-0 space-y-2">
+          <span class="block">Format</span>
+          <select class="control-select w-full border border-outline-variant/20 bg-surface-container-lowest text-on-surface"
+                  name="format" data-bind="export-format" ${disabled}>
+            ${Object.entries(TEXT_EXPORT_FORMAT_LABELS).map(([value, label]) =>
+                `<option value="${value}" ${value === format ? 'selected' : ''}>${label}</option>`
+            ).join('')}
+          </select>
+        </label>
+        ${example ? `
+          <figure class="flex min-w-0 flex-col gap-2"
+                  data-query-export-example aria-live="polite" aria-atomic="true">${example}</figure>
+        ` : ''}
+        <label class="block min-w-0 space-y-2">
+          <span class="block">File name</span>
+          <input class="control-input w-full border border-outline-variant/20 bg-surface-container-lowest font-mono text-on-surface"
+                 name="filename" data-bind="export-filename" type="text" autocomplete="off" spellcheck="false"
+                 value="${escapeHtml(modal.filename ?? '')}" ${disabled} />
+        </label>
       </div>
-      ${renderError(modal.error)}
-      <div class="flex justify-start">
-        <button class="standard-button" data-action="close-modal" type="button">
-          Cancel
-        </button>
+      ${sqlBusy ? '<p class="text-on-surface-variant" role="status">Waiting for the current database operation to finish.</p>' : ''}
+      ${modal.error ? `<div role="alert">${renderError(modal.error)}</div>` : ''}
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        ${duplicateLabel ? `
+          <button class="standard-button mr-auto w-full sm:w-auto" type="button" data-action="duplicate-query-as-table"
+                  title="Opens a draft in Table Designer. SQLite types and NULLs are preserved." ${disabled}>
+            ${modal.duplicating ? 'Duplicating…' : escapeHtml(duplicateLabel)}
+          </button>
+        ` : ''}
+        <button class="standard-button" data-action="close-modal" type="button" ${modal.submitting ? 'disabled' : ''}>Cancel</button>
+        <button class="signature-button ${duplicateLabel ? 'max-sm:flex-1' : 'ml-auto'}" type="submit" aria-live="polite" ${disabled}>${submit}</button>
       </div>
-    </div>
-  `;
+    </form>`;
 }
 
 function renderQueryExportSource(source, label, description, selected, disabled) {
@@ -1924,7 +1932,7 @@ function renderQueryExportModal(modal, options, state) {
               query.truncated && `The preview is limited to ${formatNumber(query.rowLimit ?? query.count)} rows.`,
               query.hasBlobPreviews && 'In downloaded files, BLOB values are exported as previews only.',
           ].filter(Boolean).join(' ')
-        : 'No query result is available yet.';
+        : 'No results yet.';
     const runDetails = !connections.active
         ? 'Open a database to run SQL.'
         : !query.canRun
@@ -1937,33 +1945,34 @@ function renderQueryExportModal(modal, options, state) {
             <strong>Query modified.</strong> The displayed rows come from an earlier query.
           </p>
         ` : ''}
-        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          ${renderQueryExportSource('displayed', 'Export displayed rows', displayedDetails, source === 'displayed', busy || !query.hasResult)}
-          ${renderQueryExportSource('run', 'Run and export all', runDetails, source === 'run', busy || !canRun)}
+        <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-4">
+          ${renderQueryExportSource('displayed', 'Displayed rows', displayedDetails, source === 'displayed', busy || !query.hasResult)}
+          ${renderQueryExportSource('run', 'Run full query', runDetails, source === 'run', busy || !canRun)}
         </div>
       </div>
     `;
 
-    return renderTextExportModal(modal, 'export-query-format', {
-        ...options,
-        sourceMarkup,
-        sourceUnavailable: source === 'displayed' ? !query.hasResult : !canRun,
+    return renderFileExportForm(modal, options, {
+        context: sourceMarkup,
+        example: renderQueryExportExample(modal.format ?? 'csv', state.settings.data.csvDelimiter),
+        unavailable: source === 'displayed' ? !query.hasResult : !canRun,
+        submitLabel: source === 'displayed'
+            ? `Export ${formatNumber(query.count)} ${query.count === 1 ? 'row' : 'rows'}`
+            : `<span>Run query &amp; export <span data-run-format>${TEXT_EXPORT_FORMAT_LABELS[modal.format ?? 'csv']}</span></span>`,
+        duplicateLabel: source === 'displayed' ? 'Duplicate as table' : 'Run query & duplicate as table',
     });
 }
 
 function renderDataExportModal(modal, options, browser) {
     const table = browser?.table;
-    const sourceMarkup = table ? `
-      <div class="space-y-2 border border-outline-variant/20 bg-surface-container-low px-4 py-3">
-        ${renderTableScope(table, { forExport: true })}
-        <p class="text-sm text-on-surface-variant">
-          Export and Duplicate include ${table.filter ? 'all matching rows across all pages' : 'all rows in the table'}.
-        </p>
-      </div>` : '';
-    return renderTextExportModal(modal, 'export-data-format', {
-        ...options,
-        sourceMarkup,
-        sourceUnavailable: !table || browser.tableLoading || table.name !== browser.selectedTable,
+    return renderFileExportForm(modal, options, {
+        unavailable: !table || browser.tableLoading || table.name !== browser.selectedTable,
+        submitLabel: dataExportLabel(table),
+        context: `
+          <div class="space-y-2">
+            ${renderTableScope(table, { forExport: true })}
+            ${table ? `<p class="text-on-surface-variant">Includes ${table.filter ? 'all matching rows across all pages' : 'all rows in the table'}.</p>` : ''}
+          </div>`,
     });
 }
 
@@ -2212,9 +2221,9 @@ export function renderModal(state) {
             body: renderGenerateTypesForm(modal),
         },
         'generate-data': {
-            eyebrow: 'Tables // Synthetic rows',
-            title: 'Generate Synthetic Data',
-            body: renderGenerateDataForm(modal, state.connections?.active),
+            eyebrow: 'Tables',
+            title: 'Generate test data',
+            body: modal.kind === 'generate-data' ? renderGenerateDataForm(modal, state.connections?.active) : '',
         },
         'edit-connection': {
             eyebrow: 'Registry // Update saved SQLite target',
@@ -2227,14 +2236,16 @@ export function renderModal(state) {
             body: renderDeleteRowConfirmForm(modal),
         },
         'rename-data-sheet-column': {
-            eyebrow: 'Sheets // Column settings',
-            title: 'Rename Column',
-            body: renderRenameDataSheetColumnForm(modal),
+            title: 'Rename',
+            identifier: [modal.tableName, modal.columnName],
+            body: modal.kind === 'rename-data-sheet-column' ? renderRenameDataSheetColumnForm(modal) : '',
         },
         'delete-data-sheet-column': {
-            eyebrow: 'Sheets // Confirm column deletion',
-            title: 'Delete Column',
-            body: renderDeleteDataSheetColumnForm(modal),
+            title: 'Delete',
+            identifier: [modal.tableName, modal.columnName],
+            question: true,
+            descriptionId: 'delete-column-scope',
+            body: modal.kind === 'delete-data-sheet-column' ? renderDeleteDataSheetColumnForm(modal) : '',
         },
         'row-update-preview': {
             eyebrow: 'Mutation // Review row update',
@@ -2256,11 +2267,7 @@ export function renderModal(state) {
             title: 'Delete Query',
             body: renderDeleteQueryHistoryForm(modal),
         },
-        'clear-query-history': {
-            eyebrow: 'History // Confirm permanent deletion',
-            title: 'Clear Recent',
-            body: renderClearQueryHistoryForm(modal),
-        },
+        'clear-query-history': modal.kind === 'clear-query-history' ? renderClearQueryHistoryModal(modal) : null,
         'discard-table-draft': {
             eyebrow: 'Table Designer // Unsaved changes',
             title: modal.replacementName ? 'Replace Draft?' : 'Discard Draft?',
@@ -2272,13 +2279,11 @@ export function renderModal(state) {
             body: renderDeleteApiTokenForm(modal),
         },
         'query-export': {
-            eyebrow: 'SQL Editor // Export query result',
-            title: 'Export Query',
+            title: 'Export query result',
             body: modal.kind === 'query-export' ? renderQueryExportModal(modal, exportOptions, state) : '',
         },
         'data-export': {
-            eyebrow: 'Tables // Export table data',
-            title: 'Export Table',
+            title: 'Export table',
             body: modal.kind === 'data-export' ? renderDataExportModal(modal, exportOptions, state.dataBrowser) : '',
         },
         'copy-column': {
@@ -2294,7 +2299,12 @@ export function renderModal(state) {
         return '';
     }
 
-    const closeDisabled = modal.submitting && ['transaction-switch', 'row-update-preview'].includes(modal.kind);
+    const columnTitle = config.identifier
+        ? ` <span class="sheet-column-title"><code>${config.identifier.map(escapeHtml).join('.<wbr>')}</code>${config.question ? '?' : ''}</span>`
+        : '';
+    const closeDisabled = modal.submitting && [
+        'transaction-switch', 'row-update-preview', 'generate-data', 'data-export', 'query-export', 'rename-data-sheet-column', 'delete-data-sheet-column',
+    ].includes(modal.kind);
     const modalBodyClass =
         modal.kind === 'generate-data'
             ? 'app-modal-body app-modal-body--no-scroll px-6 py-6'
@@ -2308,19 +2318,20 @@ export function renderModal(state) {
               ? 'max-w-3xl'
               : modal.kind === 'generate-types' || modal.kind === 'generate-data'
                 ? 'max-w-6xl'
-                : modal.kind === 'query-export' || modal.kind === 'data-export' || modal.kind === 'backup-safety' || modal.kind === 'backup-restore-preview'
+                : modal.kind === 'backup-safety' || modal.kind === 'backup-restore-preview'
                   ? 'max-w-4xl'
                   : 'max-w-xl'
       } border border-outline-variant/20 bg-surface-container shadow-[0_24px_80px_rgba(0,0,0,0.45)]"
            role="dialog" aria-modal="true" aria-labelledby="app-modal-title"
+           ${config.descriptionId ? `aria-describedby="${config.descriptionId}"` : ''}
            tabindex="-1" data-modal-kind="${escapeHtml(modal.kind)}">
         <div class="shrink-0 flex items-start justify-between gap-4 border-b border-outline-variant/10 bg-surface-container-low px-6 py-5">
           <div>
-            <div class="text-[10px] font-mono uppercase tracking-[0.26em] text-primary-container/70">
+            ${config.eyebrow ? `<div class="text-[10px] font-mono uppercase tracking-[0.26em] text-primary-container/70">
               ${escapeHtml(config.eyebrow)}
-            </div>
+            </div>` : ''}
             <h2 id="app-modal-title" class="mt-2 font-body text-3xl font-black uppercase tracking-tight text-primary-container">
-              ${escapeHtml(config.title)}
+              ${escapeHtml(config.title)}${columnTitle}
             </h2>
           </div>
           <button

@@ -172,6 +172,7 @@ test("stale table and row requests cannot target matching primary keys in anothe
     ["POST", "/rows/preview-update", update],
     ["PATCH", "/rows", update],
     ["DELETE", "/rows", { identity }],
+    ["DELETE", "/columns/title", {}],
   ]) {
     const response = await fetch(endpoint + suffix, {
       method,

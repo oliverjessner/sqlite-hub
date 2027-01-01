@@ -20,24 +20,25 @@ async function fixture(kind) {
 for (const [kind, form, busyLabel] of [
   ["delete-chart", "delete-query-chart", "Deleting..."],
   ["delete-query-history", "delete-query-history-confirm", "Deleting..."],
-  ["clear-query-history", "clear-query-history-confirm", "Clearing..."],
+  ["clear-query-history", "clear-query-history-confirm", "Deleting..."],
 ]) {
   test(`${kind} requires a loaded impact and disables repeated submissions`, async () => {
     const { modal, render } = await fixture(kind);
     const loading = render();
     assert.ok(loading.includes(`data-form="${form}"`));
-    assert.match(loading, /Checking charts/);
+    assert.match(loading, kind === "clear-query-history" ? /Checking query history/ : /Checking charts/);
     assert.match(loading, /type="submit"[^>]*disabled/);
     assert.match(loading, /data-action="close-modal"[^>]*autofocus[^>]*>Cancel/);
 
     modal.error = { code: "IMPACT_FAILED", message: "Failed to check <notes>" };
     const failed = render();
     assert.match(failed, /Failed to check &lt;notes&gt;/);
-    assert.doesNotMatch(failed, /Checking charts|data-deletion-impact/);
+    assert.doesNotMatch(failed, /Checking charts|Checking query history|data-deletion-impact/);
     assert.match(failed, /type="submit"[^>]*disabled/);
 
     modal.error = null;
     modal.impact = { chartCount: 1, token: "" };
+    if (kind === "clear-query-history") Object.assign(modal.impact, { queryCount: 1, runCount: 1 });
     assert.match(render(), /type="submit"[^>]*disabled/);
     modal.impact.token = "review-token";
     const ready = render();
@@ -82,11 +83,25 @@ test("query deletion shows chart counts and stays quiet for zero impact", async 
   assert.match(linked, /published PNGs/);
 });
 
-test("Clear Recent explicitly preserves saved queries and their charts", async () => {
+test("unsaved history shows only relevant chart counts and preserves saved queries and their charts", async () => {
   const { modal, render } = await fixture("clear-query-history");
-  modal.impact = { chartCount: 2, token: "clear" };
+  modal.filtered = true;
+  modal.impact = { queryCount: 1, runCount: 1, chartCount: 2, token: "clear" };
   const html = render();
   assert.match(html, /Local &lt;DB&gt;/);
-  assert.match(html, /non-saved query-history entries and their recorded runs/);
-  assert.match(html, /Saved queries and their linked data are kept, including their charts/);
+  assert.match(html, /Delete 1 unsaved query\?/);
+  assert.match(html, /1 recorded run</);
+  assert.match(html, /2 charts/);
+  assert.match(html, /Search and tab filters/);
+  assert.match(html, /Saved queries, their runs and charts will stay/);
+
+  modal.impact = { queryCount: 1, runCount: 0, chartCount: 0, token: "unrun" };
+  assert.match(render(), /No runs were recorded/);
+  assert.doesNotMatch(render(), /0 charts|type="submit"[^>]*disabled/);
+
+  modal.impact = { queryCount: 0, runCount: 0, chartCount: 0, token: "empty" };
+  const empty = render();
+  assert.match(empty, /No unsaved queries/);
+  assert.match(empty, /type="submit"[^>]*disabled/);
+  assert.doesNotMatch(empty, /0 charts|published PNG|Search and tab filters|Delete 0/);
 });

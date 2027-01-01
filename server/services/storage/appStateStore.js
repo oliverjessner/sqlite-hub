@@ -1762,6 +1762,40 @@ class AppStateStore {
         return { chartCount: chartIds.size, token: hash.digest('base64url') };
     }
 
+    getUnsavedHistoryDeletion(databaseKey) {
+        const key = this.normalizeQueryHistoryText(databaseKey);
+        return this.db.transaction(() => {
+            // Count retained runs, not use_count. Joining charts here would multiply the run counts.
+            const queries = this.db.prepare(`
+                SELECT q.id, COUNT(r.id) AS runs, MAX(r.id) AS lastRunId
+                FROM query_history q LEFT JOIN query_runs r ON r.history_id = q.id
+                WHERE q.database_key = ? AND q.is_saved = 0
+                GROUP BY q.id ORDER BY q.id
+            `).all(key);
+            const charts = this.db.prepare(`
+                SELECT c.id FROM query_history_chart c
+                JOIN query_history q ON q.id = c.query_history_id
+                WHERE q.database_key = ? AND q.is_saved = 0
+            `).all(key);
+            const impact = {
+                ...this.getChartDeletionImpact(key, charts, ['unsaved-history', queries]),
+                queryCount: queries.length,
+                runCount: queries.reduce((total, query) => total + query.runs, 0),
+            };
+            return { impact, charts };
+        })();
+    }
+
+    deleteUnsavedHistory(databaseKey, checkImpact) {
+        // A worker can record another run between the preview and confirmation.
+        return withWriteTransaction(this.db, () => {
+            const { impact, charts } = this.getUnsavedHistoryDeletion(databaseKey);
+            checkImpact?.(impact);
+            const deletedCount = this.clearRecentQueryHistoryForDatabase(databaseKey);
+            return { deletedCount, charts };
+        });
+    }
+
     getQueryHistoryChartById(chartId) {
         const row = this.db
             .prepare(

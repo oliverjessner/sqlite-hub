@@ -75,16 +75,32 @@ test("file imports keep their import controls without duplicate row counts", asy
   }
 });
 
-test("Browse and SQL export offer typed duplication with NULL preservation", async () => {
+test("SQL keeps typed duplication while Browse offers Duplicate table only outside file export", async () => {
   const { renderModal } = await import("../frontend/js/components/modal.js");
+  const { renderDataView } = await import("../frontend/js/views/data.js");
   const { getState } = await import("../frontend/js/store.js");
   const state = getState();
   state.connections.active = { id: "local", label: "Notes" };
   state.editor.sqlText = "SELECT 1";
-  for (const kind of ["query-export", "data-export"]) {
-    state.modal = { kind, filename: "copy" };
-    const html = renderModal(state);
-    assert.match(html, /data-export-format="table"[\s\S]*Typed SQLite values[\s\S]*NULLs preserved/);
-    assert.doesNotMatch(html, /columns inferred|rows prefilled/);
+  state.modal = { kind: "query-export", filename: "copy" };
+  const sql = renderModal(state);
+  assert.match(sql, /type="button" data-action="duplicate-query-as-table"[\s\S]*SQLite types and NULLs are preserved[\s\S]*Run query &amp; duplicate as table/);
+  assert.doesNotMatch(sql, /<option value="table"/);
+  state.editor.result = { columns: ["n"], rows: [{ n: 1 }], sql: state.editor.sqlText };
+  assert.match(renderModal(state), /data-action="duplicate-query-as-table"[^>]*>\s*Duplicate as table\s*<\/button>/);
+  assert.doesNotMatch(sql, /columns inferred|rows prefilled/);
+
+  state.route = { name: "data", path: "/browse/notes", params: { mode: "browse" } };
+  state.dataBrowser.selectedTable = "notes";
+  state.dataBrowser.table = { name: "notes", columns: ["title"], rows: [{ title: "Test" }], rowCount: 1 };
+  state.modal = { kind: "data-export", filename: "copy.csv", format: "csv" };
+  const browse = renderModal(state);
+  assert.doesNotMatch(browse, /duplicate-data-table|Duplicate|data-export-format="table"|columns inferred|rows prefilled/);
+  for (const compact of [false, true]) {
+    state.dataBrowser.compact = compact;
+    const { main } = renderDataView(state);
+    assert.equal(main.match(/data-action="duplicate-data-table"/g)?.length, 1);
+    assert.match(main, /data-action="duplicate-data-table"[\s\S]*?Duplicate table…/);
+    assert.match(main, /data-action="open-data-export-modal"/);
   }
 });

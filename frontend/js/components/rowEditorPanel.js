@@ -287,7 +287,7 @@ function renderJsonViewer(prettyJson, title = "JSON Viewer") {
   `;
 }
 
-function renderReadonlyField(field = {}, tableMeta = {}) {
+function renderReadonlyField(field = {}, tableMeta = {}, browse = false) {
   const label = field.label ?? field.name;
   const value = field.value;
   const rawValue = getFieldRawValue(field);
@@ -307,6 +307,7 @@ function renderReadonlyField(field = {}, tableMeta = {}) {
   return `
     <div
       class="border border-outline-variant/10 bg-surface-container-lowest px-4 py-3"
+      ${browse ? 'tabindex="0"' : ""}
       data-row-editor-column-name="${escapeHtml(columnName)}"
       data-row-editor-field
       data-row-editor-protected-key="${protectedKeyColumn ? "true" : "false"}"
@@ -315,10 +316,10 @@ function renderReadonlyField(field = {}, tableMeta = {}) {
     }
       ${email ? "data-row-editor-email-field" : ""}
     >
-      <div class="flex flex-wrap items-center gap-2 text-[10px] font-mono uppercase tracking-[0.18em] text-on-surface-variant/55">
+      <div class="row-editor-field-label flex flex-wrap items-center gap-2 text-[10px] font-mono uppercase tracking-[0.18em] text-on-surface-variant/55">
         <span>${escapeHtml(displayLabel)}</span>
         ${renderFieldBadgesWithCharacterCount(badges, rawValue)}
-        ${renderValueStateBadge(valueState)}
+        ${renderValueStateBadge(valueState, browse)}
       </div>
       ${
         jsonPreview
@@ -332,13 +333,15 @@ function renderReadonlyField(field = {}, tableMeta = {}) {
   `;
 }
 
-function renderValueStateBadge(state) {
+function renderValueStateBadge(state, browse) {
+  const label = getRowEditorValueStateLabel(state, browse);
   return `
     <span
       class="status-badge status-badge--muted data-value-badge"
       data-row-editor-value-state
       data-value-state="${escapeHtml(state)}"
-    >${escapeHtml(getRowEditorValueStateLabel(state))}</span>
+      ${label ? "" : "hidden"}
+    >${escapeHtml(label)}</span>
   `;
 }
 
@@ -356,7 +359,7 @@ function renderNullToggle(field, checked) {
   `;
 }
 
-function renderEditableField(field, tableMeta = {}) {
+function renderEditableField(field, tableMeta = {}, browse = false) {
   const columnName = getFieldColumnName(field);
   const protectedKeyColumn = isProtectedKeyColumn(columnName, tableMeta);
   const url = getUrlValue(field.value);
@@ -372,6 +375,10 @@ function renderEditableField(field, tableMeta = {}) {
   const numberStep = field.numberStep === "1" ? "1" : "any";
   const valueState = getRowEditorValueState(getFieldRawValue(field));
   const nullSelected = field.notNull === false && valueState === "null";
+  const text = String(field.value ?? "");
+  // Fallback for browsers without field-sizing. HTML strips the first newline in a textarea.
+  const rows = text.length > 64 || /[\r\n]/.test(text) ? 4 : 1;
+  const textareaText = browse && /^[\r\n]/.test(text) ? "\n" + text : text;
 
   return `
     <div
@@ -384,10 +391,10 @@ function renderEditableField(field, tableMeta = {}) {
       ${email ? "data-row-editor-email-field" : ""}
     >
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <span class="flex min-w-0 flex-wrap items-center gap-2 text-[10px] font-mono uppercase tracking-[0.18em] text-on-surface-variant/55">
+        <span class="row-editor-field-label flex min-w-0 flex-wrap items-center gap-2 text-[10px] font-mono uppercase tracking-[0.18em] text-on-surface-variant/55">
           <span>${escapeHtml(field.label ?? field.name)}</span>
           ${renderFieldBadgesWithCharacterCount(badges, inputType === "number" ? null : field.value ?? "")}
-          ${renderValueStateBadge(valueState)}
+          ${renderValueStateBadge(valueState, browse)}
         </span>
         ${renderNullToggle(field, nullSelected)}
       </div>
@@ -433,6 +440,7 @@ function renderEditableField(field, tableMeta = {}) {
             `
           : `
               <textarea
+                ${browse && !jsonPreview ? `rows="${rows}"` : ""}
                 class="w-full border border-outline-variant/20 bg-surface-container-lowest px-4 py-3 text-sm text-on-surface outline-none transition-colors focus:border-primary-container ${
                   jsonPreview ? "min-h-[14rem] font-mono leading-6" : "min-h-[56px]"
                 }"
@@ -443,7 +451,7 @@ function renderEditableField(field, tableMeta = {}) {
                 name="field:${escapeHtml(field.name)}"
                 aria-label="${escapeHtml(field.label ?? field.name)}"
                 spellcheck="false"
-              >${escapeHtml(field.value ?? "")}</textarea>
+              >${escapeHtml(textareaText)}</textarea>
             `
       }
       ${renderTimestampPreview(field, tableMeta)}
@@ -457,14 +465,35 @@ function renderFieldBadge(badge) {
   const label = typeof badge === "object" ? badge.label : badge;
 
   return `
-    <span class="status-badge status-badge--muted">
+    <span class="status-badge status-badge--muted" ${badge?.tone === "type" ? "data-row-editor-type" : ""}>
       ${escapeHtml(label)}
     </span>
   `;
 }
 
+function renderBrowseRecord(table, record) {
+  const heading = escapeHtml(record.title || table);
+  const description = [record.title && table, record.keyLabel].filter(Boolean).join(" · ");
+
+  return `
+    <h2 class="truncate" title="${heading}">${record.title ? heading : `<code>${heading}</code>`}</h2>
+    ${description ? `
+      <div class="row-editor-identity">
+        <code title="${escapeHtml(description)}">${escapeHtml(description)}</code>
+        ${record.copyText === null ? "" : `
+          <button type="button" class="standard-button" data-action="copy-row-key">
+            <span class="material-symbols-outlined" aria-hidden="true">content_copy</span>
+            ${escapeHtml(record.copyLabel)}
+          </button>
+        `}
+      </div>
+    ` : ""}
+  `;
+}
+
 export function renderRowEditorPanel({
   title,
+  browseRecord = null,
   sectionLabel = "Row Editor",
   subtitle = "",
   closeAction,
@@ -517,7 +546,7 @@ export function renderRowEditorPanel({
       : "",
     canSubmit
       ? [
-          '<button class="standard-button" form="',
+          browseRecord ? '<button class="signature-button" form="' : '<button class="standard-button" form="',
           escapeHtml(formId),
           '" type="submit" ',
           deleting ? "disabled" : "",
@@ -548,16 +577,18 @@ export function renderRowEditorPanel({
   const eyebrow = [sectionLabel, subtitle].filter(Boolean).join(" // ");
 
   return `
-    <section class="flex h-full min-h-0 flex-col bg-surface-low">
+    <section class="flex h-full min-h-0 flex-col bg-surface-low" ${browseRecord ? "data-browse-row-editor" : ""}>
       <header class="border-b border-outline-variant/10 bg-surface-container px-6 py-5">
         <div class="flex items-start justify-between gap-4">
           <div class="min-w-0 flex-1">
             <div class="font-mono text-[10px] uppercase tracking-[0.18em] text-primary-container/70">
               ${escapeHtml(eyebrow)}
             </div>
-            <h2 class="mt-1 truncate font-body text-lg font-black uppercase tracking-tight text-on-surface">
-              ${escapeHtml(title)}
-            </h2>
+            ${browseRecord ? renderBrowseRecord(title, browseRecord) : `
+              <h2 class="mt-1 truncate font-body text-lg font-black uppercase tracking-tight text-on-surface">
+                ${escapeHtml(title)}
+              </h2>
+            `}
           </div>
           <button
             aria-label="Close panel"
@@ -571,7 +602,7 @@ export function renderRowEditorPanel({
         ${
           headerActions
             ? `
-                <div class="mt-4 flex flex-wrap items-center justify-end gap-2">
+                <div class="row-editor-actions mt-4 flex flex-wrap items-center justify-end gap-2">
                   ${headerActions}
                 </div>
               `
@@ -604,7 +635,7 @@ export function renderRowEditorPanel({
                       ? `
                           <div class="space-y-4">
                             ${editableFields
-                              .map((field) => renderEditableField(field, tableMeta))
+                              .map((field) => renderEditableField(field, tableMeta, Boolean(browseRecord)))
                               .join("")}
                           </div>
                         `
@@ -636,7 +667,7 @@ export function renderRowEditorPanel({
                   </div>
                   <div class="space-y-3">
                     ${readonlyFields
-                      .map((field) => renderReadonlyField(field, tableMeta))
+                      .map((field) => renderReadonlyField(field, tableMeta, Boolean(browseRecord)))
                       .join("")}
                   </div>
                 </div>

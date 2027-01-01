@@ -67,28 +67,36 @@ for (const scope of ["query", "data"]) {
     const state = await fixture();
     state.editor.sqlText = "SELECT 1";
     state.modal = { kind: `${scope}-export`, filename: "notes" };
-    const action = `export-${scope}-format`;
+    function assertExportControls(html, disabled) {
+      if (scope === "query") assertControls(html, "duplicate-query-as-table", disabled);
+      const controls = html.match(/<(?:select|input|button)\b[^>]*(?:name="format"|name="filename"|type="submit")[^>]*>/g) ?? [];
+      assert.equal(controls.length, 3);
+      for (const tag of controls) assert.equal(/\sdisabled[\s>]/.test(tag), disabled, tag);
+      const formats = [...html.matchAll(/<option value="([^"]+)"/g)].map(match => match[1]);
+      assert.deepEqual(formats, ["csv", "tsv", "md", "json", "parquet"]);
+      return controls;
+    }
     if (scope === "data") {
       state.dataBrowser.selectedTable = "notes";
-      assertControls(renderModal(state), action, true);
+      assertExportControls(renderModal(state), true);
       state.dataBrowser.table = { name: "notes", rowCount: 2, totalRowCount: 2 };
       state.dataBrowser.tableLoading = true;
-      assertControls(renderModal(state), action, true);
+      assertExportControls(renderModal(state), true);
       state.dataBrowser.tableLoading = false;
     }
     const initial = renderModal(state);
     assert.doesNotMatch(initial, /data-transaction-export-warning/);
-    const available = assertControls(initial, action, false);
+    const available = assertExportControls(initial, false);
 
     state.editor.executing = true;
-    assertControls(renderModal(state), action, true);
+    assertExportControls(renderModal(state), true);
     state.editor.executing = false;
     state.connections.transactionId = "open";
     const open = renderModal(state);
     assert.match(open, /data-transaction-export-warning[^>]*>[^<]*uncommitted changes/);
-    assert.deepEqual(buttons(open, action), available);
+    assert.deepEqual(assertExportControls(open, false), available);
     state.connections.resolvingTransaction = true;
-    assertControls(renderModal(state), action, true);
+    assertExportControls(renderModal(state), true);
     state.connections.resolvingTransaction = false;
     state.connections.transactionId = null;
     assert.doesNotMatch(renderModal(state), /data-transaction-export-warning/);

@@ -1,11 +1,11 @@
-import { focusDataCellEditor, handleDataCellKeydown, patchDataGridCells } from './components/editableDataCell.js';
+import { focusDataCellEditor, handleDataCellKeydown, patchDataGridCells, positionSheetColumnMenu, syncSheetFocus } from './components/editableDataCell.js';
 import { browsePageKey, handleBrowseRowKeydown, restoreBrowseFocus, syncBrowseRowFocus } from './components/browseRowNavigation.js';
 import { renderAppShell } from './components/appShell.js';
 import { setupMobileNavigation } from './components/mobileNavigation.js';
 import { downloadTextFile } from './utils/download.js';
 import { connectionInitials } from './components/connectionAvatar.js';
 import { cardPrimaryForClick, positionCardMenu } from './components/connectionCard.js';
-import { renderModal } from './components/modal.js';
+import { getColumnRenameFeedback, getGenerateDataStatus, renderModal, renderQueryExportExample } from './components/modal.js';
 import { createModalFocus, wrapModalTab } from './components/modalFocus.js';
 import { closeMenusOutside, dismissMenuOnEscape } from './components/menuDismissal.js';
 import { protectDraftOnEscape } from './components/draftEscape.js';
@@ -82,6 +82,7 @@ import {
     previewRestoreBackup,
     openDeleteQueryChartModal,
     openDataExportModal,
+    updateExportDraft,
     openGenerateDataModal,
     openQueryExportModal,
     openEditConnectionModal,
@@ -113,6 +114,10 @@ import {
     selectStructureEntry,
     setConnectionSearchQuery,
     setLogFilter,
+    resetLogFilters,
+    toggleLogFilters,
+    setLogGrouping,
+    toggleLogGroup,
     setLogSearchInput,
     applyLogSearch,
     setTableDesignerSearchQuery,
@@ -171,6 +176,7 @@ import {
     insertDataSheetRow,
     showNewSheetRow,
     openRenameDataSheetColumnModal,
+    updateRenameDataSheetColumnDraft,
     openDeleteDataSheetColumnModal,
     setDataSheetColumnWidth,
     submitRenameDataSheetColumn,
@@ -223,9 +229,10 @@ import { renderChartsDetail, renderChartsView } from './views/charts.js';
 import { renderBackupDiffDrawer, renderBackupDiffProgress, renderBackupsView } from './views/backups.js';
 import { renderConnectionsView } from './views/connections.js';
 import { browsePagination, buildDataSidebarSignature, renderDataRowEditorPanel, renderDataView } from './views/data.js';
-import { describeTableCount } from './components/tableScope.js';
+import { dataExportLabel, describeTableCount } from './components/tableScope.js';
 import { renderEditorView } from './views/editor.js';
-import { renderLogsView, renderLogTable } from './views/logs.js';
+import { mountEditorSplitter, renderHighlightedQuery } from './components/queryEditor.js';
+import { renderLogsView } from './views/logs.js';
 import { renderOverviewView } from './views/overview.js';
 import { renderSettingsView } from './views/settings.js';
 import { renderStructureView } from './views/structure.js';
@@ -253,6 +260,7 @@ import {
     buildEditorRowEditorJsonObject,
     stringifyRowEditorJson,
 } from './utils/rowEditorJson.js';
+import { describeRowIdentity } from './utils/rowEditorIdentity.js';
 import { getTimestampPreviewForField } from './utils/timestampPreview.js';
 import {
     buildRowEditorSubmittedValues,
@@ -338,14 +346,6 @@ function resetStructureGraphForDatabaseChange() {
     resetPersistedStructureGraphState();
 }
 
-function renderQueryHighlightMarkup(query) {
-    if (query) {
-        return highlightSql(query);
-    }
-
-    return '<span class="text-on-surface-variant/35">SELECT name FROM sqlite_master WHERE type = \'table\';</span>';
-}
-
 function syncQueryEditorHighlight(textarea) {
     if (!(textarea instanceof HTMLTextAreaElement)) {
         return;
@@ -358,7 +358,7 @@ function syncQueryEditorHighlight(textarea) {
         return;
     }
 
-    replaceChildrenFromRenderedMarkup(highlightNode, renderQueryHighlightMarkup(textarea.value));
+    replaceChildrenFromRenderedMarkup(highlightNode, renderHighlightedQuery(textarea.value));
 }
 
 function syncQueryEditorScroll(textarea) {
@@ -368,16 +368,16 @@ function syncQueryEditorScroll(textarea) {
 
     const layer = textarea.closest('.query-editor-layer');
     const highlightNode = layer?.querySelector('[data-query-editor-highlight]');
-    const gutterNode = textarea.closest('.query-editor-shell')?.querySelector('[data-query-editor-gutter]');
 
     if (!(highlightNode instanceof HTMLElement)) {
         return;
     }
 
-    highlightNode.style.transform = `translate(${-textarea.scrollLeft}px, ${-textarea.scrollTop}px)`;
-
-    if (gutterNode instanceof HTMLElement) {
-        gutterNode.style.transform = `translateY(${-textarea.scrollTop}px)`;
+    if (textarea.dataset.bind === 'current-query') {
+        highlightNode.scrollTop = textarea.scrollTop;
+        highlightNode.scrollLeft = textarea.scrollLeft;
+    } else {
+        highlightNode.style.transform = `translate(${-textarea.scrollLeft}px, ${-textarea.scrollTop}px)`;
     }
 }
 
@@ -503,6 +503,8 @@ function syncDataRowSelectionUi(selectedRowIndex = null) {
         if (rowNode.classList.contains('is-selected')) returnRow = rowNode;
         const selected = rowNode.dataset.rowIndex === String(selectedRowIndex);
         rowNode.classList.toggle('is-selected', selected);
+        if (selected) rowNode.setAttribute('aria-current', 'true');
+        else rowNode.removeAttribute('aria-current');
         if (selectedRowIndex !== null && (selected || rowNode.tabIndex === 0)) rowNode.tabIndex = selected ? 0 : -1;
     }
 
@@ -588,6 +590,8 @@ function patchBrowseCounts(browser) {
         label.dataset.rowCountState = countState;
         label.textContent = countLabel;
     }
+    const submit = shellRefs.modal.querySelector('[data-form="data-export"] button[type="submit"]');
+    if (submit && !submit.disabled) submit.textContent = dataExportLabel(browser.table);
     rows.textContent = rowsText;
     number.textContent = pageText;
     return true;
@@ -1038,85 +1042,29 @@ function getLogsActiveDatabaseId(state) {
     return String(state.connections?.active?.id ?? state.logs?.metadata?.activeDatabase?.id ?? '');
 }
 
-function syncLogsFilterControls(state) {
-    const filters = state.logs?.filters ?? {};
+function patchLogsTableUi(state, main) {
+    const view = shellRefs.view.querySelector('[data-logs-view]');
+    if (!view || view.dataset.logsActiveDatabaseId !== getLogsActiveDatabaseId(state)) return false;
 
-    for (const button of shellRefs.view.querySelectorAll('[data-action="set-log-filter"][data-field][data-value]')) {
-        if (!(button instanceof HTMLElement)) {
-            continue;
-        }
+    const scroll = view.querySelector('[data-logs-table-scroll]');
+    const controls = view.querySelector('[data-logs-controls]');
+    const active = view.contains(document.activeElement) ? document.activeElement : null;
+    const top = scroll?.scrollTop ?? 0;
+    const left = scroll?.scrollLeft ?? 0;
+    const controlsTop = controls.scrollTop;
 
-        const field = button.dataset.field;
-        const value = button.dataset.value;
-        const active = String(filters[field] ?? '') === String(value ?? '');
-
-        button.classList.toggle('is-active', active);
-        button.setAttribute('aria-pressed', active ? 'true' : 'false');
+    // Reuse the already rendered markup so counts, filters and groups describe the same page.
+    replaceChildrenFromRenderedMarkup(shellRefs.view, main);
+    const next = shellRefs.view.querySelector('[data-logs-table-scroll]');
+    if (next && scroll) {
+        next.scrollTop = top;
+        next.scrollLeft = left;
     }
-}
-
-function syncLogsMetaStrip(state) {
-    const logs = state.logs ?? {};
-    const values = {
-        visible: formatNumber((logs.items ?? []).length),
-        matched: formatNumber(logs.total ?? 0),
-        scope: logs.metadata?.activeDatabase?.label ?? 'Active Database',
-    };
-
-    for (const [key, value] of Object.entries(values)) {
-        const node = shellRefs.view.querySelector(`[data-logs-meta="${key}"]`);
-
-        if (node instanceof HTMLElement) {
-            node.textContent = value;
-            node.title = value;
-        }
+    shellRefs.view.querySelector('[data-logs-controls]').scrollTop = controlsTop;
+    if (active) {
+        const target = findControl(shellRefs.view, active);
+        (target ?? next)?.focus({ preventScroll: true });
     }
-}
-
-function patchLogsTableUi(state) {
-    const logsView = shellRefs.view.querySelector('[data-logs-view]');
-
-    if (!(logsView instanceof HTMLElement)) {
-        return false;
-    }
-
-    const activeDatabaseId = getLogsActiveDatabaseId(state);
-
-    if (String(logsView.dataset.logsActiveDatabaseId ?? '') !== activeDatabaseId) {
-        return false;
-    }
-
-    const currentTable = logsView.querySelector('[data-logs-table]');
-
-    if (!(currentTable instanceof HTMLElement)) {
-        return false;
-    }
-
-    const currentScrollNode = currentTable.querySelector('[data-logs-table-scroll]');
-    const scrollState =
-        currentScrollNode instanceof HTMLElement
-            ? {
-                  left: currentScrollNode.scrollLeft,
-                  top: currentScrollNode.scrollTop,
-              }
-            : null;
-    const patched = replaceElementFromRenderedMarkup(currentTable, renderLogTable(state.logs ?? {}));
-
-    if (!patched) {
-        return false;
-    }
-
-    if (scrollState) {
-        const nextScrollNode = logsView.querySelector('[data-logs-table-scroll]');
-
-        if (nextScrollNode instanceof HTMLElement) {
-            nextScrollNode.scrollLeft = scrollState.left;
-            nextScrollNode.scrollTop = scrollState.top;
-        }
-    }
-
-    syncLogsFilterControls(state);
-    syncLogsMetaStrip(state);
     return true;
 }
 
@@ -1468,7 +1416,28 @@ async function handleTableDesignerImport(fileInput) {
     }
 }
 
+// Keep inputs, text selection and the scrollable mapping grid mounted while examples load.
+function syncGenerateDataPreview(form, { modal, connection }) {
+    const status = getGenerateDataStatus(modal, connection);
+    const preview = form.querySelector('[data-generate-preview]');
+    const insert = form.querySelector('button[type="submit"]');
+    preview.setAttribute('aria-busy', String(modal.previewLoading));
+    replaceChildrenFromRenderedMarkup(preview, status.preview);
+    form.querySelector('[data-action="preview-generate-data"]').disabled = status.previewDisabled;
+    insert.textContent = status.insertLabel;
+    insert.disabled = status.insertDisabled;
+}
+
 function renderApp(state, change) {
+    if (change === 'generate-data-preview' && state.modal?.kind === 'generate-data') {
+        const form = shellRefs.modal.querySelector('[data-form="generate-data"]');
+        if (form) {
+            syncGenerateDataPreview(form, { modal: state.modal, connection: state.connections.active });
+            lastRenderedModalMarkup = renderModal(state);
+            return;
+        }
+    }
+
     // Keep Cancel and its keyboard focus in place throughout a streamed comparison.
     if (change === 'backup-diff-progress' && state.route.name === 'backups') {
         const preview = state.modal?.kind === 'backup-restore-preview';
@@ -1618,7 +1587,7 @@ function renderApp(state, change) {
     }
 
     if (!mainPatched && canPatchLogsMain) {
-        mainPatched = patchLogsTableUi(state);
+        mainPatched = patchLogsTableUi(state, main);
     }
 
     if (mainChanged) {
@@ -1645,6 +1614,8 @@ function renderApp(state, change) {
             document.activeElement?.closest('[data-advisor-controls]') ? document.activeElement : null;
         const overviewFocus = previousRouteName === 'overview' && state.route.name === 'overview' &&
             shellRefs.view.contains(document.activeElement) ? document.activeElement : null;
+        const informationFocus = state.route.name === 'settings' && document.activeElement?.closest('.settings-information')
+            ? document.activeElement : null;
         // The registry refresh can replace the Discover button again after navigating back.
         const focusDiscover = state.route.name === 'connections' &&
             (previousRouteName === 'discovery' || document.activeElement?.matches('[data-action="open-database-discovery"]'));
@@ -1657,6 +1628,7 @@ function renderApp(state, change) {
         unmountDiscovery = null;
         replaceChildrenFromRenderedMarkup(shellRefs.view, main);
         if (state.route.name === 'discovery') unmountDiscovery = mountDiscovery(shellRefs.view);
+        if (informationFocus) findControl(shellRefs.view, informationFocus)?.focus({ preventScroll: true });
         if (focusDiscover) {
             shellRefs.view.querySelector('[data-action="open-database-discovery"]')?.focus({ preventScroll: true });
         }
@@ -1720,6 +1692,7 @@ function renderApp(state, change) {
     }
 
     if (mainChanged && !mainPatched && (state.route.name === 'editor' || state.route.name === 'editorResults')) {
+        mountEditorSplitter(shellRefs.view);
         virtualResults = mountVirtualResults(shellRefs.view, state.editor, resultPosition);
         if (virtualResults) resultPosition = null;
         else if (resultPosition) resultPosition.focus = null;
@@ -1797,7 +1770,12 @@ window.addEventListener('beforeunload', event => {
 async function executeEditorQueryAndNavigate(historyId) {
     const origin = window.location.hash;
     const success = await (historyId ? runQueryHistoryItem(historyId) : executeCurrentQuery());
-    if (!success || window.location.hash !== origin) return;
+    if (window.location.hash !== origin) return;
+    const workspace = shellRefs.view.querySelector('.editor-workspace');
+    if (workspace && workspace.scrollHeight > workspace.clientHeight) {
+        workspace.querySelector('.editor-results-surface')?.scrollIntoView({ block: 'nearest' });
+    }
+    if (!success) return;
     router.navigate(getState().editor.activeTab === 'results' ? '/editor/results' : '/editor');
 }
 
@@ -2045,9 +2023,10 @@ function syncRowEditorValueState(controlNode) {
     const valueState = getRowEditorValueState(nullSelected ? null : valueInput.value);
 
     valueInput.dataset.rowEditorDirty = 'true';
-    stateBadge.hidden = !nullSelected && valueInput.validity.valueMissing;
+    const label = getRowEditorValueStateLabel(valueState, Boolean(fieldNode.closest('[data-browse-row-editor]')));
+    stateBadge.hidden = !label || (!nullSelected && valueInput.validity.valueMissing);
     stateBadge.dataset.valueState = valueState;
-    stateBadge.textContent = getRowEditorValueStateLabel(valueState);
+    stateBadge.textContent = label;
 
     if (valueInput.hasAttribute('data-row-editor-timestamp-source')) {
         syncRowEditorTimestampPreview(valueInput);
@@ -2171,7 +2150,7 @@ function downloadGeneratedTypes() {
     showToast('Type definition download started.', 'success');
 }
 
-function getSelectedDataBrowserRowForJson(state) {
+function getSelectedDataBrowserRow(state) {
     if (state.dataBrowser.selectedRow) {
         return state.dataBrowser.selectedRow;
     }
@@ -2231,7 +2210,7 @@ function applyChangedRowEditorFormValues(rowObject) {
 
 function buildRowEditorJsonPayload(state) {
     if (state.route.name === 'data') {
-        const row = getSelectedDataBrowserRowForJson(state);
+        const row = getSelectedDataBrowserRow(state);
         const table = state.dataBrowser.table;
         const tableName = table?.name ?? state.dataBrowser.selectedTable ?? 'row';
 
@@ -2279,6 +2258,21 @@ function buildRowEditorJsonPayload(state) {
     }
 
     return null;
+}
+
+async function copyRowKey() {
+    const state = getState();
+    const row = getSelectedDataBrowserRow(state);
+    if (!row || !state.dataBrowser.table) return;
+
+    const { copyText } = describeRowIdentity(state.dataBrowser.table, row);
+    if (copyText === null) return;
+    try {
+        await navigator.clipboard.writeText(copyText);
+        showToast('Row key copied.', 'success');
+    } catch {
+        showToast('Row key could not be copied.', 'alert');
+    }
 }
 
 async function copyRowEditorJson() {
@@ -2478,8 +2472,14 @@ async function handleAction(actionNode) {
         case 'refresh-logs':
             await refreshLogs();
             return;
-        case 'set-log-filter':
-            await setLogFilter(actionNode.dataset.field, actionNode.dataset.value);
+        case 'toggle-log-filters':
+            toggleLogFilters();
+            return;
+        case 'reset-log-filters':
+            await resetLogFilters();
+            return;
+        case 'toggle-log-group':
+            toggleLogGroup(actionNode.dataset.groupId);
             return;
         case 'load-more-logs':
             await loadMoreLogs();
@@ -2488,8 +2488,19 @@ async function handleAction(actionNode) {
             setSettingsSection(actionNode.dataset.section);
             return;
         case 'check-app-version':
-            await checkSettingsAppVersion();
+            if (!getState().settings.versionCheckLoading) await checkSettingsAppVersion();
             return;
+        case 'copy-cli-command': {
+            const command = shellRefs.view.querySelector('[data-cli-command]')?.textContent;
+            if (!command) return;
+            try {
+                await navigator.clipboard.writeText(command);
+                showToast('Command copied.', 'success');
+            } catch {
+                showToast('Could not copy the command. Select it and copy it manually.', 'alert');
+            }
+            return;
+        }
         case 'open-delete-api-token-modal':
             openDeleteSettingsApiTokenModal(actionNode.dataset.tokenId);
             return;
@@ -2525,6 +2536,9 @@ async function handleAction(actionNode) {
         }
         case 'open-row-editor-url':
             openRowEditorUrl(actionNode);
+            return;
+        case 'copy-row-key':
+            await copyRowKey();
             return;
         case 'copy-row-editor-json':
             await copyRowEditorJson();
@@ -2916,49 +2930,26 @@ async function handleAction(actionNode) {
         case 'set-query-export-source':
             setQueryExportSource(actionNode.dataset.source, getExportFilenameFromAction(actionNode));
             return;
-        case 'export-query-format': {
-            const format = actionNode.dataset.exportFormat;
-            const filename = getExportFilenameFromAction(actionNode);
-
-            if (format === 'table') {
-                const imported = await duplicateCurrentQueryAsTable(filename);
-
-                if (imported) {
-                    router.navigate('/table-designer/new');
-                }
-
-                return;
+        case 'duplicate-query-as-table':
+            if (await duplicateCurrentQueryAsTable(getExportFilenameFromAction(actionNode))) {
+                router.navigate('/table-designer/new');
             }
-
-            await exportCurrentQueryFormat(format, filename);
             return;
-        }
         case 'open-data-export-modal':
             openDataExportModal();
             return;
         case 'open-generate-data-modal':
             openGenerateDataModal();
             return;
-        case 'preview-generate-data':
+        case 'preview-generate-data': {
+            const restoreFocus = document.activeElement === actionNode;
             await previewGenerateDataRows();
-            return;
-        case 'export-data-format': {
-            const format = actionNode.dataset.exportFormat;
-            const filename = getExportFilenameFromAction(actionNode);
-
-            if (format === 'table') {
-                const imported = await duplicateCurrentDataTableAsTable(filename);
-
-                if (imported) {
-                    router.navigate('/table-designer/new');
-                }
-
-                return;
-            }
-
-            await exportCurrentDataTableFormat(format, filename);
+            if (restoreFocus && document.activeElement === document.body) actionNode.focus({ preventScroll: true });
             return;
         }
+        case 'duplicate-data-table':
+            if (await duplicateCurrentDataTableAsTable()) router.navigate('/table-designer/new');
+            return;
         case 'toggle-data-tables':
         case 'close-data-tables':
             toggleTableChooser();
@@ -3253,9 +3244,13 @@ function isEditableShortcutTarget(target) {
 
 shellRefs.view.addEventListener('toggle', event => {
     if (event.target.matches('.connection-card details[open]')) positionCardMenu(event.target);
+    if (event.target.matches('[data-data-sheet-column-menu][open]')) positionSheetColumnMenu(event.target);
 }, true);
 
 shellRefs.view.addEventListener('focusout', event => {
+    if (event.target.closest('[data-sheet-cell], [data-data-sheet-header]')) {
+        shellRefs.view.querySelector('[data-sheet-cell-status]')?.replaceChildren();
+    }
     const menu = event.target.closest('.connection-card details[open]');
     if (menu && event.relatedTarget && !menu.contains(event.relatedTarget)) menu.open = false;
 });
@@ -3303,6 +3298,7 @@ window.addEventListener('focus', refreshDatabaseStatus);
 
 document.addEventListener('focusin', event => {
     syncBrowseRowFocus(event.target);
+    syncSheetFocus(event.target);
     modalFocus.rememberTrigger(event.target);
 });
 
@@ -3351,16 +3347,22 @@ document.addEventListener('pointermove', event => {
     dataSheetColumnResize.width = width;
 });
 
-document.addEventListener('pointerup', event => {
-    if (!dataSheetColumnResize || event.pointerId !== dataSheetColumnResize.pointerId) return;
-
-    setDataSheetColumnWidth(
-        dataSheetColumnResize.columnName,
-        dataSheetColumnResize.width ?? dataSheetColumnResize.startWidth,
-    );
+function finishSheetResize(event) {
+    const resize = dataSheetColumnResize;
+    if (!resize || event.pointerId !== resize.pointerId) return;
     dataSheetColumnResize = null;
     document.body.classList.remove('is-resizing-data-sheet-column');
-});
+    if (!resize.table.isConnected || resize.width == null || resize.width === resize.startWidth) return;
+    if (event.type === 'pointercancel') {
+        if (resize.col) resize.col.style.width = `${resize.startWidth}px`;
+        resize.table.style.width = `${resize.startTableWidth}px`;
+        return;
+    }
+    setDataSheetColumnWidth(resize.columnName, resize.width);
+}
+
+document.addEventListener('pointerup', finishSheetResize);
+document.addEventListener('pointercancel', finishSheetResize);
 
 // Closing a drawer can re-render the workspace, replacing the original control.
 function focusDrawerTrigger(action, key, value) {
@@ -3381,6 +3383,15 @@ function handleModalKeydown(event, dialog) {
         if (!protectDraftOnEscape(dialog)) closeModal();
     } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
         event.preventDefault();
+    } else if (event.key === 'Enter' && dialog.dataset.modalKind === 'query-export') {
+        // Some browsers submit the form on Enter even when the format selector has focus.
+        if (event.repeat || target instanceof HTMLSelectElement) {
+            event.preventDefault();
+        } else if (target instanceof HTMLInputElement && target.dataset.bind === 'export-filename' &&
+            dialog.querySelector('[data-source="run"][aria-pressed="true"]')) {
+            event.preventDefault();
+            target.form.querySelector('button[type="submit"]').focus();
+        }
     } else if (event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey &&
         target instanceof HTMLInputElement && target.dataset.bind === 'edit-connection-tag-query') {
         event.preventDefault();
@@ -3573,6 +3584,22 @@ document.addEventListener('compositionend', event => {
 });
 
 document.addEventListener('input', event => {
+    if (event.target.id === 'rename-column-name') {
+        const input = event.target;
+        const draft = updateRenameDataSheetColumnDraft(input.value);
+        if (!draft) return;
+        const feedback = getColumnRenameFeedback(draft);
+        const status = input.form.querySelector('#rename-column-feedback');
+        input.setAttribute('aria-invalid', String(feedback.invalid));
+        status.classList.toggle('font-mono', feedback.preview);
+        status.textContent = feedback.text;
+        input.form.querySelector('button[type="submit"]').disabled = feedback.disabled;
+        return;
+    }
+    if (event.target?.matches?.('[data-bind="export-filename"]')) {
+        updateExportDraft(event.target.value);
+        return;
+    }
     if (event.target?.matches?.('[data-bind="data-sheet-value"]')) {
         updateDataCellDraft(event.target.value);
         return;
@@ -3610,17 +3637,13 @@ document.addEventListener('input', event => {
         return;
     }
 
-    if (bindNode.dataset.bind === 'generate-data-field') {
-        updateGenerateDataModal(bindNode.dataset.field, bindNode.value, { notify: false });
-        return;
-    }
-
-    if (bindNode.dataset.bind === 'generate-data-mapping') {
-        if (bindNode instanceof HTMLSelectElement) {
-            return;
-        }
-
-        updateGenerateDataMapping(bindNode.dataset.columnName, bindNode.dataset.field, bindNode.value, { notify: false });
+    if (bindNode.dataset.bind === 'generate-data-field' || bindNode.dataset.bind === 'generate-data-mapping') {
+        if (bindNode instanceof HTMLSelectElement) return;
+        const { columnName, field } = bindNode.dataset;
+        const draft = bindNode.dataset.bind === 'generate-data-field'
+            ? updateGenerateDataModal(field, bindNode.value, { notify: false })
+            : updateGenerateDataMapping(columnName, field, bindNode.value, { notify: false });
+        if (draft) syncGenerateDataPreview(bindNode.form, draft);
         return;
     }
 
@@ -3767,6 +3790,28 @@ document.addEventListener('change', event => {
     const bindNode = event.target.closest('[data-bind]');
 
     if (!bindNode) {
+        return;
+    }
+
+    if (bindNode.dataset.bind === 'export-format') {
+        const { filename } = bindNode.form.elements;
+        filename.value = updateExportDraft(filename.value, bindNode.value) ?? filename.value;
+        const label = bindNode.form.querySelector('[data-run-format]');
+        if (label) label.textContent = bindNode.selectedOptions[0].textContent;
+        const example = bindNode.form.querySelector('[data-query-export-example]');
+        if (example) {
+            replaceChildrenFromRenderedMarkup(example, renderQueryExportExample(bindNode.value, getState().settings.data.csvDelimiter));
+        }
+        return;
+    }
+
+    if (bindNode.dataset.bind === 'log-filter') {
+        void setLogFilter(bindNode.dataset.field, bindNode.value);
+        return;
+    }
+
+    if (bindNode.dataset.bind === 'group-log-errors') {
+        setLogGrouping(bindNode.checked);
         return;
     }
 
@@ -4036,6 +4081,12 @@ document.addEventListener('submit', async event => {
             if (await submitRowUpdatePreviewConfirmation()) {
                 shellRefs.view.querySelector('[data-action="show-new-sheet-row"]')?.focus({ preventScroll: true });
             }
+            return;
+        case 'query-export':
+            await exportCurrentQueryFormat(formData.get('format'), formData.get('filename'));
+            return;
+        case 'data-export':
+            await exportCurrentDataTableFormat(formData.get('format'), formData.get('filename'));
             return;
         case 'generate-data':
             await submitGenerateDataRows();

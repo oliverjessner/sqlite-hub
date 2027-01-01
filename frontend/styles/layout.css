@@ -24,7 +24,7 @@
 }
 
 /* Focusing editor controls must not scroll the workspace toward the off-screen drawer. */
-.app-body:has(.editor-results-surface) {
+.app-body:has(.editor-workspace) {
   overflow: clip;
 }
 

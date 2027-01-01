@@ -2,6 +2,7 @@ import { getDataColumnLock, renderEditableDataCell } from '../components/editabl
 import { renderDataGrid } from '../components/dataGrid.js';
 import { renderTableScope } from '../components/tableScope.js';
 import { renderRowEditorPanel } from '../components/rowEditorPanel.js';
+import { describeRowIdentity } from '../utils/rowEditorIdentity.js';
 import { renderDataValueBadge, renderVirtualTableBadge } from '../components/badges.js';
 import { buildWorkspaceOpenItems, renderWorkspaceOpenDropdown } from '../components/workspaceOpenDropdown.js';
 import { renderDropdownButton } from '../components/dropdownButton.js';
@@ -9,7 +10,7 @@ import { escapeHtml, formatCellValue, formatNumber, isBlobPreview, truncateMiddl
 import { detectEmailValue } from '../utils/emailPreview.js';
 import { compactPathForDisplay, detectFilePathValue } from '../utils/filePathPreview.js';
 import { dataConnectionMismatch } from '../router.js';
-import { SHEET_BATCH_SIZE, sheetRowActions } from '../utils/sheetRows.js';
+import { SHEET_BATCH_SIZE, sheetColumnActions, sheetRowActions } from '../utils/sheetRows.js';
 
 function getSelectedRow(state) {
     if (state.dataBrowser.selectedRow) {
@@ -176,15 +177,18 @@ const browseDestinations = [
 
 function renderBrowseActions(state, table) {
     const generateDisabled = !table || table.isShadow;
-    const exportDisabled = state.dataBrowser.tableLoading || table?.name !== state.dataBrowser.selectedTable;
-    const exportLabel = state.dataBrowser.exportLoading ? 'Exporting...' : 'Export';
+    const { tableLoading, exportLoading, selectedTable } = state.dataBrowser;
+    const exportDisabled = !table || tableLoading || exportLoading || table.name !== selectedTable;
+    const duplicateDisabled = exportDisabled || state.editor?.executing || state.connections?.resolvingTransaction;
+    const duplicateLabel = exportLoading && !state.modal ? 'Duplicating…' : 'Duplicate table…';
     if (state.dataBrowser.compact) {
         return renderDropdownButton({
             label: 'More',
             title: 'Table actions',
             items: [
                 { action: 'refresh-view', icon: 'refresh', label: 'Reload Data' },
-                { action: 'open-data-export-modal', icon: 'download', label: exportLabel, disabled: !table || exportDisabled },
+                { action: 'open-data-export-modal', icon: 'download', label: 'Export', disabled: exportDisabled },
+                { action: 'duplicate-data-table', icon: 'content_copy', label: duplicateLabel, disabled: duplicateDisabled },
                 { action: 'open-generate-data-modal', icon: 'auto_awesome', label: 'Generate', disabled: generateDisabled },
                 ...buildWorkspaceOpenItems({ tableName: table?.name, destinations: browseDestinations }),
             ],
@@ -198,7 +202,7 @@ function renderBrowseActions(state, table) {
           : 'Generate synthetic test rows for this table';
 
     return `
-      <div class="flex flex-wrap items-center justify-end gap-3">
+      <div class="browse-table-actions flex flex-wrap items-center justify-end gap-2">
         <button
           class="standard-button"
           data-action="open-generate-data-modal"
@@ -218,8 +222,13 @@ function renderBrowseActions(state, table) {
             table
                 ? `<button class="standard-button" data-action="open-data-export-modal" type="button"
                            ${exportDisabled ? 'disabled' : ''}>
-                    <span class="material-symbols-outlined text-sm">download</span>
-                    ${exportLabel}
+                    <span class="material-symbols-outlined text-sm" aria-hidden="true">download</span>
+                    Export
+                  </button>
+                  <button class="standard-button" data-action="duplicate-data-table" type="button"
+                          ${duplicateDisabled ? 'disabled' : ''}>
+                    <span class="material-symbols-outlined text-sm" aria-hidden="true">content_copy</span>
+                    ${duplicateLabel}
                   </button>`
                 : ''
         }
@@ -231,24 +240,37 @@ function renderBrowseActions(state, table) {
 function renderSheetRowActions(state) {
     const browser = state.dataBrowser;
     if (!browser.table) return '';
-    const { identity, busy, insertDisabled, insertReason } = sheetRowActions(state);
+    const { identity, busy, busyReason, insertDisabled, insertReason } = sheetRowActions(state);
     return `
       <div class="sheet-row-actions">
         <button class="standard-button" data-action="insert-data-sheet-row" type="button"
                 ${insertDisabled ? 'disabled' : ''}
-                ${insertReason ? 'aria-describedby="sheet-insert-reason"' : ''}>
+                ${insertReason ? `aria-describedby="sheet-insert-reason" title="${escapeHtml(insertReason)}"` : ''}>
           <span class="material-symbols-outlined" aria-hidden="true">add</span>
           ${browser.sheetInsertingRow ? 'Adding row…' : 'Add row'}
         </button>
         ${identity ? `
           <button class="standard-button" data-action="show-new-sheet-row" type="button"
                   aria-controls="app-panel" aria-expanded="${Boolean(browser.selectedRow)}"
-                  ${busy ? 'disabled' : ''}>
+                  ${busy ? `disabled title="${escapeHtml(busyReason)}"` : ''}>
             ${browser.sheetOpeningRow ? 'Opening…' : 'Show new row'}
           </button>` : ''}
-        ${insertReason ? `<span id="sheet-insert-reason">${escapeHtml(insertReason)}</span>` : ''}
       </div>
     `;
+}
+
+function renderSheetStatus(state) {
+    const { busyReason, insertReason } = sheetRowActions(state);
+    const count = state.dataBrowser.table.columns.length;
+    return `
+      <footer class="sheet-context" role="status" aria-atomic="true">
+        <span data-sheet-cell-status></span>
+        <span class="sheet-context-default">
+          ${insertReason
+              ? `${busyReason ? '' : 'Add row · '}<span id="sheet-insert-reason">${escapeHtml(insertReason)}</span>`
+              : `${formatNumber(count)} ${count === 1 ? 'column' : 'columns'}`}
+        </span>
+      </footer>`;
 }
 
 function renderWorkspaceHeader(state) {
@@ -353,30 +375,6 @@ function getSortIcon(columnName, sortColumn, sortDirection) {
     return sortDirection === 'desc' ? 'south' : 'north';
 }
 
-function columnKey(name) {
-    // SQLite folds ASCII case in identifiers but keeps spaces in quoted names.
-    return name.replace(/[A-Z]/g, letter => letter.toLowerCase());
-}
-
-function displayIdentifier(name) {
-    return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : `"${name.replaceAll('"', '""')}"`;
-}
-
-function getSheetReferences(foreignKeys) {
-    const references = new Map();
-    for (const { referencedTable, mappings } of foreignKeys) {
-        const tableName = displayIdentifier(referencedTable);
-        for (const mapping of mappings ?? []) {
-            if (mapping.from == null) continue;
-            const key = columnKey(mapping.from);
-            const target = mapping.to ?? mapping.resolvedTo;
-            if (!references.has(key)) references.set(key, new Set());
-            references.get(key).add(target == null ? `${tableName} (primary key)` : `${tableName}.${displayIdentifier(target)}`);
-        }
-    }
-    return references;
-}
-
 function renderSheetColumnIndicators(lock, targets) {
     const icons = [];
     if (targets?.size) {
@@ -416,17 +414,21 @@ function renderSortableHeader(columnName, sortColumn, sortDirection, action) {
   `;
 }
 
-function renderSheetColumnHeader(columnName, sortColumn, sortDirection, indicators, disabled, busy) {
+function renderSheetColumnHeader(columnName, sortColumn, sortDirection, lock, { schemaReason, busyReason }, column, index) {
     const isActive = columnName === sortColumn;
     const nextSortLabel = isActive && sortDirection === 'asc' ? 'Sort descending' : 'Sort ascending';
-    const disabledAttribute = disabled ? 'disabled aria-disabled="true"' : '';
+    const disabledAttribute = schemaReason ? `disabled aria-disabled="true" title="${escapeHtml(schemaReason)}"` : '';
     const itemClass = 'query-result-column-menu__item';
+    const reason = schemaReason || column.reason;
+    const sources = [...column.sources].map(name => `<code>${escapeHtml(name)}</code>`).join(', ');
+    const protectedColumn = reason || sources;
+    const hintId = `sheet-delete-reason-${index}`;
 
     return `
       <div class="data-sheet-column-header flex min-w-0 items-center gap-1" data-column-name="${escapeHtml(columnName)}">
         <span class="flex min-w-0 flex-1 flex-wrap items-center gap-1">
           <span class="max-w-full truncate" title="${escapeHtml(columnName)}">${escapeHtml(columnName)}</span>
-          ${indicators}
+          ${renderSheetColumnIndicators(lock, column.targets)}
           ${
               isActive
                   ? `<span class="material-symbols-outlined shrink-0 text-sm leading-none" aria-hidden="true">${getSortIcon(columnName, sortColumn, sortDirection)}</span>`
@@ -434,11 +436,12 @@ function renderSheetColumnHeader(columnName, sortColumn, sortDirection, indicato
           }
         </span>
         <details class="query-result-column-menu" data-data-sheet-column-menu>
-          <summary class="query-result-column-menu__toggle" aria-label="Column actions for ${escapeHtml(columnName)}" title="Column actions">
+          <summary class="query-result-column-menu__toggle" aria-label="Column actions for ${escapeHtml(columnName)}" title="Column actions"
+                   ${schemaReason ? `aria-description="${escapeHtml(schemaReason)}"` : ''}>
             <span class="material-symbols-outlined text-base leading-none">more_vert</span>
           </summary>
           <div class="query-result-column-menu__panel" role="menu">
-            <button class="${itemClass}" data-action="sort-data-column" data-column-name="${escapeHtml(columnName)}" type="button" ${busy ? 'disabled' : ''}>
+            <button class="${itemClass}" data-action="sort-data-column" data-column-name="${escapeHtml(columnName)}" type="button" ${busyReason ? `disabled title="${escapeHtml(busyReason)}"` : ''}>
               <span class="material-symbols-outlined text-sm">${isActive && sortDirection === 'asc' ? 'south' : 'north'}</span>${nextSortLabel}
             </button>
             <button class="${itemClass}" data-action="insert-data-sheet-column-left" data-column-name="${escapeHtml(columnName)}" type="button" ${disabledAttribute}>
@@ -450,9 +453,13 @@ function renderSheetColumnHeader(columnName, sortColumn, sortDirection, indicato
             <button class="${itemClass}" data-action="open-rename-data-sheet-column-modal" data-column-name="${escapeHtml(columnName)}" type="button" ${disabledAttribute}>
               <span class="material-symbols-outlined text-sm">edit</span>Rename column
             </button>
-            <button class="${itemClass} data-sheet-column-menu__danger" data-action="open-delete-data-sheet-column-modal" data-column-name="${escapeHtml(columnName)}" type="button" ${disabledAttribute}>
+            <button class="${itemClass} data-sheet-column-menu__danger" data-action="open-delete-data-sheet-column-modal" data-column-name="${escapeHtml(columnName)}" type="button"
+                    ${protectedColumn ? `disabled aria-describedby="${hintId}"` : ''}>
               <span class="material-symbols-outlined text-sm">delete</span>Delete column
             </button>
+            ${protectedColumn ? `<div id="${hintId}" class="data-sheet-column-menu__reason">
+              ${escapeHtml(reason)}${sources ? `<div>Referenced by ${sources}</div>` : ''}
+            </div>` : ''}
           </div>
         </details>
         <span class="data-sheet-column-resizer" data-data-sheet-column-resizer data-column-name="${escapeHtml(columnName)}" role="separator" aria-label="Resize ${escapeHtml(columnName)} column" aria-orientation="vertical"></span>
@@ -572,8 +579,7 @@ export function browsePagination(browser) {
 export function dataGridDefinition(state) {
     const table = state.dataBrowser.table;
     const sheetsMode = state.dataBrowser.mode === 'sheets';
-    const sheetBusy = sheetsMode && sheetRowActions(state).busy;
-    const sheetSchemaDisabled = Boolean(state.connections.active?.readOnly || table.isShadow || sheetBusy);
+    const sheetActions = sheetsMode && sheetRowActions(state);
     const virtual = sheetsMode && table.rowCount > SHEET_BATCH_SIZE;
     // The requested order may still be loading. Describe the rows currently on screen.
     const sortColumn = table.sort?.column;
@@ -582,8 +588,8 @@ export function dataGridDefinition(state) {
         columns: table.columnMeta ?? [],
         foreignKeys: table.foreignKeys ?? [],
     };
-    const sheetReferences = sheetsMode ? getSheetReferences(tableMeta.foreignKeys) : null;
-    const dataColumns = (table.columns ?? []).map(columnName => {
+    const columnActions = sheetsMode && sheetColumnActions(table);
+    const dataColumns = (table.columns ?? []).map((columnName, index) => {
         const sheetColumnWidth = state.dataBrowser.sheetColumnWidths?.[columnName] ?? 192;
 
         return {
@@ -601,17 +607,18 @@ export function dataGridDefinition(state) {
                   columnName,
                   sortColumn,
                   sortDirection,
-                  renderSheetColumnIndicators(getDataColumnLock(state, columnName), sheetReferences.get(columnKey(columnName))),
-                  sheetSchemaDisabled,
-                  sheetBusy,
+                  getDataColumnLock(state, columnName),
+                  sheetActions,
+                  columnActions.get(columnName),
+                  index,
               )
             : renderSortableHeader(columnName, sortColumn, sortDirection, 'sort-data-column'),
         cellClassName: `px-4 py-2 align-top text-[11px] text-on-surface ${sheetsMode ? 'relative data-sheet-cell' : ''}`,
         getCellAttrs: (row, index) => sheetsMode
-            ? renderEditableDataCell(state, row, index, columnName, getCellWidthClass(columnName)).attrs : '',
+            ? renderEditableDataCell(state, row, index, columnName).attrs : '',
         render: (row, index) => {
             if (sheetsMode) {
-                return renderEditableDataCell(state, row, index, columnName, getCellWidthClass(columnName)).markup;
+                return renderEditableDataCell(state, row, index, columnName).markup;
             }
             const rawValue = row[columnName];
             const badge = renderDataValueBadge(rawValue);
@@ -683,10 +690,8 @@ export function dataGridDefinition(state) {
         columns,
         rowOffset: sheetsMode ? table.offset ?? 0 : 0,
         rowCount: virtual ? table.rowCount + 1 : null,
-        tableClass: `data-table data-browser-grid min-w-full text-left font-mono text-xs ${
-            state.dataBrowser.mode === 'sheets' ? 'data-sheet-grid' : ''
-        }`,
-        tableStyle: sheetsMode ? `width:${sheetTableWidth}px;min-width:100%` : '',
+        tableClass: `data-table data-browser-grid text-left font-mono text-xs ${sheetsMode ? 'data-sheet-grid' : 'min-w-full'}`,
+        tableStyle: sheetsMode ? `width:${sheetTableWidth}px` : '',
         theadClass: 'bg-surface-container-highest',
         tbodyClass: 'divide-y divide-outline-variant/5',
         getRowClass: (_, rowIndex) => {
@@ -704,7 +709,7 @@ export function dataGridDefinition(state) {
             if (sheetsMode) return '';
             if (state.dataBrowser.tableLoading) return 'aria-disabled="true"';
             return `data-action="select-data-row" data-row-index="${rowIndex}" tabindex="${rowIndex === tabStop ? 0 : -1}"
-                    aria-describedby="browse-row-keys" aria-controls="app-panel"`;
+                    aria-describedby="browse-row-keys" aria-controls="app-panel"${rowIndex === selectedIndex ? ' aria-current="true"' : ''}`;
         },
     };
 }
@@ -783,7 +788,7 @@ function renderTableSurface(state, deferSheetRows) {
         ? '<div class="flex items-center justify-center gap-2 border-t border-outline-variant/10 px-6 py-4 font-mono text-[10px] uppercase tracking-[0.16em] text-on-surface-variant/55" data-sheets-loading-more><span class="material-symbols-outlined animate-spin text-sm">progress_activity</span>Loading rows</div>'
         : '';
     const paginationFooter = sheetsMode
-        ? ''
+        ? renderSheetStatus(state)
         : [
               '<footer class="data-pagination flex flex-wrap items-center justify-between gap-4 border-t border-outline-variant/10 bg-surface-container px-6 py-4">',
               '<div data-page-rows class="text-[10px] font-mono uppercase tracking-[0.16em] text-on-surface-variant/55">',
@@ -916,7 +921,8 @@ export function renderDataRowEditorPanel(state) {
     return renderRowEditorPanel({
         title: table.name,
         sectionLabel: 'Row Editor',
-        subtitle: sheet ? 'new row' : isIndexedRow ? `row ${rowIndex + 1}` : 'targeted row',
+        subtitle: sheet ? 'new row' : '',
+        browseRecord: sheet ? null : describeRowIdentity(table, row),
         closeAction: 'clear-data-row-selection',
         formName: 'save-data-row',
         hiddenFields: isIndexedRow
@@ -1034,6 +1040,10 @@ export function renderDataView(state, { deferSheetRows = false } = {}) {
           }
           <section class="flex min-h-0 flex-col overflow-hidden" data-data-workspace ${chooserOpen ? 'inert' : ''}>
             ${renderWorkspaceHeader(state)}
+            ${state.dataBrowser.mode !== 'sheets' && state.dataBrowser.table && state.connections?.transactionId ? `
+              <p role="status" class="px-6 py-2 text-sm text-primary-container">
+                Transaction open. Exports and table duplicates may include uncommitted changes.
+              </p>` : ''}
             ${chooserOpen ? '' : renderWorkspaceError(state)}
             ${renderTableSurface(state, deferSheetRows)}
           </section>

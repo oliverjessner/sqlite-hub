@@ -27,6 +27,16 @@ export function describeTableCount(table) {
     return { countState, countLabel };
 }
 
+export function dataExportLabel(table) {
+    const count = table?.filter ? table.rowCount : table?.totalRowCount ?? table?.rowCount;
+    if (count == null || table.countsPending || table.countsFailed) {
+        return table?.filter ? 'Export matching rows' : 'Export all rows';
+    }
+    return table.filter
+        ? `Export ${formatNumber(count)} matching ${count === 1 ? 'row' : 'rows'}`
+        : `Export ${rowLabel(count)}`;
+}
+
 // Use the selection that produced the rows. The controls can already hold a newer request.
 export function renderTableScope(table, { forExport = false, busy = false } = {}) {
     if (!table) return '';
@@ -42,6 +52,7 @@ export function renderTableScope(table, { forExport = false, busy = false } = {}
            ${forExport ? 'data-data-export-scope' : 'data-table-scope'}>
         <strong class="max-w-full truncate font-mono text-on-surface" title="${name}">${name}</strong>
         <span class="font-mono" aria-live="polite" data-row-count-state="${countState}">${countLabel}</span>
+        ${forExport && table.columns ? `<span>${formatNumber(table.columns.length)} ${table.columns.length === 1 ? 'column' : 'columns'}</span>` : ''}
         ${filter ? `
           <div class="flex min-w-0 max-w-full items-center gap-2 text-primary-container">
             <span class="material-symbols-outlined text-base" aria-hidden="true">filter_alt</span>
