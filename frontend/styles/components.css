@@ -510,6 +510,7 @@
     scrollbar-gutter: stable;
 }
 
+[data-restore-confirmation] #app-modal-title,
 [data-modal-kind$="-data-sheet-column"] #app-modal-title,
 [data-modal-kind="clear-query-history"] #app-modal-title,
 [data-modal-kind="query-export"] #app-modal-title,
@@ -530,22 +531,32 @@
     box-shadow: var(--focus-ring);
 }
 
+[data-restore-confirmation] {
+    max-width: 38rem;
+    overflow-wrap: anywhere;
+}
+
+[data-restore-confirmation],
 [data-modal-kind$="-data-sheet-column"] {
     overflow-y: auto;
 }
 
+[data-restore-confirmation] .app-modal-body,
 [data-modal-kind$="-data-sheet-column"] .app-modal-body {
     flex-shrink: 0;
 }
 
+[data-restore-confirmation] > div:first-child,
 [data-modal-kind$="-data-sheet-column"] > div:first-child {
     align-items: center;
 }
 
+[data-restore-confirmation] .control-icon-button,
 [data-modal-kind$="-data-sheet-column"] .control-icon-button {
     flex-shrink: 0;
 }
 
+[data-restore-confirmation] #app-modal-title,
 [data-modal-kind$="-data-sheet-column"] #app-modal-title {
     margin-top: 0;
     overflow-wrap: anywhere;
@@ -630,6 +641,7 @@
     border-color: var(--color-error);
 }
 
+[data-restore-confirmation] :is(.standard-button, .delete-button, .signature-button),
 [data-form="delete-data-sheet-column"] :is(.standard-button, .delete-button),
 [data-form="clear-query-history-confirm"] :is(.standard-button, .delete-button),
 [data-form="rename-data-sheet-column"] :is(.standard-button, .signature-button),
@@ -846,6 +858,7 @@
         font-size: 16px;
     }
 
+    [data-restore-confirmation] > div,
     [data-modal-kind$="-data-sheet-column"] > div,
     [data-modal-kind="clear-query-history"] > div,
     [data-modal-kind="query-export"] > div,
@@ -958,6 +971,68 @@
 
 .backup-safety-actions > .standard-button {
     margin-right: auto;
+}
+
+#restore-description {
+    color: var(--color-on-surface-variant);
+    font-size: 0.875rem;
+}
+
+[data-restore-confirmation] [data-latest-verified-backup] time,
+[data-restore-confirmation] [data-latest-verified-backup] time + span {
+    display: inline-block;
+}
+
+.restore-source {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--spacing-2);
+    justify-content: space-between;
+}
+
+.restore-source time {
+    color: var(--color-on-surface-variant);
+    display: block;
+    font-size: 0.8125rem;
+    margin-top: var(--spacing-1);
+}
+
+.restore-warning {
+    align-items: flex-start;
+    background: rgb(var(--rgb-error-container) / 0.15);
+    border-left: 3px solid var(--color-error);
+    color: var(--color-error);
+    display: flex;
+    font-size: 0.875rem;
+    gap: var(--spacing-2);
+    padding: var(--spacing-2) var(--spacing-4);
+}
+
+.restore-warning .material-symbols-outlined {
+    font-size: 1.125rem;
+}
+
+[data-restore-confirmation] .backup-safety-actions {
+    flex-wrap: wrap;
+    gap: var(--spacing-2);
+    overflow: visible;
+}
+
+[data-restore-confirmation] .signature-button {
+    box-shadow: none;
+}
+
+@media (width < 560px) {
+    [data-restore-confirmation] .backup-safety-actions {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    [data-restore-confirmation] .backup-safety-actions > button {
+        margin: 0;
+        white-space: normal;
+    }
 }
 
 .standard-button:focus-visible,

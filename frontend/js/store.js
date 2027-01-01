@@ -3,6 +3,7 @@ import { SHEET_BATCH_SIZE, SHEET_CACHE_SIZE, mergeSheetPage, sheetColumnActions,
 import * as api from './api.js';
 import { dataConnectionMismatch, dataTablePath } from './router.js';
 import { formatCellValue, formatVersionCheck, inferStatusTone, truncateMiddle } from './utils/format.js';
+import { extractFileName } from './utils/filePathPreview.js';
 import {
     addTableDesignerColumn,
     addTableDesignerCheckConstraint,
@@ -4697,9 +4698,10 @@ export function openRestoreBackupModal(backupId, { fromPreview = false } = {}) {
         backupCreatedAt: backup.createdAt,
         backupSourcePath: backup.sourcePath,
         restoreTargetPath: active.path,
+        restoreTargetLabel: active.label || extractFileName(active.path) || 'current database',
         backupType: 'pre_restore',
         backupNameBeforeOperation: `Before restore of ${backup.name}`,
-        description: 'Restoring replaces the current database file with this backup.',
+        description: 'Replace the current database with this backup.',
     });
 }
 
@@ -4745,12 +4747,21 @@ export async function submitBackupSafetyChoice(choice) {
         return false;
     }
 
+    if (modal.operation === 'restore') modal.choice = choice;
     startModalSubmission();
 
     try {
         if (choice === 'create') {
-            await createSafetyBackupFromModal(modal);
+            const backup = await createSafetyBackupFromModal(modal);
             if (state.modal !== modal) return false;
+            // A successful HTTP response can contain a backup that failed verification.
+            if (modal.operation === 'restore' && (backup?.status !== 'verified' || backup.fileExists === false)) {
+                withModalError({
+                    code: 'BACKUP_VERIFICATION_FAILED',
+                    message: ['Safety backup failed. Nothing was restored.', backup?.errorMessage].filter(Boolean).join(' '),
+                });
+                return false;
+            }
         }
 
         if (modal.operation === 'restore') {

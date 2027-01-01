@@ -304,6 +304,98 @@ test("restore preview compares the selected backup and returns to confirmation w
   assert.ok(db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'current_only'").get());
 });
 
+test("restore keeps the selected source and keyboard focus when the last backup lookup fails on mobile", async t => {
+  const { page, url, services, sample } = await createBrowserSession(t);
+  const source = await services.backupService.createActiveBackup({ name: "Weekly <snapshot>" });
+  const lookup = Promise.withResolvers();
+  await page.route(url => url.pathname === "/api/backups/latest-verified", route => lookup.resolve(route));
+  await page.setViewportSize({ width: 390, height: 740 });
+  await page.goto(url + "/#/backups");
+  const trigger = page.locator(`[data-action="open-restore-backup-modal"][data-backup-id="${source.id}"]`);
+  await trigger.click();
+  const dialog = page.getByRole("dialog", { name: `Restore ${sample.label}?`, exact: true });
+  await dialog.locator('[data-action="backup-safety-cancel"]:focus').waitFor();
+  await page.keyboard.press("Shift+Tab");
+  const preview = dialog.getByRole("button", { name: "Preview changes" });
+  assert.ok(await preview.evaluate(button => button === document.activeElement));
+  await (await lookup.promise).fulfill({ status: 503, json: { success: false, message: "Unavailable" } });
+  const warning = dialog.getByRole("alert");
+  await warning.waitFor();
+  assert.match(await warning.innerText(), /Could not check.*verified backup/);
+  assert.ok(await preview.evaluate(button => button === document.activeElement));
+  assert.ok(await dialog.getByText(source.name, { exact: true }).isVisible());
+  assert.equal(await dialog.locator(".restore-source time").getAttribute("datetime"), source.createdAt);
+  assert.ok(await dialog.locator(".backup-safety-actions").evaluate(row => row.scrollWidth <= row.clientWidth));
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  assert.ok(await trigger.evaluate(button => button === document.activeElement));
+});
+
+async function openRestoreChoice(t) {
+  const { page, url, connectionManager, services, sample } = await createBrowserSession(t);
+  const { backupService } = services;
+  const db = connectionManager.getActiveDatabase();
+  db.exec("INSERT INTO notes VALUES (1, 'Original')");
+  // Keep the source and safety backup in distinct second-resolution files.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() - 60_000 });
+  const source = await backupService.createActiveBackup({ name: "Original copy" });
+  t.mock.timers.reset();
+  db.exec("UPDATE notes SET title = 'Current'");
+
+  const posts = [];
+  page.on("request", request => {
+    const pathname = new URL(request.url()).pathname;
+    if (request.method() === "POST" && pathname.startsWith("/api/backups")) posts.push(pathname);
+  });
+  await page.goto(url + "/#/backups");
+  await page.locator(`[data-action="open-restore-backup-modal"][data-backup-id="${source.id}"]`).click();
+  const dialog = page.locator('[data-modal-kind="backup-safety"]');
+  const create = dialog.locator('[data-action="backup-safety-create"]');
+  const skip = dialog.locator('[data-action="backup-safety-continue"]');
+  assert.match(await create.textContent(), /Back up & restore/);
+  assert.match(await skip.textContent(), /Restore without backup/);
+  return { page, sample, backupService, source, posts, dialog, create, skip };
+}
+
+for (const withBackup of [true, false]) {
+  test(`restore replaces the active database ${withBackup ? "with" : "without"} a safety backup`, async t => {
+    const { page, sample, backupService, source, posts, dialog, create, skip } = await openRestoreChoice(t);
+    const restore = `/api/backups/${source.id}/restore`;
+    await Promise.all([waitForSuccessfulPost(page, restore), (withBackup ? create : skip).click()]);
+    await dialog.waitFor({ state: "hidden" });
+    assert.deepEqual(posts, withBackup ? ["/api/backups", restore] : [restore]);
+    assert.deepEqual(committedTitles(sample), ["Original"]);
+    assert.ok(backupService.getBackup(source.id).lastRestoredAt);
+    const copies = backupService.listBackups().filter(backup => backup.id !== source.id);
+    assert.equal(copies.length, withBackup ? 1 : 0);
+    if (withBackup) {
+      assert.equal(copies[0].type, "pre_restore");
+      assert.equal(copies[0].status, "verified");
+      assert.deepEqual(committedTitles(copies[0]), ["Current"]);
+    }
+  });
+}
+
+for (const status of [500, 200]) {
+  test(`failed safety backup (HTTP ${status}) never submits a restore`, async t => {
+    const { page, sample, backupService, source, posts, dialog, create } = await openRestoreChoice(t);
+    const message = status === 500 ? "Could not write backup." : "Backup verification failed.";
+    // A verification failure can arrive as a successful request with a failed backup record.
+    const json = status === 500 ? { success: false, message }
+      : { success: true, data: { status: "failed", errorMessage: message } };
+    await page.route("**/api/backups", route => route.request().method() === "POST"
+      ? route.fulfill({ status, json }) : route.continue());
+    await create.click();
+    const error = dialog.getByRole("alert").filter({ hasText: message });
+    await error.waitFor();
+    if (status === 200) assert.match(await error.innerText(), /Nothing was restored/);
+    assert.ok(await create.isEnabled());
+    assert.deepEqual(posts, ["/api/backups"]);
+    assert.ok(!backupService.getBackup(source.id).lastRestoredAt);
+    assert.deepEqual(committedTitles(sample), ["Current"]);
+  });
+}
+
 async function openEditor(t, options = {}) {
   const session = await createBrowserSession(t, options);
   const { page, url, connectionManager } = session;

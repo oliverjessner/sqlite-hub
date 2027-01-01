@@ -14,6 +14,46 @@ test("the last verified backup shows its age and local creation time once", asyn
   assert.equal(html.split(formatDateTime(createdAt)).length, 2);
 });
 
+async function renderSafetyDialog(options) {
+  const { getState } = await import("../frontend/js/store.js");
+  const { renderModal } = await import("../frontend/js/components/modal.js");
+  return renderModal({ ...getState(), modal: { kind: "backup-safety", ...options } });
+}
+
+test("restore names its target, dates the selected backup once and preserves the different-file warning", async () => {
+  const { formatDateTime } = await import("../frontend/js/utils/format.js");
+  const html = await renderSafetyDialog({
+    ...ready, operation: "restore", backupId: "original",
+    backupName: "Weekly <copy>", backupCreatedAt: createdAt, backupSourcePath: "/tmp/old.db",
+    restoreTargetPath: "/tmp/live.db", restoreTargetLabel: "Orders & <returns>",
+  });
+  assert.match(html, /Restore <span[^>]*><code>Orders &amp; &lt;returns&gt;<\/code>\?/);
+  assert.match(html, /Weekly &lt;copy&gt;/);
+  assert.ok(html.includes(`<time datetime="${createdAt}">${formatDateTime(createdAt)}</time>`));
+  assert.equal(html.split(formatDateTime(createdAt)).length, 2);
+  assert.match(html, /This backup was created from a different file\.[\s\S]*\/tmp\/live.db[\s\S]*\/tmp\/old.db/);
+  assert.doesNotMatch(html, /Create a safety backup\?|Continue without backup/);
+});
+
+test("restoring without a backup keeps progress on the selected action", async () => {
+  const html = await renderSafetyDialog({
+    ...ready, operation: "restore", choice: "continue", submitting: true, restoreTargetLabel: "Notes",
+  });
+  assert.match(html, /data-action="backup-safety-continue"[^>]*disabled[^>]*>\s*Restoring…/);
+  assert.match(html, /data-action="backup-safety-create"[^>]*disabled[^>]*>\s*Back up &amp; restore/);
+});
+
+test("SQL and import keep their original safety dialog and actions", async () => {
+  for (const operation of ["sql", "import"]) {
+    const html = await renderSafetyDialog({ operation, backupStatus: "error" });
+    assert.match(html, /Create a safety backup\?/);
+    assert.match(html, /Create backup and continue/);
+    assert.match(html, /Continue without backup/);
+    assert.match(html, /Could not check the last verified backup\./);
+    assert.doesNotMatch(html, /data-restore-confirmation|Restore without backup|Preview changes/);
+  }
+});
+
 test("backup age uses elapsed minutes, hours and days", async () => {
   const { renderBackupAge } = await import("../frontend/js/components/backupAge.js");
   for (const [minutes, label] of [

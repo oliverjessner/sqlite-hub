@@ -282,7 +282,9 @@ SQLite Hub also proposes a safety backup before operations that can be hard to u
 
 The safety dialog shows the age and creation date of the most recent verified backup still available for the active database. Rechecking an older backup does not reset its age. The dialog distinguishes a missing backup from a failed lookup.
 
-Before a restore, **Preview changes** compares the current committed database with the selected backup. Rows listed as removed would be lost on restore. The preview excludes skipped tables from row counts, but restoring replaces those tables too. **Back to restore** or Escape returns to the safety dialog without changing the database. You can then create a safety backup and continue, continue without creating one, or cancel.
+Before a restore, **Preview changes** compares the current committed database with the selected backup. Rows listed as removed would be lost on restore. The preview excludes skipped tables from row counts, but restoring replaces those tables too. **Back to restore** or Escape returns to the safety dialog without changing the database.
+
+Check the target database in the title and the selected backup’s name and creation time. **Back up & restore** replaces the database only after the new safety backup passes verification. **Restore without backup** immediately replaces it without saving the current state. **Cancel** leaves the database unchanged.
 
 If a saved connection now points to a different file, the dialog shows both paths. Switching databases while the dialog is open invalidates the restore request. Closing the dialog while a safety backup is being created lets that backup finish and cancels the follow-up action.
 

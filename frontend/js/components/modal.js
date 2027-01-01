@@ -621,55 +621,64 @@ function renderTransactionSwitchModal(modal, sqlBusy) {
   `;
 }
 
+function renderRestoreSource(modal) {
+    return `
+      <div class="restore-source">
+        <div>
+          <strong>${escapeHtml(modal.backupName)}</strong>
+          <time datetime="${escapeHtml(modal.backupCreatedAt)}">${escapeHtml(formatDateTime(modal.backupCreatedAt))}</time>
+        </div>
+        <button class="standard-button" data-action="preview-restore-backup" type="button"
+                ${modal.fromPreview ? 'autofocus' : ''} ${modal.submitting ? 'disabled' : ''}>Preview changes</button>
+      </div>
+      ${modal.backupSourcePath && modal.backupSourcePath !== modal.restoreTargetPath ? `
+        <p role="alert" class="text-sm text-error">
+          This backup was created from a different file.
+          Restoring it will replace <code>${escapeHtml(modal.restoreTargetPath)}</code>
+          with data from <code>${escapeHtml(modal.backupSourcePath)}</code>.
+        </p>
+      ` : ''}
+    `;
+}
+
 function renderBackupSafetyForm(modal) {
     if (modal.kind !== 'backup-safety') return '';
+    const restore = modal.operation === 'restore';
     const description =
         modal.description ||
         'This operation may change or remove data or database structures. Creating a backup allows you to restore the current state if something goes wrong.';
+    const restoringWithoutBackup = restore && modal.submitting && modal.choice === 'continue';
+    const createLabel = restore ? 'Back up &amp; restore' : 'Create backup and continue';
+    const continueLabel = restoringWithoutBackup ? 'Restoring…' : 'Restore without backup';
 
     return `
     <div class="space-y-5">
-      <p class="text-sm leading-7 text-on-surface-variant/70">
+      <p ${restore ? 'id="restore-description"' : 'class="text-sm leading-7 text-on-surface-variant/70"'}>
         ${escapeHtml(description)}
       </p>
-      ${modal.operation === 'restore' ? `
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div class="min-w-0">
-            <div class="break-words font-bold text-on-surface">${escapeHtml(modal.backupName)}</div>
-            ${modal.latestVerifiedBackup?.id === modal.backupId ? '' : `
-              <div class="text-xs text-on-surface-variant">Created ${escapeHtml(formatDateTime(modal.backupCreatedAt))}</div>
-            `}
-          </div>
-          <button class="standard-button" data-action="preview-restore-backup" type="button"
-                  ${modal.fromPreview ? 'autofocus' : ''} ${modal.submitting ? 'disabled' : ''}>Preview changes</button>
-        </div>
-        ${modal.backupSourcePath && modal.backupSourcePath !== modal.restoreTargetPath ? `
-          <p role="alert" class="break-words text-sm text-error">
-            This backup was created from a different file.
-            Restoring it will replace <strong>${escapeHtml(modal.restoreTargetPath)}</strong>
-            with data from <strong>${escapeHtml(modal.backupSourcePath)}</strong>.
-          </p>
-        ` : ''}
-      ` : ''}
+      ${restore ? renderRestoreSource(modal) : ''}
       ${renderBackupAge(modal)}
-      <div class="border border-outline-variant/10 bg-surface-container-lowest px-4 py-3">
-        <div class="font-mono text-[10px] uppercase tracking-[0.18em] text-on-surface-variant/55">Safety Backup</div>
-        <div class="mt-2 font-body text-sm font-black uppercase text-on-surface">${escapeHtml(
-            modal.backupNameBeforeOperation ?? modal.backupName ?? 'Before operation',
-        )}</div>
-      </div>
-      ${renderError(modal.error)}
+      ${restore ? '' : `
+        <div class="border border-outline-variant/10 bg-surface-container-lowest px-4 py-3">
+          <div class="font-mono text-[10px] uppercase tracking-[0.18em] text-on-surface-variant/55">Safety Backup</div>
+          <div class="mt-2 font-body text-sm font-black uppercase text-on-surface">${escapeHtml(
+              modal.backupNameBeforeOperation ?? modal.backupName ?? 'Before operation',
+          )}</div>
+        </div>
+      `}
+      ${restore && modal.error
+          ? `<p class="restore-warning" role="alert">${escapeHtml(modal.error.message)}</p>`
+          : renderError(modal.error)}
       <div class="backup-safety-actions pt-2">
         <button class="standard-button" data-action="backup-safety-cancel" type="button" ${modal.fromPreview ? '' : 'autofocus'} ${modal.submitting ? 'disabled' : ''}>
           Cancel
         </button>
         <button class="delete-button" data-action="backup-safety-continue" type="button" ${modal.submitting ? 'disabled' : ''}>
-          <span class="material-symbols-outlined text-sm">warning</span>
-          Continue without backup
+          ${restore ? continueLabel : '<span class="material-symbols-outlined text-sm">warning</span> Continue without backup'}
         </button>
         <button class="signature-button" data-action="backup-safety-create" type="button" ${modal.submitting ? 'disabled' : ''}>
-          <span class="material-symbols-outlined text-sm">inventory_2</span>
-          ${modal.submitting ? 'Working...' : 'Create backup and continue'}
+          ${restore ? '' : '<span class="material-symbols-outlined text-sm">inventory_2</span>'}
+          ${modal.submitting && !restoringWithoutBackup ? 'Working...' : createLabel}
         </button>
       </div>
     </div>
@@ -2169,6 +2178,7 @@ export function renderModal(state) {
 
     const sqlBusy = state.editor?.executing || state.connections?.resolvingTransaction;
     const exportOptions = { transactionOpen: Boolean(state.connections?.transactionId), sqlBusy };
+    const restore = modal.kind === 'backup-safety' && modal.operation === 'restore';
     const contentByKind = {
         'open-connection': {
             eyebrow: 'Filesystem // Open existing SQLite database',
@@ -2201,8 +2211,11 @@ export function renderModal(state) {
             body: renderEditBackupForm(modal),
         },
         'backup-safety': {
-            eyebrow: 'Backups // Safety check',
-            title: 'Create a safety backup?',
+            eyebrow: restore ? '' : 'Backups // Safety check',
+            title: restore ? 'Restore' : 'Create a safety backup?',
+            identifier: restore ? [modal.restoreTargetLabel] : null,
+            question: restore,
+            descriptionId: restore ? 'restore-description' : null,
             body: renderBackupSafetyForm(modal),
         },
         'backup-restore-preview': {
@@ -2299,7 +2312,7 @@ export function renderModal(state) {
         return '';
     }
 
-    const columnTitle = config.identifier
+    const identifier = config.identifier
         ? ` <span class="sheet-column-title"><code>${config.identifier.map(escapeHtml).join('.<wbr>')}</code>${config.question ? '?' : ''}</span>`
         : '';
     const closeDisabled = modal.submitting && [
@@ -2324,14 +2337,14 @@ export function renderModal(state) {
       } border border-outline-variant/20 bg-surface-container shadow-[0_24px_80px_rgba(0,0,0,0.45)]"
            role="dialog" aria-modal="true" aria-labelledby="app-modal-title"
            ${config.descriptionId ? `aria-describedby="${config.descriptionId}"` : ''}
-           tabindex="-1" data-modal-kind="${escapeHtml(modal.kind)}">
+           tabindex="-1" data-modal-kind="${escapeHtml(modal.kind)}"${restore ? ' data-restore-confirmation' : ''}>
         <div class="shrink-0 flex items-start justify-between gap-4 border-b border-outline-variant/10 bg-surface-container-low px-6 py-5">
           <div>
             ${config.eyebrow ? `<div class="text-[10px] font-mono uppercase tracking-[0.26em] text-primary-container/70">
               ${escapeHtml(config.eyebrow)}
             </div>` : ''}
             <h2 id="app-modal-title" class="mt-2 font-body text-3xl font-black uppercase tracking-tight text-primary-container">
-              ${escapeHtml(config.title)}${columnTitle}
+              ${escapeHtml(config.title)}${identifier}
             </h2>
           </div>
           <button
