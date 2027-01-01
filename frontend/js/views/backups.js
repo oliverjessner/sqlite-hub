@@ -274,30 +274,31 @@ function hasBackupDiffChanges(summary = {}) {
     );
 }
 
-function renderBackupDiffMetaItem(label, value) {
-    return `
-    <div class="border border-outline-variant/10 bg-surface-container px-3 py-3">
-      <div class="font-mono text-[10px] uppercase tracking-[0.16em] text-on-surface-variant/55">
-        ${escapeHtml(label)}
-      </div>
-      <div class="mt-2 break-words text-sm text-on-surface">${escapeHtml(value || '-')}</div>
-    </div>
-  `;
-}
-
-function renderBackupDiffSummary(summary = {}) {
+function renderBackupDiffSummary(summary = {}, preview) {
     const items = [
-        ['Schema changes', summary.schemaChanges],
-        ['Rows added', summary.rowsAdded],
-        ['Rows changed', summary.rowsChanged],
-        ['Rows removed', summary.rowsRemoved],
-        ['Skipped tables', summary.skippedTables],
+        ['Schema', 'Schema changes', summary.schemaChanges],
+        ['Added', 'Rows added', summary.rowsAdded, '+'],
+        ['Changed', 'Rows changed', summary.rowsChanged],
+        ['Removed', 'Rows removed', summary.rowsRemoved, '−'],
+        ['Skipped', 'Skipped tables', summary.skippedTables],
     ];
+    const skipped = summary.skippedTables;
 
     return `
-    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-      ${items.map(([label, value]) => renderBackupDiffMetaItem(label, formatDiffMetric(value))).join('')}
-    </div>
+    <dl class="backup-diff-summary">
+      ${items.map(([label, description, value, sign = '']) => `
+        <div>
+          <dt aria-label="${description}">${label}</dt>
+          <dd>${value > 0 ? sign : ''}${formatDiffMetric(value)}</dd>
+        </div>
+      `).join('')}
+    </dl>
+    ${skipped > 0 ? `
+      <p class="mt-2 text-sm text-primary-container" data-backup-diff-skipped>
+        Row counts exclude ${formatNumber(skipped)} skipped ${skipped === 1 ? 'table' : 'tables'}.
+        ${preview ? `Restoring will replace ${skipped === 1 ? 'that table' : 'those tables'} too.` : ''}
+      </p>
+    ` : ''}
   `;
 }
 
@@ -391,7 +392,7 @@ function renderSchemaChange(change) {
 
     return `
     <div class="border-l border-outline-variant/20 pl-3">
-      <div class="font-mono text-[11px] uppercase tracking-[0.12em] text-on-surface/80">
+      <div class="font-mono text-[12px] text-on-surface/80 [overflow-wrap:anywhere]">
         ${escapeHtml(getSchemaActionIcon(change.action))}
         ${escapeHtml(getSchemaActionLabel(change.action))}
         ${escapeHtml(getSchemaObjectLabel(change.objectType))}: ${escapeHtml(name)}${escapeHtml(detail)}
@@ -415,7 +416,7 @@ function renderSchemaEntry(entry, fallbackAction) {
 
     return `
     <div class="border border-outline-variant/10 bg-surface-container-lowest px-4 py-4">
-      <div class="break-words font-body text-sm font-black uppercase text-on-surface">${escapeHtml(entry.name)}</div>
+      <div class="font-mono text-sm text-on-surface [overflow-wrap:anywhere]">${escapeHtml(entry.name)}</div>
       <div class="mt-3 space-y-3">
         ${changes.map(renderSchemaChange).join('')}
       </div>
@@ -426,7 +427,7 @@ function renderSchemaEntry(entry, fallbackAction) {
 function renderSchemaGroup(title, entries, fallbackAction) {
     return `
     <section class="space-y-3">
-      <div class="font-mono text-[10px] uppercase tracking-[0.22em] text-on-surface-variant/55">${escapeHtml(title)}</div>
+      <div class="text-sm font-bold text-on-surface-variant">${escapeHtml(title)}</div>
       ${
           entries?.length
               ? `<div class="space-y-3">${entries.map(entry => renderSchemaEntry(entry, fallbackAction)).join('')}</div>`
@@ -566,16 +567,16 @@ function renderDataTableRow(table, preview) {
             (table.samples?.changed?.length ?? 0) ||
             (table.samples?.removed?.length ?? 0));
     const summary = `
-      <div class="grid grid-cols-[minmax(10rem,1fr)_4rem_4rem_4rem] items-center gap-3 px-4 py-3">
+      <div class="backup-diff-row text-on-surface">
         <div class="min-w-0">
-          <div class="break-words font-body text-sm font-black uppercase text-on-surface">${escapeHtml(table.name)}</div>
-          <div class="mt-1 text-xs text-on-surface-variant/60" title="${escapeHtml(table.reason ?? '')}">
+          <div class="font-mono">${escapeHtml(table.name)}</div>
+          <div class="mt-1 text-on-surface-variant/80" title="${escapeHtml(table.reason ?? '')}">
             ${escapeHtml(table.statusLabel || table.status)}
           </div>
         </div>
-        <div class="font-mono text-xs text-on-surface">${escapeHtml(formatDiffMetric(table.added))}</div>
-        <div class="font-mono text-xs text-on-surface">${escapeHtml(formatDiffMetric(table.changed))}</div>
-        <div class="font-mono text-xs text-on-surface">${escapeHtml(formatDiffMetric(table.removed))}</div>
+        <div class="font-mono">${escapeHtml(formatDiffMetric(table.added))}</div>
+        <div class="font-mono">${escapeHtml(formatDiffMetric(table.changed))}</div>
+        <div class="font-mono">${escapeHtml(formatDiffMetric(table.removed))}</div>
       </div>
     `;
 
@@ -604,7 +605,7 @@ function renderBackupDiffData(diff, preview) {
 
     return `
     <div class="mt-5 overflow-auto border border-outline-variant/10 bg-surface-container-lowest">
-      <div class="grid grid-cols-[minmax(10rem,1fr)_4rem_4rem_4rem] gap-3 bg-surface-container px-4 py-3 font-mono text-[10px] uppercase tracking-[0.16em] text-on-surface-variant/55">
+      <div class="backup-diff-row bg-surface-container text-on-surface-variant">
         <div>Table</div>
         <div>Added</div>
         <div>Changed</div>
@@ -676,8 +677,7 @@ export function renderRestorePreview(diffState) {
         </button>
       </div>
       <p class="text-sm leading-6 text-on-surface-variant">
-        Restoring would replace the current database with this backup. The preview shows what would be added, changed or removed.
-        No changes have been made.
+        Restoring would replace the current database with this backup. No changes have been made.
       </p>
       ${renderBackupDiffBody(diffState, true)}
     `;
@@ -713,18 +713,19 @@ function renderBackupDiffBody(diffState, preview = false) {
 
     const diff = preview ? restoreImpact(diffState.data) : diffState.data;
     const activeTab = diffState.activeTab === 'data' ? 'data' : 'schema';
+    const backup = escapeHtml(formatDateTime(diff.backup?.createdAt ?? diffState.backupCreatedAt));
+    const current = `<span class="font-mono">${escapeHtml(diff.current?.label || diffState.currentLabel || 'Current database')}</span>`;
 
     return `
     <div class="${preview ? 'min-w-0' : 'custom-scrollbar min-h-0 flex-1 overflow-auto px-5 py-5'}">
-      <div class="grid grid-cols-1 gap-3">
-        ${renderBackupDiffMetaItem('Created', formatDateTime(diff.backup?.createdAt ?? diffState.backupCreatedAt))}
-        ${renderBackupDiffMetaItem('Current', diff.current?.label || diffState.currentLabel || 'Current database')}
-      </div>
-      <section class="mt-5">
-        ${renderBackupDiffSummary(diff.summary)}
-        ${preview && diff.summary.skippedTables ? `
-          <p class="mt-2 text-sm text-primary-container">Row counts exclude skipped tables. Restoring will replace those tables too.</p>
-        ` : ''}
+      <section>
+        <h3 class="font-bold text-on-surface">${preview ? 'After restore' : 'Since backup'}</h3>
+        <p class="mt-1 text-sm text-on-surface-variant [overflow-wrap:anywhere]">
+          ${preview ? current : backup}
+          <span aria-hidden="true">→</span><span class="sr-only">to</span>
+          ${preview ? backup : current}
+        </p>
+        ${renderBackupDiffSummary(diff.summary, preview)}
       </section>
       ${
           hasBackupDiffChanges(diff.summary)
@@ -753,20 +754,16 @@ export function renderBackupDiffDrawer(state) {
     }
 
     const title = diffState.data?.backup?.name ?? diffState.backupName ?? 'Backup comparison';
-    const currentLabel = diffState.data?.current?.label ?? diffState.currentLabel ?? 'Current database';
-
     return `
-    <section class="flex h-full min-h-0 flex-col bg-surface-low">
-      <div class="border-b border-outline-variant/10 px-5 py-4">
-        <div class="flex items-center justify-between gap-3">
-          <div class="min-w-0">
-            <div class="font-mono text-[10px] uppercase tracking-[0.18em] text-primary-container/70">
-              Backup Compare // ${escapeHtml(currentLabel)}
-            </div>
-            <h2 class="mt-1 truncate font-body text-lg font-black uppercase tracking-tight text-on-surface">
-              ${escapeHtml(title)}
-            </h2>
-          </div>
+    <section class="flex h-full min-h-0 flex-col bg-surface-low" aria-label="Backup comparison">
+      <div class="flex items-center justify-between gap-3 border-b border-outline-variant/10 px-5 py-4">
+        <h2 class="min-w-0 font-body text-lg font-bold text-on-surface [overflow-wrap:anywhere]">
+          ${escapeHtml(title)}
+        </h2>
+        <div class="flex items-center gap-3">
+          ${renderStatusBadge('read only', 'muted')}
+          ${diffState.loading ? renderStatusBadge('loading', 'muted') : ''}
+          ${diffState.error ? renderStatusBadge('error', 'muted') : ''}
           <button
             class="query-history-icon-button"
             data-action="close-backup-diff-drawer"
@@ -776,11 +773,6 @@ export function renderBackupDiffDrawer(state) {
           >
             <span class="material-symbols-outlined text-[18px]">close</span>
           </button>
-        </div>
-        <div class="mt-4 flex flex-wrap gap-2">
-          ${renderStatusBadge('read only', 'muted')}
-          ${diffState.loading ? renderStatusBadge('loading', 'muted') : ''}
-          ${diffState.error ? renderStatusBadge('error', 'muted') : ''}
         </div>
       </div>
       ${renderBackupDiffBody(diffState)}

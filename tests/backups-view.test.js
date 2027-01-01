@@ -45,8 +45,9 @@ test("restore preview reverses counts, schema changes and row examples without a
     .replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
   const schema = preview("schema");
   assert.match(schema, /Safe &lt;copy&gt;/);
-  assert.match(schema, /Rows added 1 Rows changed 0 Rows removed 2 Skipped tables 1/);
-  assert.match(schema, /Row counts exclude skipped tables/);
+  assert.match(schema, /After restore/);
+  assert.match(schema, /Schema 3 Added \+1 Changed 0 Removed −2 Skipped 1/);
+  assert.match(schema, /Row counts exclude 1 skipped table\. Restoring will replace that table too\./);
   assert.match(schema, /Added view: old_view/);
   assert.match(schema, /Removed column: new_field/);
   assert.match(schema, /Removed table: new_table/);
@@ -55,6 +56,37 @@ test("restore preview reverses counts, schema changes and row examples without a
   assert.match(rows, /Rows added Column Backup item Backup only/);
   assert.match(rows, /Rows removed Column Current item Current only/);
   assert.deepEqual(data, original);
+});
+
+test("backup summaries show direction, skipped tables and unsigned zeros in both views", async () => {
+  const { renderBackupDiffDrawer, renderRestorePreview } = await loadModule();
+  const summary = { schemaChanges: 0, rowsAdded: 0, rowsChanged: 0, rowsRemoved: 0, skippedTables: 0 };
+  const diff = {
+    visible: true,
+    backupCreatedAt: "2026-06-24T12:30:00.000Z",
+    currentLabel: "Accounts <live>",
+    data: { summary, schema: { added: [], changed: [], removed: [] }, data: { tables: [] } },
+  };
+  const compare = () => renderBackupDiffDrawer(createState({ backups: { diff } }));
+  const preview = () => renderRestorePreview(diff);
+  const text = html => html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+  for (const result of [compare(), preview()]) {
+    assert.match(text(result), /Schema 0 Added 0 Changed 0 Removed 0 Skipped 0/);
+    assert.match(result, /No changes found/);
+    assert.doesNotMatch(result, /data-backup-diff-skipped|Row counts exclude/);
+  }
+
+  summary.skippedTables = 2;
+  const direct = text(compare());
+  const reverse = text(preview());
+  assert.match(direct, /Since backup \d+ Jun 2026, \d\d:\d\d → to Accounts &lt;live&gt;/);
+  assert.match(reverse, /After restore Accounts &lt;live&gt; → to \d+ Jun 2026, \d\d:\d\d/);
+  for (const result of [direct, reverse]) {
+    assert.match(result, /Row counts exclude 2 skipped tables\./);
+    assert.doesNotMatch(result, /No changes found/);
+  }
+  assert.doesNotMatch(direct, /Restoring will replace/);
+  assert.match(reverse, /Restoring will replace those tables too\./);
 });
 
 test("backup manager renders empty state and create action", async () => {
@@ -280,7 +312,10 @@ test("backup manager renders compare results in the right drawer", async () => {
     })
   );
 
-  assert.match(rendered.panel, /Backup Compare/);
+  assert.match(rendered.panel, /aria-label="Backup comparison"/);
+  assert.match(rendered.panel, /Since backup/);
+  assert.match(rendered.panel, /<dt aria-label="Rows added">Added<\/dt>\s*<dd>\+1<\/dd>/);
+  assert.doesNotMatch(rendered.panel, /data-backup-diff-skipped|After restore/);
   assert.match(rendered.panel, /Before migration/);
   assert.match(rendered.panel, /Customers/);
   assert.doesNotMatch(rendered.panel, />\s*Base\s*</);

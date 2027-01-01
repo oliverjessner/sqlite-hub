@@ -271,7 +271,7 @@ The Settings view reports the installed SQLite Hub version and the actual SQLite
 
 Create verified local backups of the active SQLite database, compare backup contents with the current database, review backup metadata, edit backup notes, download backup files, restore verified backups, and delete managed backups from the Backups view. SQLite Hub stores backup files under its local app-state backup directory by connection id and keeps a `manifest.json` beside each database's backup files. Each backup is created through SQLite's backup API, hashed with SHA-256, and verified with `PRAGMA quick_check` before it is marked as verified.
 
-**Compare with current** reads a consistent snapshot of the committed database in a separate read-only process. For tables with a shared primary key or a non-null unique key, it compares rows in key order and keeps up to 25 examples per change type and table by default. The totals cover the entire table. Tables without an unambiguous key are marked as skipped. You can follow the table and row counters, choose **Cancel**, or press Escape to stop the comparison.
+**Compare with current** reads a consistent snapshot of the committed database in a separate read-only process. **Since backup** shows schema changes and rows added, changed or removed since the selected backup. For tables with a shared primary key or a non-null unique key, it compares rows in key order and keeps up to 25 examples per change type and table by default. The totals cover all rows in the compared tables. The summary flags tables skipped because they lack an unambiguous key. Their rows are excluded from the counts. You can follow the table and row counters, choose **Cancel**, or press Escape to stop the comparison.
 
 SQLite Hub also proposes a safety backup before operations that can be hard to undo:
 
@@ -282,7 +282,7 @@ SQLite Hub also proposes a safety backup before operations that can be hard to u
 
 The safety dialog shows the age and creation date of the most recent verified backup still available for the active database. Rechecking an older backup does not reset its age. The dialog distinguishes a missing backup from a failed lookup.
 
-Before a restore, **Preview changes** compares the current committed database with the selected backup. Rows listed as removed would be lost on restore. The preview excludes skipped tables from row counts, but restoring replaces those tables too. **Back to restore** or Escape returns to the safety dialog without changing the database.
+Before a restore, **Preview changes** shows the reverse comparison under **After restore**. Rows listed as removed would be lost on restore. The preview excludes skipped tables from row counts, but restoring replaces those tables too. **Back to restore** or Escape returns to the safety dialog without changing the database.
 
 Check the target database in the title and the selected backup’s name and creation time. **Back up & restore** replaces the database only after the new safety backup passes verification. **Restore without backup** immediately replaces it without saving the current state. **Cancel** leaves the database unchanged.
 

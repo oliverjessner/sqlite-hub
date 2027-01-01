@@ -2747,9 +2747,12 @@ async function handleAction(actionNode) {
         case 'open-compare-backup-drawer':
             await openBackupDiffDrawer(actionNode.dataset.backupId);
             return;
-        case 'set-backup-diff-tab':
+        case 'set-backup-diff-tab': {
+            const restoreFocus = document.activeElement === actionNode && shellRefs.panel.contains(actionNode);
             setBackupDiffTab(actionNode.dataset.tab);
+            if (restoreFocus) findControl(shellRefs.panel, actionNode)?.focus();
             return;
+        }
         case 'cancel-backup-diff':
         case 'close-backup-diff-drawer': {
             const backupId = closeBackupDiffDrawer();

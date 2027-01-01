@@ -239,6 +239,77 @@ test("backup comparison cancels a locked reader, restores focus and can be reope
   await page.locator(trigger + ":focus").waitFor();
 });
 
+test("backup comparison and restore preview show opposite row totals on both tabs without writes", async t => {
+  const { page, url, connectionManager, services, sample } = await createBrowserSession(t);
+  const db = connectionManager.getActiveDatabase();
+  db.exec(`
+    INSERT INTO notes VALUES (1, 'Original'), (2, 'Backup only');
+    CREATE TABLE logs (message TEXT);
+    INSERT INTO logs VALUES ('Before');
+  `);
+  const source = await services.backupService.createActiveBackup({ name: "Original copy" });
+  db.exec(`
+    UPDATE notes SET title = 'Current' WHERE id = 1;
+    DELETE FROM notes WHERE id = 2;
+    INSERT INTO notes VALUES (3, 'Live first'), (4, 'Live second');
+    UPDATE logs SET message = 'After';
+    CREATE TABLE current_only (id INTEGER PRIMARY KEY);
+  `);
+
+  const writes = [];
+  await page.route(url => url.pathname.startsWith("/api/backups"), route => {
+    const request = route.request();
+    if (request.method() === "GET") return route.continue();
+    writes.push(request.url());
+    return route.abort();
+  });
+  async function checkDiff(root, heading, totals, schemaChange, added, removed) {
+    const summary = root.locator("dl.backup-diff-summary");
+    const warning = root.locator("[data-backup-diff-skipped]");
+    await root.getByText(schemaChange).waitFor();
+    for (const tab of ["schema", "data"]) {
+      const button = root.locator(`[data-action="set-backup-diff-tab"][data-tab="${tab}"]`);
+      if (tab === "data") {
+        await button.press("Enter");
+        assert.ok(await button.evaluate(element => document.activeElement === element));
+      }
+      await root.locator(`[data-tab="${tab}"][aria-pressed="true"]`).waitFor();
+      await root.getByRole("heading", { name: heading, exact: true }).waitFor();
+      const values = await summary.locator("dd").allTextContents();
+      assert.deepEqual(values.map(value => value.trim()), totals);
+      await warning.waitFor();
+      assert.match(await warning.textContent(), /skipped/i);
+    }
+    await root.getByText("logs", { exact: true }).waitFor();
+    await root.getByText("No stable key", { exact: true }).waitFor();
+    await root.locator("details summary").filter({ hasText: "notes" }).click();
+    const groups = root.locator("details section");
+    await groups.filter({ hasText: "Rows added" }).getByText(added, { exact: true }).waitFor();
+    await groups.filter({ hasText: "Rows removed" }).getByText(removed, { exact: true }).waitFor();
+    const changed = groups.filter({ hasText: "Rows changed" }).locator("tbody td");
+    assert.deepEqual(await changed.allTextContents(), ["title", "Original", "Current"]);
+  }
+
+  await page.goto(url + "/#/backups");
+  await page.locator('[data-action="open-compare-backup-drawer"]').click();
+  await checkDiff(page.locator("#app-panel"), "Since backup", ["1", "+2", "1", "−1", "1"],
+    /Added\s+table: current_only/, "Live first", "Backup only");
+  await page.locator('[data-action="close-backup-diff-drawer"]').click();
+  await page.locator('[data-action="open-restore-backup-modal"]').click();
+  const safety = page.locator('[data-modal-kind="backup-safety"]');
+  await safety.locator('[data-action="preview-restore-backup"]').click();
+  const preview = page.locator('[data-modal-kind="backup-restore-preview"]');
+  await checkDiff(preview, "After restore", ["1", "+1", "1", "−2", "1"],
+    /Removed\s+table: current_only/, "Backup only", "Live first");
+  await page.keyboard.press("Escape");
+  await safety.locator('[data-action="backup-safety-cancel"]').click();
+  await safety.waitFor({ state: "hidden" });
+  assert.deepEqual(writes, []);
+  assert.ok(!services.backupService.getBackup(source.id).lastRestoredAt);
+  assert.deepEqual(committedTitles(sample), ["Current", "Live first", "Live second"]);
+  assert.equal(db.prepare("SELECT message FROM logs").pluck().get(), "After");
+});
+
 test("restore preview compares the selected backup and returns to confirmation without writes", async t => {
   const { page, url, connectionManager, services, sample } = await createBrowserSession(t);
   const db = connectionManager.getActiveDatabase();

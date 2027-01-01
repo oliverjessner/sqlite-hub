@@ -956,6 +956,53 @@
     text-transform: uppercase;
 }
 
+.backup-diff-summary {
+    background: var(--color-surface-high);
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--spacing-2);
+    margin-top: var(--spacing-4);
+    padding: var(--spacing-2) var(--spacing-4);
+}
+
+.backup-diff-summary > div {
+    flex: 1;
+    min-width: max-content;
+}
+
+.backup-diff-summary dt {
+    color: var(--color-on-surface-variant);
+    font-size: 0.8125rem;
+}
+
+.backup-diff-summary dd {
+    color: var(--color-on-surface);
+    font-family: var(--font-family-mono);
+    font-size: 1.125rem;
+    margin-top: var(--spacing-1);
+}
+
+.backup-diff-row {
+    align-items: center;
+    display: grid;
+    font-size: 0.75rem;
+    gap: var(--spacing-2);
+    grid-template-columns: minmax(6rem, 1fr) minmax(2.5rem, 13%) repeat(2, minmax(3.5rem, 13%));
+    overflow-wrap: anywhere;
+    padding: var(--spacing-2) var(--spacing-4);
+}
+
+@media (width < 560px) {
+    .backup-diff-summary,
+    .backup-diff-row {
+        padding-inline: var(--spacing-2);
+    }
+
+    .backup-diff-summary dt {
+        font-size: 0.75rem;
+    }
+}
+
 .backup-safety-actions {
     align-items: center;
     display: flex;
