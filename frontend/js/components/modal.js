@@ -1699,9 +1699,20 @@ function renderDeletionImpact({ impact, error }) {
     `;
 }
 
-function renderHistoryDeletionForm(modal, { form, question, target, description, submit, pending = 'Deleting...' }) {
-    const disabled = !modal.impact?.token || modal.submitting;
+function renderDeletionActions(modal, submit, unavailable = false) {
+    const disabled = !modal.impact?.token || modal.submitting || unavailable;
+    return `
+      <div class="flex flex-wrap items-center justify-between gap-3 pt-2">
+        <button class="standard-button" data-action="close-modal" type="button" autofocus>Cancel</button>
+        <button class="delete-button" type="submit" ${disabled ? 'disabled' : ''}>
+          <span class="material-symbols-outlined text-sm" aria-hidden="true">delete</span>
+          ${modal.submitting ? 'Deleting...' : submit}
+        </button>
+      </div>
+    `;
+}
 
+function renderHistoryDeletionForm(modal, { form, question, target, description, submit }) {
     return `
       <form class="space-y-5" data-form="${form}">
         <div class="space-y-3">
@@ -1712,13 +1723,7 @@ function renderHistoryDeletionForm(modal, { form, question, target, description,
         </div>
         ${renderDeletionImpact(modal)}
         ${renderError(modal.error)}
-        <div class="flex flex-wrap items-center justify-between gap-3 pt-2">
-          <button class="standard-button" data-action="close-modal" type="button" autofocus>Cancel</button>
-          <button class="delete-button" type="submit" ${disabled ? 'disabled' : ''}>
-            <span class="material-symbols-outlined text-sm" aria-hidden="true">delete</span>
-            ${modal.submitting ? pending : submit}
-          </button>
-        </div>
+        ${renderDeletionActions(modal, submit)}
       </form>
     `;
 }
@@ -1745,16 +1750,35 @@ function renderDeleteQueryHistoryForm(modal) {
     });
 }
 
-function renderClearQueryHistoryForm(modal) {
-    if (modal.kind !== 'clear-query-history') return '';
-    return renderHistoryDeletionForm(modal, {
-        form: 'clear-query-history-confirm',
-        question: 'Clear recent query history for',
-        target: modal.databaseLabel ?? 'the active database',
-        description: 'This permanently deletes all non-saved query-history entries and their recorded runs. Saved queries and their linked data are kept, including their charts.',
-        submit: 'Clear Recent',
-        pending: 'Clearing...',
-    });
+function renderClearQueryHistoryModal(modal) {
+    const { queryCount, runCount, chartCount } = modal.impact ?? {};
+    const hasQueries = queryCount > 0;
+    const queries = queryCount === 1 ? '1 unsaved query' : `${formatNumber(queryCount)} unsaved queries`;
+    const runs = runCount === 1 ? '1 recorded run' : `${formatNumber(runCount)} recorded runs`;
+    const submit = hasQueries ? `Delete ${queries}` : 'Delete unsaved queries';
+    let title = 'Delete all unsaved queries?';
+    if (queryCount === 0) title = 'No unsaved queries';
+    if (hasQueries) title = queryCount === 1 ? `${submit}?` : `Delete all ${queries}?`;
+
+    return {
+        title,
+        descriptionId: 'unsaved-history-impact',
+        body: `
+          <form class="space-y-4 text-sm" data-form="clear-query-history-confirm">
+            <div class="space-y-2 leading-6" id="unsaved-history-impact" role="status">
+              <p class="break-words font-mono font-semibold">${escapeHtml(modal.databaseLabel ?? 'Active database')}</p>
+              ${!modal.impact && !modal.error ? '<p>Checking query history…</p>' : ''}
+              ${hasQueries ? `
+                ${modal.filtered ? '<p>Search and tab filters do not limit this deletion.</p>' : ''}
+                <p>${runCount ? `This also deletes <strong>${runs}</strong>.` : 'No runs were recorded.'} You can’t undo this.</p>
+                ${chartCount ? renderDeletionImpact(modal) : ''}
+              ` : ''}
+              ${modal.impact ? '<p class="text-on-surface-variant">Saved queries, their runs and charts will stay.</p>' : ''}
+            </div>
+            ${modal.error ? `<p role="alert" class="text-error">${escapeHtml(modal.error.message)}</p>` : ''}
+            ${renderDeletionActions(modal, submit, !hasQueries)}
+          </form>`,
+    };
 }
 
 function renderDiscardTableDraftModal(modal) {
@@ -2243,11 +2267,7 @@ export function renderModal(state) {
             title: 'Delete Query',
             body: renderDeleteQueryHistoryForm(modal),
         },
-        'clear-query-history': {
-            eyebrow: 'History // Confirm permanent deletion',
-            title: 'Clear Recent',
-            body: renderClearQueryHistoryForm(modal),
-        },
+        'clear-query-history': modal.kind === 'clear-query-history' ? renderClearQueryHistoryModal(modal) : null,
         'discard-table-draft': {
             eyebrow: 'Table Designer // Unsaved changes',
             title: modal.replacementName ? 'Replace Draft?' : 'Discard Draft?',

@@ -2528,7 +2528,78 @@ test("only truncated charts warn on the card and in downloaded and published PNG
   assert.equal(await page.evaluate(hasWarningFooter, path), true);
 });
 
-test("chart and history deletion previews show chart counts before clearing recent queries", async t => {
+test("deleting unsaved queries counts all runs across search results and only affects the active database", async t => {
+  const { page, url, sample, other, services } = await createBrowserSession(t, { withSecondConnection: true });
+  const store = services.appStateStore;
+  const record = (rawSql, databaseKey = sample.id) => store.recordQueryExecution({ databaseKey, rawSql, status: "success" });
+  const visible = record("SELECT title AS needle FROM notes");
+  record("SELECT title AS needle FROM notes");
+  const hidden = record("SELECT COUNT(*) FROM notes");
+  const saved = record("SELECT * FROM notes");
+  store.saveQueryHistoryItem(saved, "All notes", sample.id);
+  const elsewhere = record("SELECT COUNT(*) FROM notes", other.id);
+  const runs = () => store.db.prepare("SELECT history_id FROM query_runs ORDER BY id").pluck().all();
+  const deletes = [];
+  page.on("request", r => {
+    if (r.method() === "DELETE") deletes.push(new URL(r.url()).pathname);
+  });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(url + "/#/editor");
+  await page.locator(showHistory).click();
+  const hit = id => page.locator(`.query-history-item-hit[data-history-id="${id}"]`);
+  await hit(hidden).waitFor();
+  const search = page.locator('[data-bind="query-history-search"]');
+  await search.fill("needle");
+  await hit(hidden).waitFor({ state: "detached" });
+  await hit(visible).waitFor();
+  assert.equal(await page.locator(".query-history-item-hit").count(), 1);
+
+  const menu = page.locator('summary[aria-label="Query history actions"]');
+  const dialog = page.getByRole("dialog");
+  const submit = dialog.locator('button[type="submit"]');
+  async function openConfirmation() {
+    await menu.click();
+    const action = page.getByRole("menuitem", { name: /Delete all unsaved queries/ });
+    const bounds = await action.boundingBox();
+    assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= page.viewportSize().width);
+    await action.click();
+    await dialog.getByRole("heading", { name: /Delete all 2 unsaved queries\?/i }).waitFor();
+    await dialog.locator('form [data-action="close-modal"]:focus').waitFor();
+    assert.match(await dialog.innerText(), /3 recorded runs/i);
+    assert.match(await dialog.innerText(), /Search and tab filters/i);
+    assert.doesNotMatch(await dialog.innerText(), /0 charts/i);
+    assert.ok(await dialog.locator(".app-modal-body").evaluate(node => node.scrollWidth <= node.clientWidth));
+  }
+  await openConfirmation();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  assert.ok(await menu.evaluate(node => node.matches(":focus")));
+  assert.equal(await search.inputValue(), "needle");
+  assert.deepEqual(deletes, []);
+  assert.deepEqual(runs(), [visible, visible, hidden, saved, elsewhere]);
+
+  await page.setViewportSize({ width: 420, height: 844 });
+  await openConfirmation();
+  const [response] = await Promise.all([
+    page.waitForResponse(r => r.request().method() === "DELETE" && r.url().endsWith("/api/sql/history")),
+    submit.click(),
+  ]);
+  assert.equal((await response.json()).data.deletedCount, 2);
+  await dialog.waitFor({ state: "detached" });
+  assert.deepEqual(runs(), [saved, elsewhere]);
+  assert.equal(store.getQueryHistoryItemById(saved, sample.id).title, "All notes");
+  assert.equal(store.getQueryHistoryItemById(elsewhere, other.id).id, elsewhere);
+
+  await menu.click();
+  await page.locator('[data-action="open-clear-query-history-modal"]').click();
+  await dialog.getByText(/No unsaved queries/i).first().waitFor();
+  assert.ok(await submit.isDisabled());
+  await page.keyboard.press("Escape");
+  assert.deepEqual(deletes, ["/api/sql/history"]);
+});
+
+test("chart and history deletion previews show chart counts before deleting unsaved queries", async t => {
   const session = await openEditor(t);
   const { page, sample, services } = session;
   const { appStateStore, chartImageService } = services;
@@ -2572,14 +2643,15 @@ test("chart and history deletion previews show chart counts before clearing rece
   await page.locator('[data-action="clear-query-history-selection"]').click();
 
   const summary = 'summary[aria-label="Query history actions"]';
-  async function openClearRecent() {
+  async function openDeleteUnsaved() {
     await page.locator(summary).click();
     await page.locator('[data-action="open-clear-query-history-modal"]').click();
     return checkImpact("clear-query-history-confirm", 2);
   }
-  await cancel(await openClearRecent());
+  await cancel(await openDeleteUnsaved());
   await page.locator(`${summary}:focus`).waitFor();
-  const clear = await openClearRecent();
+  const clear = await openDeleteUnsaved();
+  assert.match(await page.getByRole("dialog").innerText(), /Delete 1 unsaved query\?/i);
   const [response] = await Promise.all([
     page.waitForResponse(r => r.request().method() === "DELETE" && r.url().endsWith("/api/sql/history")),
     clear.locator('button[type="submit"]').click(),

@@ -511,6 +511,7 @@
 }
 
 [data-modal-kind$="-data-sheet-column"] #app-modal-title,
+[data-modal-kind="clear-query-history"] #app-modal-title,
 [data-modal-kind="query-export"] #app-modal-title,
 [data-modal-kind="data-export"] #app-modal-title,
 [data-modal-kind="generate-data"] #app-modal-title {
@@ -519,6 +520,14 @@
     line-height: 1.2;
     margin-top: var(--spacing-1);
     text-transform: none;
+}
+
+[data-modal-kind="clear-query-history"] #app-modal-title {
+    text-wrap: balance;
+}
+
+[data-form="clear-query-history-confirm"] .standard-button:focus {
+    box-shadow: var(--focus-ring);
 }
 
 [data-modal-kind$="-data-sheet-column"] {
@@ -622,6 +631,7 @@
 }
 
 [data-form="delete-data-sheet-column"] :is(.standard-button, .delete-button),
+[data-form="clear-query-history-confirm"] :is(.standard-button, .delete-button),
 [data-form="rename-data-sheet-column"] :is(.standard-button, .signature-button),
 [data-export-modal] :is(.standard-button, .signature-button),
 .generate-data-modal-form :is(.standard-button, .signature-button) {
@@ -837,6 +847,7 @@
     }
 
     [data-modal-kind$="-data-sheet-column"] > div,
+    [data-modal-kind="clear-query-history"] > div,
     [data-modal-kind="query-export"] > div,
     [data-modal-kind="data-export"] > div,
     [data-modal-kind="generate-data"] > div {
@@ -2362,7 +2373,32 @@
 }
 
 .query-history-actions-menu .dropdown-button__panel {
-    min-width: 11rem;
+    min-width: 15rem;
+}
+
+.query-history-actions-menu .dropdown-button__item {
+    font-size: 13px;
+}
+
+@media (width < 560px) {
+    /* The actions can wrap to the left of the history panel on small screens. */
+    .query-history-panel__header > :first-child {
+        position: relative;
+    }
+
+    .query-history-actions-menu {
+        position: static;
+    }
+
+    .query-history-actions-menu .dropdown-button__panel {
+        left: 0;
+    }
+}
+
+@media (width < 440px) {
+    [data-form="clear-query-history-confirm"] button {
+        width: 100%;
+    }
 }
 
 .query-history-tabs {

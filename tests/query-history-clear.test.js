@@ -23,7 +23,7 @@ function createStore(t) {
   return store;
 }
 
-test("Clear Recent is available from the query-history overflow menu", async () => {
+test("the query-history menu names all unsaved queries regardless of the visible tab", async () => {
   const moduleUrl = pathToFileURL(
     path.resolve(__dirname, "../frontend/js/components/queryHistoryPanel.js")
   ).href;
@@ -47,13 +47,13 @@ test("Clear Recent is available from the query-history overflow menu", async () 
   assert.match(recentMarkup, /data-action="open-clear-query-history-modal"/);
   assert.match(recentMarkup, /data-dropdown-button/);
   assert.match(recentMarkup, />more_horiz<\/span>/);
-  assert.match(recentMarkup, /Clear Recent/);
+  assert.match(recentMarkup, /Delete all unsaved queries…/);
   assert.doesNotMatch(recentMarkup, /aria-disabled="true"/);
   assert.match(savedMarkup, /open-clear-query-history-modal/);
   assert.match(savedOnlyRecentMarkup, /open-clear-query-history-modal/);
 });
 
-test("Clear Recent confirmation explains the permanent database deletion", async () => {
+test("bulk deletion confirms the database, affected queries and runs, and what stays", async () => {
   const moduleUrl = pathToFileURL(
     path.resolve(__dirname, "../frontend/js/components/modal.js")
   ).href;
@@ -62,6 +62,7 @@ test("Clear Recent confirmation explains the permanent database deletion", async
     modal: {
       kind: "clear-query-history",
       databaseLabel: "Games",
+      impact: { queryCount: 2, runCount: 3, chartCount: 0, token: "review" },
       error: null,
       submitting: false,
     },
@@ -72,8 +73,12 @@ test("Clear Recent confirmation explains the permanent database deletion", async
   });
 
   assert.match(html, /data-form="clear-query-history-confirm"/);
-  assert.match(html, /permanently deletes all non-saved query-history entries/);
-  assert.match(html, /Saved queries and their linked data are kept/);
+  assert.match(html, /Delete all 2 unsaved queries\?/);
+  assert.match(html, /Games/);
+  assert.match(html, /3 recorded runs/);
+  assert.match(html, /Saved queries, their runs and charts will stay\./);
+  assert.match(html, /Delete 2 unsaved queries/);
+  assert.doesNotMatch(html, /0 charts|Clear Recent/i);
 });
 
 test("clearing recent history deletes only non-saved rows for the selected database", (t) => {
@@ -120,7 +125,7 @@ test("clearing recent history deletes only non-saved rows for the selected datab
   assert.equal(store.getQueryHistoryItemById(otherDatabase.id, "db-two").title, "Customers");
 });
 
-test("Clear Recent action and confirmation are wired through the app", () => {
+test("the unsaved history action and confirmation are wired through the app", () => {
   const source = fs.readFileSync(path.resolve(__dirname, "../frontend/js/app.js"), "utf8");
 
   assert.match(source, /case 'open-clear-query-history-modal':[\s\S]{0,100}?openClearQueryHistoryModal\(\);/);
@@ -143,14 +148,7 @@ async function openHistory(t, request) {
   return store;
 }
 
-test("Clear Recent rechecks affected charts on the server and requires another confirmation after changes", async t => {
-  const db = createStore(t);
-  const recent = db.recordQueryExecution({ databaseKey: "one", rawSql: "SELECT a, b FROM reports", status: "success" });
-  const saved = db.createStoredQuery({ databaseKey: "one", rawSql: "SELECT a, b FROM notes", title: "Notes" }).query;
-  const [chart, kept] = [recent, saved.id].map(queryHistoryId => db.createQueryHistoryChart({
-    databaseKey: "one", queryHistoryId, name: "Totals", chartType: "bar", config: { x_column: "a", y_column: "b" },
-  }));
-  const deletedImages = [];
+async function serveHistory(t, db, deletedImages = []) {
   const app = express();
   app.use("/api/sql", createSqlRouter({
     appStateStore: db,
@@ -160,6 +158,18 @@ test("Clear Recent rechecks affected charts on the server and requires another c
   app.use(errorMiddleware);
   const { server, url } = await listen(app, 0);
   t.after(() => new Promise(resolve => server.close(resolve)));
+  return url;
+}
+
+test("deletion requires another confirmation when affected charts change without multiplying run counts", async t => {
+  const db = createStore(t);
+  const recent = db.recordQueryExecution({ databaseKey: "one", rawSql: "SELECT a, b FROM reports", status: "success" });
+  const saved = db.createStoredQuery({ databaseKey: "one", rawSql: "SELECT a, b FROM notes", title: "Notes" }).query;
+  const [chart, kept] = [recent, saved.id].map(queryHistoryId => db.createQueryHistoryChart({
+    databaseKey: "one", queryHistoryId, name: "Totals", chartType: "bar", config: { x_column: "a", y_column: "b" },
+  }));
+  const deletedImages = [];
+  const url = await serveHistory(t, db, deletedImages);
   const send = globalThis.fetch;
   const store = await openHistory(t, (path, options) => send(url + path, options));
   await store.openClearQueryHistoryModal();
@@ -177,6 +187,8 @@ test("Clear Recent rechecks affected charts on the server and requires another c
   const { modal } = store.getState();
   assert.equal(modal.error.code, "CHART_IMPACT_CHANGED");
   assert.equal(modal.impact.chartCount, 2);
+  assert.equal(modal.impact.queryCount, 1);
+  assert.equal(modal.impact.runCount, 1);
   assert.notEqual(modal.impact.token, initial.token);
   assert.deepEqual(deletedImages, []);
   assert.equal(db.getQueryHistoryItemById(recent, "one").id, recent);
@@ -189,11 +201,74 @@ test("Clear Recent rechecks affected charts on the server and requires another c
   assert.deepEqual(db.getQueryHistoryChartsForDatabase("one").map(item => item.id), [kept.id]);
 });
 
+test("history preview counts actual runs and rejects a new run or a different query with identical counts", async t => {
+  const db = createStore(t);
+  const endpoint = (await serveHistory(t, db)) + "/api/sql/history";
+  const record = (rawSql, databaseKey = "one") => db.recordQueryExecution({ databaseKey, rawSql, status: "success" });
+  const first = record("SELECT 1");
+  const second = record("SELECT 2");
+  const other = record("SELECT 3", "two");
+  db.toggleSaved(second, true, "one");
+  db.db.prepare("UPDATE query_history SET use_count = 99 WHERE id = ?").run(first);
+  const preview = async (queries, runs) => {
+    const response = await fetch(endpoint + "/deletion-impact");
+    const { data } = await response.json();
+    assert.equal(data.queryCount, queries);
+    assert.equal(data.runCount, runs);
+    assert.equal(data.chartCount, 0);
+    assert.equal(response.headers.get("etag"), `"${data.token}"`);
+    return response.headers.get("etag");
+  };
+  const rejectStale = async etag => {
+    const response = await fetch(endpoint, { method: "DELETE", headers: { "If-Match": etag } });
+    assert.equal(response.status, 412);
+    assert.equal((await response.json()).error.code, "CHART_IMPACT_CHANGED");
+  };
+  const beforeSwap = await preview(1, 1);
+  db.toggleSaved(first, true, "one");
+  db.toggleSaved(second, false, "one");
+  await rejectStale(beforeSwap);
+  const beforeRun = await preview(1, 1);
+  db.recordQueryExecution({ databaseKey: "one", rawSql: "SELECT 2", status: "error" });
+  await rejectStale(beforeRun);
+  const beforeNewQuery = await preview(1, 2);
+  const neverRun = db.createStoredQuery({ databaseKey: "one", rawSql: "SELECT 4", title: "Draft" }).query;
+  db.toggleSaved(neverRun.id, false, "one");
+  await rejectStale(beforeNewQuery);
+  await preview(2, 2);
+
+  // Legacy clients can still delete without the optional If-Match header.
+  const removed = await fetch(endpoint, { method: "DELETE" });
+  assert.equal((await removed.json()).data.deletedCount, 2);
+  assert.throws(() => db.getQueryHistoryItemById(second, "one"), /not found/i);
+  assert.throws(() => db.getQueryHistoryItemById(neverRun.id, "one"), /not found/i);
+  assert.equal(db.getQueryRunsByHistoryId(first, 8, "one").length, 1);
+  assert.equal(db.getQueryRunsByHistoryId(other, 8, "two").length, 1);
+});
+
+test("empty or incomplete history previews cannot authorize a deletion", async t => {
+  const methods = [];
+  const store = await openHistory(t, (url, options) => {
+    methods.push(options.method);
+    return Response.json({
+      success: true, metadata: { databaseKey: "one" },
+      data: { chartCount: 0, token: "review", ...(methods.length === 1 ? { queryCount: 0, runCount: 0 } : {}) },
+    });
+  });
+  await store.openClearQueryHistoryModal();
+  assert.equal(store.getState().modal.impact.queryCount, 0);
+  assert.equal(await store.submitClearQueryHistoryConfirmation(), false);
+  await store.openClearQueryHistoryModal();
+  assert.equal(store.getState().modal.error.code, "INVALID_RESPONSE");
+  assert.equal(await store.submitClearQueryHistoryConfirmation(), false);
+  assert.deepEqual(methods, ["GET", "GET"]);
+});
+
 test("pending, cancelled, failed and wrong-database checks never authorize a deletion", async t => {
   const pending = Promise.withResolvers();
   const methods = [];
   const preview = databaseKey => Response.json({
-    success: true, metadata: { databaseKey }, data: { chartCount: 0, token: "review" },
+    success: true, metadata: { databaseKey }, data: { queryCount: 1, runCount: 1, chartCount: 0, token: "review" },
   });
   const store = await openHistory(t, (url, options) => {
     methods.push(options.method);

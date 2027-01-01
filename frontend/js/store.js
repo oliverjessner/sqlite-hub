@@ -3896,13 +3896,14 @@ export function openDeleteQueryHistoryModal(historyId) {
 
 export function openClearQueryHistoryModal() {
     if (!state.connections.active?.id) {
-        pushToast('Select a database before clearing query history.', 'alert');
+        pushToast('Select a database before deleting unsaved queries.', 'alert');
         return;
     }
 
     return openChartDeletionModal({
         kind: 'clear-query-history',
         databaseLabel: state.connections.active.label || state.connections.active.name || state.connections.active.id,
+        filtered: Boolean(state.editor.historySearchInput.trim() || state.editor.historySearch || state.editor.historyTab !== 'recent'),
     });
 }
 
@@ -7165,6 +7166,7 @@ export async function toggleQueryChartTableVisibility(chartId) {
 async function submitChartDeletion(kind) {
     const modal = state.modal;
     if (modal?.kind !== kind || modal.submitting || !modal.impact?.token) return false;
+    if (kind === 'clear-query-history' && !(modal.impact.queryCount > 0)) return false;
     if (state.connections.active?.id !== modal.databaseKey) {
         modal.impact = null;
         withModalError(new Error('The active database changed. Reload the page before deleting.'));

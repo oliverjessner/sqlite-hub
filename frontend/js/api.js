@@ -408,17 +408,17 @@ export function getQueryHistory(options = {}) {
   return request(`/api/sql/history${query ? `?${query}` : ""}`);
 }
 
-function deletionTarget(path) {
+function deletionTarget(path, counts = ["chartCount"]) {
   return {
     preview: () => request(`${path}/deletion-impact`, {
-      validateData: data => Number.isSafeInteger(data?.chartCount) && data.chartCount >= 0 &&
+      validateData: data => counts.every(key => Number.isSafeInteger(data?.[key]) && data[key] >= 0) &&
         typeof data.token === "string" && data.token.length > 0,
     }),
     remove: token => request(path, { method: "DELETE", headers: { "If-Match": `"${token}"` } }),
   };
 }
 
-export const recentHistoryDeletion = deletionTarget("/api/sql/history");
+export const recentHistoryDeletion = deletionTarget("/api/sql/history", ["queryCount", "runCount", "chartCount"]);
 
 export function getQueryHistoryItem(historyId) {
   return request(`/api/sql/history/${encodeURIComponent(historyId)}`);

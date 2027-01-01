@@ -96,7 +96,7 @@ export function renderQueryHistoryPanel({
             ${loading ? 'disabled aria-disabled="true"' : ''}
           >
             <span class="material-symbols-outlined">delete_sweep</span>
-            <span>Clear Recent</span>
+            <span>Delete all unsaved queries…</span>
           </button>
         </div>
       </details>
