@@ -64,7 +64,7 @@ export function renderTableDesignerReferenceColumnOptions(
   const referenceColumns = getReferencedColumns(draft, catalogTables, referencesTable);
 
   return [
-    '<option value="">No FK column</option>',
+    '<option value="">Column…</option>',
     referenceColumns
       .map((name) =>
         [
@@ -135,114 +135,78 @@ function renderColumnCheckAction(column, draft) {
   `;
 }
 
-function renderColumnRow(column, draft, catalogTables) {
-  const typeOptions = draft.supportedTypes
-    .map((type) =>
-      [
-        '<option value="',
-        escapeHtml(type),
-        '" ',
-        type === column.type ? "selected" : "",
-        ">",
-        escapeHtml(type),
-        "</option>",
-      ].join("")
-    )
-    .join("");
-  const referenceTableOptions = catalogTables
-    .map((table) =>
-      [
-        '<option value="',
-        escapeHtml(table.name),
-        '" ',
-        table.name === column.referencesTable ? "selected" : "",
-        ">",
-        escapeHtml(table.name),
-        "</option>",
-      ].join("")
-    )
-    .join("");
-  const referenceColumnOptions = renderTableDesignerReferenceColumnOptions(
-    draft,
-    catalogTables,
-    column.referencesTable,
-    column.referencesColumn
-  );
+const columnFlags = [
+  { field: "notNull", label: "Not null" },
+  { field: "unique", label: "Unique" },
+  { field: "primaryKey", label: "PK" },
+];
 
+function renderColumnRow(column, draft, catalogTables, index) {
   const columnId = escapeHtml(column.id);
+  const context = `designer-column-${index}`;
+  const hasReference = Boolean(column.referencesTable);
+  const tableOptions = catalogTables.map(table =>
+    `<option value="${escapeHtml(table.name)}"${table.name === column.referencesTable ? " selected" : ""}>${escapeHtml(table.name)}</option>`
+  ).join("");
+  const typeOptions = draft.supportedTypes.map(type =>
+    `<option value="${escapeHtml(type)}"${type === column.type ? " selected" : ""}>${escapeHtml(type)}</option>`
+  ).join("");
 
-  return [
-    '<div class="table-designer-grid__row">',
-    '<input class="table-designer-field" data-bind="table-designer-column-field" data-column-id="',
-    columnId,
-    '" data-field="name" placeholder="column_name" spellcheck="false" type="text" value="',
-    escapeHtml(column.name),
-    '" />',
-    '<select class="table-designer-field" data-bind="table-designer-column-field" data-column-id="',
-    columnId,
-    '" data-field="type">',
-    typeOptions,
-    "</select>",
-    '<label class="standard-checkbox table-designer-check table-designer-checkbox-override">',
-    '<input data-bind="table-designer-column-flag" data-column-id="',
-    columnId,
-    '" data-field="notNull" type="checkbox" ',
-    column.notNull ? "checked" : "",
-    ' /><span>Not null</span></label>',
-    '<label class="standard-checkbox table-designer-check table-designer-checkbox-override">',
-    '<input data-bind="table-designer-column-flag" data-column-id="',
-    columnId,
-    '" data-field="unique" type="checkbox" ',
-    column.unique ? "checked" : "",
-    ' /><span>Unique</span></label>',
-    '<label class="standard-checkbox table-designer-check table-designer-checkbox-override">',
-    '<input data-bind="table-designer-column-flag" data-column-id="',
-    columnId,
-    '" data-field="primaryKey" type="checkbox" ',
-    column.primaryKey ? "checked" : "",
-    ' /><span>PK</span></label>',
-    '<input class="table-designer-field" data-bind="table-designer-column-field" data-column-id="',
-    columnId,
-    '" data-field="defaultValue" placeholder="SQL default" spellcheck="false" type="text" value="',
-    escapeHtml(column.defaultValue),
-    '" />',
-    '<select class="table-designer-field" data-bind="table-designer-column-field" data-column-id="',
-    columnId,
-    '" data-field="referencesTable"><option value="">No FK table</option>',
-    referenceTableOptions,
-    "</select>",
-    '<select class="table-designer-field" data-bind="table-designer-column-field" data-column-id="',
-    columnId,
-    '" data-field="referencesColumn">',
-    referenceColumnOptions,
-    "</select>",
-    '<div class="table-designer-row-actions">',
-    renderColumnCheckAction(column, draft),
-    '<button class="delete-button" data-action="remove-table-designer-column" data-column-id="',
-    columnId,
-    '" type="button"><span class="material-symbols-outlined text-base">delete</span><span>Remove</span></button>',
-    "</div>",
-    "</div>",
-  ].join("");
+  return `
+    <div class="table-designer-grid__row">
+      <span hidden id="${context}" data-column-context="column ${index + 1}">for ${escapeHtml(column.name || `column ${index + 1}`)}</span>
+      <input class="table-designer-field" data-bind="table-designer-column-field" data-column-id="${columnId}"
+        data-field="name" aria-label="Column name ${index + 1}" placeholder="column_name" spellcheck="false"
+        type="text" value="${escapeHtml(column.name)}" />
+      <select class="table-designer-field" data-bind="table-designer-column-field" data-column-id="${columnId}"
+        data-field="type" aria-labelledby="designer-type ${context}">${typeOptions}</select>
+      ${columnFlags.map(({ field }) => `
+        <label class="standard-checkbox table-designer-check">
+          <input data-bind="table-designer-column-flag" data-column-id="${columnId}" data-field="${field}"
+            aria-labelledby="designer-${field} ${context}" type="checkbox" ${column[field] ? "checked" : ""} />
+        </label>
+      `).join("")}
+      <input class="table-designer-field" data-bind="table-designer-column-field" data-column-id="${columnId}"
+        data-field="defaultValue" aria-labelledby="designer-default ${context}" placeholder="SQL default"
+        spellcheck="false" type="text" value="${escapeHtml(column.defaultValue)}" />
+      <div class="table-designer-reference">
+        <select class="table-designer-field" data-bind="table-designer-column-field" data-column-id="${columnId}"
+          data-field="referencesTable" aria-labelledby="designer-ref-table ${context}">
+          <option value="" aria-label="No reference">—</option>${tableOptions}
+        </select>
+        <select class="table-designer-field" data-bind="table-designer-column-field" data-column-id="${columnId}"
+          data-field="referencesColumn" aria-labelledby="designer-ref-column ${context}" ${hasReference ? "" : "hidden"}>
+          ${renderTableDesignerReferenceColumnOptions(draft, catalogTables, column.referencesTable, column.referencesColumn)}
+        </select>
+      </div>
+      <div class="table-designer-row-actions">
+        ${renderColumnCheckAction(column, draft)}
+        <button class="delete-button" data-action="remove-table-designer-column" data-column-id="${columnId}"
+          type="button" aria-labelledby="designer-remove ${context}" title="Remove column">
+          <span class="material-symbols-outlined text-base" aria-hidden="true">delete</span>
+        </button>
+      </div>
+    </div>
+  `;
 }
 
 function renderColumnGrid(draft, catalogTables) {
-  const visibleColumns = draft.columns.filter((column) => !column.deleted);
+  const visibleColumns = draft.columns.filter(column => !column.deleted);
 
   return `
     <div class="table-designer-grid custom-scrollbar">
       <div class="table-designer-grid__header">
-        <div>Name</div>
-        <div>Type</div>
-        <div>Not Null</div>
-        <div>Unique</div>
-        <div>Primary Key</div>
-        <div>Default</div>
-        <div>FK Table</div>
-        <div>FK Column</div>
+        <div>Column</div>
+        <div id="designer-type">Type</div>
+        ${columnFlags.map(({ field, label }) => `<div class="table-designer-grid__flag" id="designer-${field}">${label}</div>`).join("")}
+        <div id="designer-default">Default</div>
+        <div>References</div>
         <div>Actions</div>
+        <span hidden id="designer-ref-table">Reference table</span>
+        <span hidden id="designer-ref-column">Reference column</span>
+        <span hidden id="designer-remove">Remove column</span>
       </div>
-      ${visibleColumns.map((column) => renderColumnRow(column, draft, catalogTables)).join("")}
+      ${visibleColumns.map((column, index) => renderColumnRow(column, draft, catalogTables, index)).join("")}
     </div>
   `;
 }
@@ -356,7 +320,7 @@ export function renderTableDesignerFeedback(draft, saveError) {
 }
 
 function getSaveLabel(draft, saving) {
-  if (draft.mode !== "create") return saving ? "Saving..." : "Save Changes";
+  if (draft.mode !== "create") return saving ? "Saving..." : "Save changes";
   if (!getDraftImportRows(draft).length || (isDuplicate(draft) && !draft.fillImportedRows)) {
     return saving ? "Creating..." : "Create Table";
   }
@@ -404,6 +368,7 @@ export function renderTableDesignerEditor(state) {
           <div class="table-designer-main__title-row">
             <input
               class="table-designer-main__name"
+              aria-label="Table name"
               data-bind="table-designer-field"
               data-field="tableName"
               placeholder="table_name"
@@ -424,25 +389,35 @@ export function renderTableDesignerEditor(state) {
               data-action="add-table-designer-column"
               type="button"
             >
-              + Add Column
+              + Add column
             </button>
             <button
               class="standard-button"
               data-action="refresh-view"
               type="button"
             >
-              Reload Schema
-            </button>
-            <button
-              class="standard-button"
-              data-action="save-table-designer"
-              data-table-designer-save-button
-              ${draft.canSave && !state.tableDesigner.saving ? "" : "disabled"}
-              type="button"
-            >
-              ${escapeHtml(saveLabel)}
+              Reload schema
             </button>
             ${renderFillToggle(draft)}
+            <div class="table-designer-main__draft-actions">
+              <button
+                class="standard-button"
+                data-action="discard-table-draft"
+                ${state.tableDesigner.hasDraft && !state.tableDesigner.saving ? "" : "disabled"}
+                type="button"
+              >
+                Discard draft
+              </button>
+              <button
+                class="signature-button"
+                data-action="save-table-designer"
+                data-table-designer-save-button
+                ${draft.canSave && !state.tableDesigner.saving ? "" : "disabled"}
+                type="button"
+              >
+                ${escapeHtml(saveLabel)}
+              </button>
+            </div>
           </div>
         </div>
         ${renderColumnGrid(draft, catalogTables)}

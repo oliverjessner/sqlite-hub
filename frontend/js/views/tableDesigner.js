@@ -74,14 +74,6 @@ function renderWorkspaceToolbar(state) {
           <span class="material-symbols-outlined">${tablesVisible ? "visibility_off" : "visibility"}</span>
           ${tablesVisible ? "Hide Tables" : "Show Tables"}
         </button>
-        <button
-          class="standard-button"
-          data-action="discard-table-draft"
-          ${state.tableDesigner.hasDraft && !state.tableDesigner.saving ? "" : "disabled"}
-          type="button"
-        >
-          Discard Draft
-        </button>
       </div>
       <div class="table-designer-workspace__toolbar-right">
         ${renderWorkspaceOpenDropdown({
@@ -142,13 +134,8 @@ export function renderTableDesignerView(state) {
           <div class="table-designer-workspace__top">
             ${renderTableDesignerEditor(state)}
           </div>
-          <div class="table-designer-workspace__bottom${
-            state.tableDesigner.sqlPreviewVisible ? "" : " is-collapsed"
-          }">
-            ${renderTableDesignerSqlPreview(
-              state.tableDesigner.draft,
-              state.tableDesigner.sqlPreviewVisible
-            )}
+          <div class="table-designer-workspace__bottom">
+            ${renderTableDesignerSqlPreview(state.tableDesigner)}
           </div>
         </div>
       </section>

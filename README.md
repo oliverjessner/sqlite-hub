@@ -252,7 +252,9 @@ In SQL Editor, open **Export** and choose **Duplicate as table** for the display
 
 Compare the source and target row counts before saving. Turn off **Fill** to create an empty table. If a displayed BLOB is incomplete, choose **Run full query** for a fresh read of the full value. The original data stays untouched. Saving a draft is subject to the 10 MiB JSON request limit.
 
-CSV, TSV, and JSON file imports use separate type inference and can also fill a new table. Every change produces a copyable live SQL preview that can be hidden or shown before the schema operation is applied.
+CSV, TSV, and JSON file imports use separate type inference and can also fill a new table.
+
+To add a foreign key, choose a table and then a column under **References**. **SQL preview** opens on the first change and closes when the draft is saved or discarded. If you open or close it yourself, SQLite Hub remembers your choice. Use **Copy SQL** to copy the preview.
 
 ### Settings
 

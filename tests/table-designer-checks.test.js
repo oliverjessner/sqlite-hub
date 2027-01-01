@@ -139,6 +139,42 @@ test("table designer SQL preview includes table-level check constraints", async 
   }
 });
 
+test("table designer previews blocked column edits until the original values are restored", async (t) => {
+  const { hydrateTableDesignerDraft, updateTableDesignerColumnField, updateTableDesignerDraftField } =
+    await loadTableDesignerUtilsModule();
+  const db = new Database(":memory:");
+  t.after(() => db.close());
+  db.exec("CREATE TABLE products (price REAL NOT NULL DEFAULT 0)");
+  const service = new TableDesignerService({
+    connectionManager: { assertWritable() {}, getActiveDatabase: () => db },
+  });
+  const initial = hydrateTableDesignerDraft(service.getTableDraft("products").draft);
+  const [price] = initial.columns;
+  assert.equal(initial.dirty, false);
+
+  for (const [field, value, warning] of [
+    ["name", "cost", /Column Rename Requires Rebuild/],
+    ["notNull", false, /NOT NULL Change Requires Rebuild/],
+    ["defaultValue", "1", /Default Value Change Requires Rebuild/],
+  ]) {
+    const edited = updateTableDesignerColumnField(initial, price.id, field, value);
+    assert.equal(edited.dirty, true);
+    assert.equal(edited.canSave, false);
+    assert.match(edited.sqlPreview, warning);
+    const undone = updateTableDesignerColumnField(edited, price.id, field, price[field]);
+    assert.equal(undone.dirty, false);
+    assert.equal(undone.sqlPreview, initial.sqlPreview);
+  }
+
+  const renamed = updateTableDesignerDraftField(initial, "tableName", "items");
+  const blocked = updateTableDesignerColumnField(renamed, price.id, "unique", true);
+  assert.equal(blocked.canSave, false);
+  assert.match(blocked.sqlPreview, /-- ALTER TABLE "products" RENAME TO "items";/);
+  const restored = updateTableDesignerColumnField(blocked, price.id, "unique", false);
+  assert.equal(restored.canSave, true);
+  assert.deepEqual(service.saveDraft({ draft: restored }).executedSql, [restored.sqlPreview]);
+});
+
 test("table designer service validates and saves check constraints with SQLite", () => {
   const db = new Database(":memory:");
   const service = new TableDesignerService({

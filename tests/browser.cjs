@@ -2396,6 +2396,77 @@ for (const source of ["displayed", "run"]) {
   });
 }
 
+test("Table Designer previews the exact foreign key addition saved to SQLite", async t => {
+  const { page, url, connectionManager } = await createBrowserSession(t);
+  const db = connectionManager.getActiveDatabase();
+  db.exec("CREATE TABLE categories (id INTEGER PRIMARY KEY)");
+  await page.goto(url + "/#/table-designer/notes");
+  const add = page.locator('[data-action="add-table-designer-column"]');
+  const preview = page.locator(".table-designer-preview__body");
+  const save = page.locator("[data-table-designer-save-button]");
+  await add.waitFor();
+  assert.equal(await preview.isVisible(), false);
+  await add.click();
+  const row = page.locator(".table-designer-grid__row").nth(2);
+  const name = row.locator('[data-bind="table-designer-column-field"][data-field="name"]');
+  await name.fill("category_id");
+  for (const label of ["Not null", "Unique", "PK"]) {
+    await row.getByRole("checkbox", { name: `${label} for category_id`, exact: true }).waitFor();
+  }
+  await row.locator('[data-field="type"]').selectOption("INTEGER");
+  const table = row.locator('[data-field="referencesTable"]');
+  const column = row.locator('[data-field="referencesColumn"]');
+  assert.ok(await table.isVisible());
+  assert.equal(await column.isVisible(), false);
+  await table.selectOption("categories");
+  await column.selectOption("id");
+  assert.match(await preview.innerText(), /REFERENCES "categories"\("id"\)/);
+  await table.selectOption("");
+  assert.equal(await column.isVisible(), false);
+  assert.doesNotMatch(await preview.innerText(), /REFERENCES/);
+  assert.ok(await save.isEnabled());
+  await table.selectOption("categories");
+  assert.equal(await column.inputValue(), "");
+  assert.ok(await save.isDisabled());
+  await column.selectOption("id");
+  const sql = await preview.innerText();
+  assert.equal(sql, 'ALTER TABLE "notes" ADD COLUMN "category_id" INTEGER REFERENCES "categories"("id");');
+  const [response] = await Promise.all([waitForSuccessfulPost(page, "/api/table-designer/save"), save.click()]);
+  assert.deepEqual((await response.json()).data.executedSql, [sql]);
+  const keys = db.prepare('SELECT "from", "table", "to" FROM pragma_foreign_key_list(?)').all("notes");
+  assert.deepEqual(keys, [{ from: "category_id", table: "categories", to: "id" }]);
+  await preview.waitFor({ state: "hidden" });
+});
+
+test("Table Designer shows blocked column edits and respects manual SQL preview visibility", async t => {
+  const { page, url } = await createBrowserSession(t);
+  await page.goto(url + "/#/table-designer/notes");
+  const title = page.locator('[data-bind="table-designer-column-field"][data-field="name"]').nth(1);
+  const preview = page.locator(".table-designer-preview__body");
+  const toggle = page.locator('[data-action="toggle-table-designer-sql-preview"]');
+  const unique = page.getByRole("checkbox", { name: "Unique for title", exact: true });
+  await unique.press("Space");
+  assert.ok(await unique.evaluate(input => input === document.activeElement));
+  assert.match(await preview.innerText(), /UNIQUE Change Requires Rebuild/);
+  await unique.press("Space");
+  await preview.waitFor({ state: "hidden" });
+  await title.fill("headline");
+  assert.match(await preview.innerText(), /Column Rename Requires Rebuild/);
+  assert.ok(await page.locator("[data-table-designer-save-button]").isDisabled());
+  await title.fill("title");
+  await preview.waitFor({ state: "hidden" });
+  await title.fill("headline");
+  await preview.waitFor();
+  await toggle.press("Enter");
+  await preview.waitFor({ state: "hidden" });
+  assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+  assert.ok(await toggle.evaluate(button => button === document.activeElement));
+  await title.fill("summary");
+  assert.equal(await preview.isVisible(), false);
+  await toggle.press("Enter");
+  assert.match(await preview.innerText(), /Renaming column title to summary/);
+});
+
 async function openImportedTableDraft(t, options) {
   const session = await openEditor(t, options);
   const { page, editor } = session;

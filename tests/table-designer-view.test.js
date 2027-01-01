@@ -62,6 +62,36 @@ test("table designer import dropdown exposes csv tsv and json formats", async ()
   assert.match(main, /accept="\.csv,text\/csv,\.tsv,text\/tab-separated-values,\.json,application\/json"/);
 });
 
+test("table designer labels column flags once and groups references and draft actions", async () => {
+  const { renderTableDesignerView } = await loadTableDesignerViewModule();
+  const { main } = renderTableDesignerView({
+    tableDesigner: {
+      selectedTableName: "products",
+      tables: [{ name: "categories", columns: ["id"] }],
+      draft: {
+        mode: "edit",
+        tableName: "products",
+        supportedTypes: ["INTEGER"],
+        columns: [
+          { id: "1", name: "a<b", type: "INTEGER" },
+          { id: "2", name: "category", type: "INTEGER", referencesTable: "categories", referencesColumn: "id" },
+        ],
+      },
+      sqlPreviewVisible: false,
+      hasDraft: false,
+    },
+  });
+  for (const label of ["Not null", "Unique", "PK", "References"]) {
+    assert.equal(main.split(`>${label}<`).length - 1, 1);
+  }
+  assert.match(main, /for a&lt;b/);
+  assert.match(main, /aria-labelledby="designer-notNull designer-column-0"/);
+  assert.match(main, /aria-labelledby="designer-primaryKey designer-column-1"/);
+  assert.equal(main.match(/data-field="referencesColumn"[^>]*hidden/g)?.length, 1);
+  assert.match(main, /class="table-designer-main__draft-actions">\s*<button[^>]*data-action="discard-table-draft"[^>]*>[^<]*<\/button>\s*<button[^>]*data-action="save-table-designer"/);
+  assert.match(main, /No pending changes/);
+});
+
 test("table designer imported draft shows source and create import action", async () => {
   const { renderTableDesignerView } = await loadTableDesignerViewModule();
   const { main } = renderTableDesignerView({

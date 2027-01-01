@@ -179,6 +179,8 @@ All app modals use the shared shell in `frontend/js/components/modal.js` through
 ## Table Designer drafts
 
 - Keep drafts in memory per database and table until the tab reloads or closes. Refresh the table catalog when opening Table Designer. Restoring a draft never runs DDL.
+- Label each checkbox with its column heading and current column name. Under **References**, show the column selector once a table is selected.
+- Expand **SQL preview** for pending changes. Only manual toggles set a persistent preference, which takes precedence over automatic expansion.
 - Ask before discarding a draft or replacing it with an import or duplicate. Focus **Keep Draft** and show how many imported rows would be lost, if any. **Discard Draft** leaves the database unchanged.
 
 ## Table duplicates

@@ -410,6 +410,15 @@ function syncTableDesignerReferenceColumnOptions(sourceNode, state) {
         ),
     );
     referenceColumnSelect.value = column.referencesColumn ?? '';
+    referenceColumnSelect.hidden = !column.referencesTable;
+    return true;
+}
+
+function syncTableDesignerSqlPreview(designer) {
+    const preview = shellRefs.view.querySelector('.table-designer-workspace__bottom');
+    if (!preview) return false;
+
+    replaceChildrenFromRenderedMarkup(preview, renderTableDesignerSqlPreview(designer));
     return true;
 }
 
@@ -422,6 +431,16 @@ function syncTableDesignerDraftUi(sourceNode) {
     }
 
     let synced = syncTableDesignerReferenceColumnOptions(sourceNode, state);
+
+    if (sourceNode.dataset.field === 'name') {
+        const row = sourceNode.closest('.table-designer-grid__row');
+        const context = row.querySelector('[data-column-context]');
+        context.textContent = `for ${sourceNode.value || context.dataset.columnContext}`;
+        const checks = row.querySelector('[data-action="open-table-designer-constraints"]');
+        checks.dataset.columnName = sourceNode.value;
+        checks.title = `Checks for ${sourceNode.value || 'Unnamed column'}`;
+        checks.setAttribute('aria-label', checks.title);
+    }
 
     const saveButton = shellRefs.view.querySelector('[data-table-designer-save-button]');
     if (saveButton instanceof HTMLButtonElement) {
@@ -442,20 +461,12 @@ function syncTableDesignerDraftUi(sourceNode) {
         synced = false;
     }
 
-    const previewNode = shellRefs.view.querySelector('.table-designer-workspace__bottom');
-    if (previewNode instanceof HTMLElement) {
-        previewNode.classList.toggle('is-collapsed', !state.tableDesigner.sqlPreviewVisible);
-        replaceChildrenFromRenderedMarkup(
-            previewNode,
-            renderTableDesignerSqlPreview(draft, state.tableDesigner.sqlPreviewVisible),
-        );
-    } else {
-        synced = false;
-    }
+    if (!syncTableDesignerSqlPreview(state.tableDesigner)) synced = false;
 
     if (synced) {
         lastRenderedMainMarkup = renderTableDesignerView(state).main;
         lastRenderedPanelMarkup = '';
+        if (document.activeElement === sourceNode) sourceNode.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
 
     return synced;
@@ -1268,6 +1279,7 @@ function focusTableDesignerColumnNameField(columnId) {
 
     input.focus({ preventScroll: true });
     input.setSelectionRange(input.value.length, input.value.length);
+    input.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     return true;
 }
 
@@ -1551,6 +1563,11 @@ function renderApp(state, change) {
         mainChanged && previousRouteName === 'data' && state.route.name === 'data' && !dataSidebarChanged;
     let mainPatched = false;
     let preservedChartsDom = false;
+
+    // Leave the column grid and its scroll position intact when toggling the SQL preview.
+    if (mainChanged && state.route.name === 'tableDesigner' && change === 'designer-sql-preview') {
+        mainPatched = syncTableDesignerSqlPreview(state.tableDesigner);
+    }
 
     // Keep Cancel mounted and preserve open SQL previews during progress updates.
     if (mainChanged && state.route.name === 'tableAdvisor' && state.tableAdvisor.running &&
@@ -3097,6 +3114,8 @@ async function handleAction(actionNode) {
             setTableDesignerSqlPreviewVisibility(
                 actionNode.dataset.nextValue ? actionNode.dataset.nextValue === 'true' : undefined,
             );
+            shellRefs.view.querySelector('[data-action="toggle-table-designer-sql-preview"]')
+                ?.focus({ preventScroll: true });
             return;
         case 'import-table-designer-data': {
             const fileInput = document.querySelector('[data-bind="table-designer-import-file"]');
@@ -3871,57 +3890,25 @@ document.addEventListener('change', event => {
         return;
     }
 
-    if (bindNode.dataset.bind === 'table-designer-field') {
-        if (bindNode instanceof HTMLInputElement && bindNode.type === 'checkbox') {
-            updateCurrentTableDesignerField(bindNode.dataset.field, bindNode.checked);
-            return;
-        }
-
-        if (bindNode instanceof HTMLSelectElement) {
-            updateCurrentTableDesignerField(bindNode.dataset.field, bindNode.value, { notify: false });
-
-            if (!syncTableDesignerDraftUi(bindNode)) {
-                renderApp(getState());
-            }
-
-            return;
-        }
-
-        updateCurrentTableDesignerField(bindNode.dataset.field, bindNode.value, { notify: false });
-
-        if (!syncTableDesignerDraftUi(bindNode)) {
-            renderApp(getState());
-        }
-
+    // Text fields already update on input. Re-rendering on blur would replace the next focus target.
+    if (bindNode.dataset.bind === 'table-designer-field' && bindNode.type === 'checkbox') {
+        updateCurrentTableDesignerField(bindNode.dataset.field, bindNode.checked);
         return;
     }
 
-    if (bindNode.dataset.bind === 'table-designer-column-field') {
-        if (bindNode instanceof HTMLSelectElement) {
-            updateCurrentTableDesignerColumnField(bindNode.dataset.columnId, bindNode.dataset.field, bindNode.value, {
-                notify: false,
-            });
-
-            if (!syncTableDesignerDraftUi(bindNode)) {
-                renderApp(getState());
-            }
-
-            return;
-        }
-
+    if (bindNode.dataset.bind === 'table-designer-column-field' && bindNode instanceof HTMLSelectElement) {
         updateCurrentTableDesignerColumnField(bindNode.dataset.columnId, bindNode.dataset.field, bindNode.value, {
             notify: false,
         });
-
-        if (!syncTableDesignerDraftUi(bindNode)) {
-            renderApp(getState());
-        }
-
+        if (!syncTableDesignerDraftUi(bindNode)) renderApp(getState());
         return;
     }
 
     if (bindNode.dataset.bind === 'table-designer-column-flag') {
-        updateCurrentTableDesignerColumnField(bindNode.dataset.columnId, bindNode.dataset.field, bindNode.checked);
+        updateCurrentTableDesignerColumnField(bindNode.dataset.columnId, bindNode.dataset.field, bindNode.checked, {
+            notify: false,
+        });
+        if (!syncTableDesignerDraftUi(bindNode)) renderApp(getState());
         return;
     }
 

@@ -129,6 +129,7 @@ let chartsDetailLoadVersion = 0;
 // Keep inactive drafts (including imported rows) out of getState()'s structured clones.
 const designerWorkspaces = new Map();
 let activeDesignerDraft = null;
+let designerSqlPreviewPreference = readStoredBoolean(UI_PREFERENCE_STORAGE_KEYS.tableDesignerSqlPreviewVisible, null);
 let finishDiscardTableDraft = null;
 
 function readStoredDataPageSize(fallback = DEFAULT_DATA_PAGE_SIZE) {
@@ -597,8 +598,10 @@ const state = {
         selectedTableName: null,
         draft: null,
         tablesVisible: readStoredBoolean(UI_PREFERENCE_STORAGE_KEYS.tableDesignerTablesVisible, true),
-        sqlPreviewVisible: readStoredBoolean(UI_PREFERENCE_STORAGE_KEYS.tableDesignerSqlPreviewVisible, true),
         hasDraft: false,
+        get sqlPreviewVisible() {
+            return designerSqlPreviewPreference ?? this.hasDraft;
+        },
         hasNewDraft: false,
         otherDraftNames: [],
         constraintsDrawer: createClosedTableDesignerConstraintsDrawer(),
@@ -1309,10 +1312,6 @@ function setMissingDatabaseState() {
     state.tableDesigner.selectedTableName = null;
     state.tableDesigner.draft = null;
     state.tableDesigner.tablesVisible = readStoredBoolean(UI_PREFERENCE_STORAGE_KEYS.tableDesignerTablesVisible, true);
-    state.tableDesigner.sqlPreviewVisible = readStoredBoolean(
-        UI_PREFERENCE_STORAGE_KEYS.tableDesignerSqlPreviewVisible,
-        true,
-    );
     clearActiveDesignerDraft();
     state.tableDesigner.saving = false;
     state.tableDesigner.searchQuery = '';
@@ -2908,10 +2907,6 @@ function invalidateDatabaseCaches(options = {}) {
     state.tableDesigner.selectedTableName = null;
     state.tableDesigner.draft = null;
     state.tableDesigner.tablesVisible = readStoredBoolean(UI_PREFERENCE_STORAGE_KEYS.tableDesignerTablesVisible, true);
-    state.tableDesigner.sqlPreviewVisible = readStoredBoolean(
-        UI_PREFERENCE_STORAGE_KEYS.tableDesignerSqlPreviewVisible,
-        true,
-    );
     clearActiveDesignerDraft();
     state.tableDesigner.saving = false;
     state.tableDesigner.searchQuery = '';
@@ -5568,13 +5563,13 @@ export function setStructureTableSearchQuery(query) {
 export function setTableDesignerSqlPreviewVisibility(visible) {
     const nextValue = typeof visible === 'boolean' ? visible : !Boolean(state.tableDesigner.sqlPreviewVisible);
 
-    if (state.tableDesigner.sqlPreviewVisible === nextValue) {
+    if (designerSqlPreviewPreference === nextValue) {
         return;
     }
 
-    state.tableDesigner.sqlPreviewVisible = nextValue;
+    designerSqlPreviewPreference = nextValue;
     storeBoolean(UI_PREFERENCE_STORAGE_KEYS.tableDesignerSqlPreviewVisible, nextValue);
-    emitChange();
+    emitChange('designer-sql-preview');
 }
 
 export function updateCurrentTableDesignerField(field, value, options = {}) {
