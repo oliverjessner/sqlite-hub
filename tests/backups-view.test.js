@@ -122,6 +122,40 @@ test("the Backups dialog names the active database and keeps edits on failure wi
   assert.match(failed, /One &amp; two<\/textarea>/);
 });
 
+test("backup deletion identifies missing files and keeps the selected backup on failure", async t => {
+  const store = await import("../frontend/js/store.js?delete-backup");
+  const { renderModal } = await import("../frontend/js/components/modal.js");
+  const backup = {
+    id: "chosen", name: "Accounts <trial>", fileExists: false,
+    fileName: "Ledger & " + "June".repeat(45) + ".SQLite", createdAt: "2026-06-21T11:42:18.000Z",
+  };
+  t.mock.method(globalThis, "fetch", async (url, { method }) => {
+    if (url === "/api/backups/chosen" && method === "DELETE") {
+      return Response.json({ success: false, message: "Backup is busy" }, { status: 409 });
+    }
+    if (url === "/api/connections/active") return Response.json({ success: true, data: { id: "local" } });
+    const data = url === "/api/backups" ? [backup] : [];
+    return Response.json({ success: true, data });
+  });
+  await store.refreshCurrentRoute();
+  await store.setRoute({ name: "backups", path: "/backups", params: {} });
+  store.openDeleteBackupModal(backup.id);
+  const html = renderModal(store.getState());
+  assert.match(html, /aria-describedby="delete-backup-description"/);
+  assert.match(html, /Accounts &lt;trial&gt;/);
+  assert.ok(html.includes("Ledger &amp; " + "June".repeat(45) + ".SQLite</code>"));
+  assert.match(html, /delete the file if it exists/);
+
+  const pending = store.submitDeleteBackupConfirmation();
+  store.closeModal();
+  assert.match(renderModal(store.getState()), /type="submit" disabled/);
+  assert.equal(await pending, false);
+  assert.match(renderModal(store.getState()), /role="alert"[\s\S]*Backup is busy/);
+  assert.equal(store.getState().modal.backupId, backup.id);
+  store.closeModal();
+  assert.equal(store.getState().modal, null);
+});
+
 test("backup manager renders empty state and create action", async () => {
   const { renderBackupsView } = await loadModule();
   const rendered = renderBackupsView(createState()).main;

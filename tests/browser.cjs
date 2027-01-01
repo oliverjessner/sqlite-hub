@@ -244,6 +244,42 @@ test("backup creation suggests an editable local timestamp and only saves on con
   assert.equal(backups[0].status, "verified");
 });
 
+test("backup deletion defaults to Cancel and removes only the confirmed file among similar backups", async t => {
+  const { page, url, services: { backupService } } = await createBrowserSession(t);
+  // Backup filenames have second precision.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() - 60_000 });
+  const selected = await backupService.createActiveBackup({ name: "Before import 1" });
+  t.mock.timers.reset();
+  const other = await backupService.createActiveBackup({ name: "Before import 10" });
+  const deletes = [];
+  page.on("request", request => {
+    if (request.method() === "DELETE") deletes.push(request.url());
+  });
+
+  await page.goto(url + "/#/backups");
+  const trigger = page.locator(`[data-action="open-delete-backup-modal"][data-backup-id="${selected.id}"]`);
+  const dialog = page.getByRole("dialog", { name: "Delete this backup?", exact: true });
+  const cancel = dialog.getByRole("button", { name: "Cancel" });
+  for (const action of ["Escape", "Cancel", "Delete backup"]) {
+    await trigger.click();
+    await dialog.waitFor();
+    assert.ok(await cancel.evaluate(button => button === document.activeElement));
+    assert.ok(await dialog.getByText(selected.name, { exact: true }).isVisible());
+    assert.equal(await dialog.locator("time").getAttribute("datetime"), selected.createdAt);
+    assert.equal(await dialog.locator("code").innerText(), selected.fileName);
+    assert.deepEqual(deletes, []);
+    assert.ok(fs.existsSync(selected.path) && fs.existsSync(other.path));
+    if (action === "Escape") await page.keyboard.press("Escape");
+    else await dialog.getByRole("button", { name: action }).click();
+    await dialog.waitFor({ state: "hidden" });
+    if (action !== "Delete backup") assert.ok(await trigger.evaluate(button => button === document.activeElement));
+  }
+  assert.deepEqual(deletes, [url + "/api/backups/" + selected.id]);
+  assert.equal(fs.existsSync(selected.path), false);
+  assert.ok(fs.existsSync(other.path));
+  assert.deepEqual(backupService.listBackups().map(backup => backup.id), [other.id]);
+});
+
 test("backup comparison cancels a locked reader, restores focus and can be reopened", async t => {
   const { page, url, connectionManager, services, sample } = await createBrowserSession(t);
   const db = connectionManager.getActiveDatabase();

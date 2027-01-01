@@ -277,6 +277,8 @@ In **Backups**, choose **Create backup** to see the active database and a sugges
 
 If the database or backup changes during a comparison or restore preview, choose **Reload comparison**. SQLite Hub checks the active database and the selected backup again before reopening the same tab. This does not restore any data. Expand **Technical details** to copy the error code.
 
+Before confirming **Delete backup**, check the backup name, creation time, and filename. Confirming permanently deletes the backup file from disk. **Cancel** is selected by default.
+
 SQLite Hub also proposes a safety backup before operations that can be hard to undo:
 
 - SQL Editor execution when the statement set contains `DROP TABLE`, `ALTER TABLE`, `CREATE TABLE`, `CREATE INDEX`, `CREATE VIEW`, `CREATE TRIGGER`, `DROP INDEX`, `DROP VIEW`, `DROP TRIGGER`, `REINDEX`, or `VACUUM`.

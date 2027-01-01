@@ -510,6 +510,7 @@
     scrollbar-gutter: stable;
 }
 
+[data-modal-kind="delete-backup"] #app-modal-title,
 [data-modal-kind="create-backup"]:has(.sheet-column-title) #app-modal-title,
 [data-restore-confirmation] #app-modal-title,
 [data-modal-kind$="-data-sheet-column"] #app-modal-title,
@@ -528,6 +529,7 @@
     text-wrap: balance;
 }
 
+[data-form="delete-backup-confirm"] .standard-button:focus,
 [data-form="clear-query-history-confirm"] .standard-button:focus {
     box-shadow: var(--focus-ring);
 }
@@ -598,6 +600,16 @@
     padding-block: var(--spacing-2);
 }
 
+[data-modal-kind="delete-backup"] .app-modal-body {
+    display: flex;
+}
+
+#delete-backup-description {
+    min-height: 4rem;
+    overflow-y: auto;
+}
+
+[data-form="delete-backup-confirm"],
 [data-form="delete-data-sheet-column"] {
     overflow-wrap: anywhere;
 }
@@ -667,6 +679,7 @@
 }
 
 [data-restore-confirmation] :is(.standard-button, .delete-button, .signature-button),
+[data-form="delete-backup-confirm"] :is(.standard-button, .delete-button),
 [data-form="delete-data-sheet-column"] :is(.standard-button, .delete-button),
 [data-form="clear-query-history-confirm"] :is(.standard-button, .delete-button),
 [data-form="rename-data-sheet-column"] :is(.standard-button, .signature-button),

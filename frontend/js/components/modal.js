@@ -532,21 +532,33 @@ function renderCreateBackupForm(modal) {
 }
 
 function renderDeleteBackupForm(modal) {
-    return [
-        '<form class="space-y-5" data-form="delete-backup-confirm"><div class="space-y-3">',
-        '<p class="text-sm leading-6 text-on-surface-variant/70">Delete this managed backup and remove its backup file from disk.</p>',
-        '<div class="border border-outline-variant/10 bg-surface-container-lowest px-4 py-3 text-[10px] font-mono uppercase tracking-[0.18em] text-on-surface-variant/55">',
-        escapeHtml(modal.backupName ?? 'Backup'),
-        modal.fileName ? ` // ${escapeHtml(modal.fileName)}` : '',
-        '</div></div>',
-        renderError(modal.error),
-        '<div class="flex items-center justify-between gap-3 pt-2">',
-        '<button class="standard-button" data-action="close-modal" type="button">Cancel</button>',
-        '<button class="delete-button" type="submit">',
-        '<span class="material-symbols-outlined text-sm">delete</span>',
-        modal.submitting ? 'Deleting...' : 'Delete Backup',
-        '</button></div></form>',
-    ].join('');
+    const disabled = modal.submitting ? 'disabled' : '';
+    return `
+      <form class="flex w-full min-w-0 flex-col space-y-5" data-form="delete-backup-confirm">
+        <div id="delete-backup-description" class="custom-scrollbar space-y-4 text-sm text-on-surface">
+          <div>
+            <strong class="block whitespace-pre-wrap text-base">${escapeHtml(modal.backupName ?? 'Backup')}</strong>
+            ${modal.backupCreatedAt ? `
+              <time class="mt-1 block text-on-surface-variant" datetime="${escapeHtml(modal.backupCreatedAt)}">${escapeHtml(formatDateTime(modal.backupCreatedAt))}</time>
+            ` : ''}
+          </div>
+          <div class="space-y-1">
+            <p>${modal.fileExists === false
+                ? 'This will remove the backup entry and permanently delete the file if it exists.'
+                : 'This will permanently delete the backup file from disk.'}</p>
+            ${modal.fileName ? `<code class="block whitespace-pre-wrap font-mono text-on-surface-variant">${escapeHtml(modal.fileName)}</code>` : ''}
+          </div>
+        </div>
+        ${modal.error ? `<div role="alert">${renderError(modal.error)}</div>` : ''}
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <button class="standard-button" data-action="close-modal" type="button" autofocus ${disabled}>Cancel</button>
+          <button class="delete-button" type="submit" ${disabled}>
+            <span class="material-symbols-outlined text-sm" aria-hidden="true">delete</span>
+            ${modal.submitting ? 'Deleting...' : 'Delete backup'}
+          </button>
+        </div>
+      </form>
+    `;
 }
 
 function renderEditBackupForm(modal) {
@@ -2202,8 +2214,8 @@ export function renderModal(state) {
             body: renderCreateBackupForm(modal),
         },
         'delete-backup': {
-            eyebrow: 'Backups // Confirm deletion',
-            title: 'Delete Backup',
+            title: 'Delete this backup?',
+            descriptionId: 'delete-backup-description',
             body: renderDeleteBackupForm(modal),
         },
         'edit-backup': {
@@ -2317,7 +2329,7 @@ export function renderModal(state) {
         ? ` <span class="sheet-column-title"><code>${config.identifier.map(escapeHtml).join('.<wbr>')}</code>${config.question ? '?' : ''}</span>`
         : '';
     const closeDisabled = modal.submitting && [
-        'transaction-switch', 'row-update-preview', 'generate-data', 'data-export', 'query-export', 'rename-data-sheet-column', 'delete-data-sheet-column',
+        'transaction-switch', 'row-update-preview', 'generate-data', 'data-export', 'query-export', 'rename-data-sheet-column', 'delete-data-sheet-column', 'delete-backup',
     ].includes(modal.kind);
     const modalBodyClass =
         modal.kind === 'generate-data'

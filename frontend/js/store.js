@@ -3905,7 +3905,7 @@ export function openClearQueryHistoryModal() {
 }
 
 export function closeModal() {
-    if (state.modal?.submitting && ['row-update-preview', 'data-export', 'query-export', 'rename-data-sheet-column', 'delete-data-sheet-column'].includes(state.modal.kind)) return;
+    if (state.modal?.submitting && ['row-update-preview', 'data-export', 'query-export', 'rename-data-sheet-column', 'delete-data-sheet-column', 'delete-backup'].includes(state.modal.kind)) return;
     closeModalInternal();
 }
 
@@ -4526,7 +4526,9 @@ export function openDeleteBackupModal(backupId) {
         kind: 'delete-backup',
         backupId: backup.id,
         backupName: backup.name,
+        backupCreatedAt: backup.createdAt,
         fileName: backup.fileName,
+        fileExists: backup.fileExists,
         error: null,
         submitting: false,
     };
