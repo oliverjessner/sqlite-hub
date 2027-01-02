@@ -78,16 +78,6 @@ export function cardPrimaryForClick(target) {
   return card.querySelector('[data-action="select-connection"]');
 }
 
-export function positionCardMenu(details) {
-  const panel = details.querySelector(".connection-card__menu");
-  const bounds = details.closest("#app-view").getBoundingClientRect();
-  const trigger = details.getBoundingClientRect();
-  const below = bounds.bottom - trigger.bottom;
-  const above = trigger.top - bounds.top;
-  panel.classList.toggle("above", below < panel.scrollHeight + 8 && above > below);
-  panel.style.maxHeight = `${Math.max(above, below) - 8}px`;
-}
-
 export function renderConnectionCard(connection, activeConnectionId) {
   const active = activeConnectionId ? connection.id === activeConnectionId : Boolean(connection.isActive);
   const id = escapeHtml(connection.id);

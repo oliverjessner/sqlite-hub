@@ -4,6 +4,17 @@ import { renderPageHeader } from '../components/pageHeader.js';
 import { escapeHtml } from '../utils/format.js';
 import { filterConnections, getConnectionTagCounts, getOrderedConnections } from '../utils/connectionRegistry.js';
 
+export function positionConnectionMenu(details) {
+    const panel = details.querySelector('.dropdown-button__panel');
+    // Card menus scroll with the results. The tag filter sits above that scroll area.
+    const bounds = details.closest('.connections-results, #app-view').getBoundingClientRect();
+    const trigger = details.getBoundingClientRect();
+    const below = bounds.bottom - trigger.bottom;
+    const above = trigger.top - bounds.top;
+    panel.classList.toggle('above', below < panel.scrollHeight + 8 && above > below);
+    panel.style.maxHeight = `${Math.max(above, below) - 8}px`;
+}
+
 function renderConnectionsToolbar(connections, registry, visibleCount) {
     const searchQuery = connections.searchQuery ?? '';
     const selectedTagIds = new Set((connections.selectedTagIds ?? []).map(tagId => String(tagId)));
@@ -161,10 +172,11 @@ export function renderConnectionsView(state) {
     const registry = getOrderedConnections(connections.recent, connections.active, state.databaseStatus?.file);
     const actions = renderConnectionActions(connections);
     const showEmptyState = !registry.length && !connections.loading && !connections.error;
+    let toolbar = '';
     let body = connections.error ? renderConnectionError(connections.error) : '';
     if (registry.length) {
         const visible = filterConnections(registry, connections);
-        body += renderConnectionsToolbar(connections, registry, visible.length);
+        toolbar = renderConnectionsToolbar(connections, registry, visible.length);
         body += renderConnectionCards(connections, visible);
     } else if (!connections.error) {
         body = renderEmptyRegistry(connections.loading, actions);
@@ -182,7 +194,10 @@ export function renderConnectionsView(state) {
                 actions: showEmptyState ? '' : actions,
             })}
           </header>
-          ${body}
+          ${toolbar}
+          <div class="connections-results custom-scrollbar" role="region" aria-label="Saved connections" tabindex="0">
+            ${body}
+          </div>
         </div>
       </section>
     `,
