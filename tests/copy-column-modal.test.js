@@ -50,7 +50,7 @@ test("markdown todo column export renders an editable preview textarea", async (
   const state = buildState("markdown-todo");
   const html = renderCopyColumnModal(state.modal, state);
 
-  assert.match(html, /Editable Preview/);
+  assert.match(html, /Editable preview/);
   assert.match(html, /<textarea[^>]+name="editedText"/);
   assert.match(html, /- \[ \] item1/);
   assert.match(html, /- \[ \] item2/);
@@ -168,7 +168,7 @@ test("generate types modal renders all-table file badges and download label", as
   assert.match(html, /Generate application types from all 2 tables\./);
   assert.match(html, /User\.ts/);
   assert.match(html, /Account\.ts/);
-  assert.match(html, /Download Files/);
+  assert.match(html, /Download files/);
   assert.doesNotMatch(html, /type-generation-warning-list/);
   assert.doesNotMatch(html, /SQLite uses dynamic typing/);
   assert.doesNotMatch(html, /accounts: warning two/);
@@ -311,5 +311,5 @@ test("API token deletion uses the shared confirmation modal", async () => {
   assert.match(html, /Database One/);
   assert.match(html, /shub_example\.\.\./);
   assert.match(html, /data-form="delete-api-token-confirm"/);
-  assert.match(html, /Delete Token/);
+  assert.match(html, /Delete token/);
 });

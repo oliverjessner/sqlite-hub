@@ -11,10 +11,17 @@ function formatAge(created, now) {
 
 export function renderBackupAge(modal, now = Date.now()) {
   const backup = modal.latestVerifiedBackup;
+  const restore = modal.operation === "restore";
   let content;
   if (modal.backupStatus === "loading") {
     content = "Checking for a verified backup…";
   } else if (modal.backupStatus !== "ready") {
+    if (restore) {
+      return `<div class="restore-warning" data-latest-verified-backup role="alert">
+        <span class="material-symbols-outlined" aria-hidden="true">warning</span>
+        Could not check when the last verified backup was created.
+      </div>`;
+    }
     content = "Could not check the last verified backup.";
   } else if (!backup) {
     content = "No verified backup available";
@@ -22,8 +29,10 @@ export function renderBackupAge(modal, now = Date.now()) {
     const created = Date.parse(backup.createdAt);
     if (Number.isFinite(created)) {
       const iso = new Date(created).toISOString();
-      content = `Last verified backup · <time datetime="${iso}">${escapeHtml(formatAge(created, now))}</time>
-        <span class="text-on-surface-variant">(${escapeHtml(formatDateTime(iso))})</span>`;
+      content = `Last verified backup · <time datetime="${iso}">${escapeHtml(formatAge(created, now))}</time>`;
+      if (!restore || backup.id !== modal.backupId) {
+        content += ` <span class="text-on-surface-variant">(${escapeHtml(formatDateTime(iso))})</span>`;
+      }
     } else {
       content = "Last verified backup · Creation time unavailable";
     }

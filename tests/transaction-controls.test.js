@@ -112,15 +112,15 @@ test("a database change offers safe cancellation, commit or rollback on the orig
   assert.match(html, /&lt;Notes&gt;/);
   assert.match(html, /A &amp; B/);
   assert.match(html, /data-action="close-modal"[^>]*autofocus[^>]*>\s*Cancel/);
-  assert.match(html, /data-resolution="commit"[^>]*>\s*Commit &amp; Switch/);
-  assert.match(html, /data-resolution="rollback"[^>]*>\s*Rollback &amp; Switch/);
+  assert.match(html, /data-resolution="commit"[^>]*>\s*Commit &amp; switch/);
+  assert.match(html, /data-resolution="rollback"[^>]*>\s*Rollback &amp; switch/);
   assert.equal(assertControls(html, "resolve-transaction-switch", false).length, 2);
 
   state.modal.operation = "remove";
   state.modal.error = { message: "Failed <commit>" };
   const closing = renderModal(state);
-  assert.match(closing, /Commit &amp; Close/);
-  assert.match(closing, /Rollback &amp; Close/);
+  assert.match(closing, /Commit &amp; close/);
+  assert.match(closing, /Rollback &amp; close/);
   assert.doesNotMatch(closing, /A &amp; B/);
   assert.match(closing, /Failed &lt;commit&gt;/);
   state.modal.submitting = true;

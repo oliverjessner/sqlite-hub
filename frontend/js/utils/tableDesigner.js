@@ -627,12 +627,6 @@ function isAlterAddColumnSafe(column) {
 }
 
 function analyzeEditDraft(draft) {
-  const originalColumnsByName = new Map(
-    draft.columns
-      .filter((column) => normalizeTrimmed(column.originalName))
-      .map((column) => [normalizeIdentifierKey(column.originalName), column])
-  );
-  const matchedOriginalNames = new Set();
   const newColumns = [];
   const warnings = [];
   const executableStatements = [];
@@ -651,11 +645,17 @@ function analyzeEditDraft(draft) {
       return;
     }
 
-    const originalNameKey = normalizeIdentifierKey(column.originalName);
-
-    if (originalNameKey && originalColumnsByName.has(originalNameKey)) {
-      const originalColumn = originalColumnsByName.get(originalNameKey);
-      matchedOriginalNames.add(originalNameKey);
+    if (normalizeTrimmed(column.originalName)) {
+      const originalColumn = {
+        name: column.originalName,
+        type: column.originalType,
+        notNull: column.originalNotNull,
+        unique: column.originalUnique,
+        primaryKey: column.originalPrimaryKey,
+        defaultValue: column.originalDefaultValue,
+        referencesTable: column.originalReferencesTable,
+        referencesColumn: column.originalReferencesColumn,
+      };
 
       if (hasColumnChanged(originalColumn, column)) {
         if (normalizeIdentifierKey(originalColumn.name) !== normalizeIdentifierKey(column.name)) {
@@ -1628,6 +1628,7 @@ export function updateTableDesignerColumnField(draft, columnId, field, value, co
         column.id === columnId
           ? {
               ...column,
+              ...(field === "referencesTable" && column.referencesTable !== value ? { referencesColumn: "" } : {}),
               [field]:
                 ["notNull", "unique", "primaryKey"].includes(field)
                   ? normalizeBoolean(value)

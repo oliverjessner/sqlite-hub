@@ -2,7 +2,8 @@ import { getDataCellReadonlyReason, getDataColumnLock, getAdjacentDataCell, isNu
 import { SHEET_BATCH_SIZE, SHEET_CACHE_SIZE, mergeSheetPage, sheetColumnActions, sheetPageStart, sheetRow, sheetRowActions } from './utils/sheetRows.js';
 import * as api from './api.js';
 import { dataConnectionMismatch, dataTablePath } from './router.js';
-import { formatCellValue, formatVersionCheck, inferStatusTone, truncateMiddle } from './utils/format.js';
+import { formatCellValue, formatDateTime, formatVersionCheck, inferStatusTone, truncateMiddle } from './utils/format.js';
+import { extractFileName } from './utils/filePathPreview.js';
 import {
     addTableDesignerColumn,
     addTableDesignerCheckConstraint,
@@ -129,6 +130,7 @@ let chartsDetailLoadVersion = 0;
 // Keep inactive drafts (including imported rows) out of getState()'s structured clones.
 const designerWorkspaces = new Map();
 let activeDesignerDraft = null;
+let designerSqlPreviewPreference = readStoredBoolean(UI_PREFERENCE_STORAGE_KEYS.tableDesignerSqlPreviewVisible, null);
 let finishDiscardTableDraft = null;
 
 function readStoredDataPageSize(fallback = DEFAULT_DATA_PAGE_SIZE) {
@@ -597,8 +599,10 @@ const state = {
         selectedTableName: null,
         draft: null,
         tablesVisible: readStoredBoolean(UI_PREFERENCE_STORAGE_KEYS.tableDesignerTablesVisible, true),
-        sqlPreviewVisible: readStoredBoolean(UI_PREFERENCE_STORAGE_KEYS.tableDesignerSqlPreviewVisible, true),
         hasDraft: false,
+        get sqlPreviewVisible() {
+            return designerSqlPreviewPreference ?? this.hasDraft;
+        },
         hasNewDraft: false,
         otherDraftNames: [],
         constraintsDrawer: createClosedTableDesignerConstraintsDrawer(),
@@ -1309,10 +1313,6 @@ function setMissingDatabaseState() {
     state.tableDesigner.selectedTableName = null;
     state.tableDesigner.draft = null;
     state.tableDesigner.tablesVisible = readStoredBoolean(UI_PREFERENCE_STORAGE_KEYS.tableDesignerTablesVisible, true);
-    state.tableDesigner.sqlPreviewVisible = readStoredBoolean(
-        UI_PREFERENCE_STORAGE_KEYS.tableDesignerSqlPreviewVisible,
-        true,
-    );
     clearActiveDesignerDraft();
     state.tableDesigner.saving = false;
     state.tableDesigner.searchQuery = '';
@@ -2908,10 +2908,6 @@ function invalidateDatabaseCaches(options = {}) {
     state.tableDesigner.selectedTableName = null;
     state.tableDesigner.draft = null;
     state.tableDesigner.tablesVisible = readStoredBoolean(UI_PREFERENCE_STORAGE_KEYS.tableDesignerTablesVisible, true);
-    state.tableDesigner.sqlPreviewVisible = readStoredBoolean(
-        UI_PREFERENCE_STORAGE_KEYS.tableDesignerSqlPreviewVisible,
-        true,
-    );
     clearActiveDesignerDraft();
     state.tableDesigner.saving = false;
     state.tableDesigner.searchQuery = '';
@@ -3025,8 +3021,9 @@ function closeModalInternal() {
     }
     if (state.modal?.kind === 'backup-restore-preview') {
         const { backupId, connectionId } = state.modal;
+        const unavailable = state.backups.diff.error?.unavailable;
         resetBackupDiff();
-        if (state.route.name === 'backups' && state.connections.active?.id === connectionId) {
+        if (!unavailable && state.route.name === 'backups' && state.connections.active?.id === connectionId) {
             openRestoreBackupModal(backupId, { fromPreview: true });
         } else {
             emitChange();
@@ -3908,7 +3905,7 @@ export function openClearQueryHistoryModal() {
 }
 
 export function closeModal() {
-    if (state.modal?.submitting && ['row-update-preview', 'data-export', 'query-export', 'rename-data-sheet-column', 'delete-data-sheet-column'].includes(state.modal.kind)) return;
+    if (state.modal?.submitting && ['row-update-preview', 'data-export', 'query-export', 'rename-data-sheet-column', 'delete-data-sheet-column', 'delete-backup'].includes(state.modal.kind)) return;
     closeModalInternal();
 }
 
@@ -4417,14 +4414,18 @@ export async function createActiveConnectionBackup() {
 }
 
 export function openCreateBackupModal(defaults = {}) {
-    if (!state.connections.active) {
+    const active = state.connections.active;
+    if (!active) {
         pushToast('No active SQLite database selected for backup.', 'alert');
         return;
     }
 
+    // Connections opens the same form with its own defaults.
+    const fromBackups = state.route.name === 'backups';
     state.modal = {
         kind: 'create-backup',
-        name: defaults.name ?? '',
+        backupDatabase: fromBackups ? active.label || extractFileName(active.path) || 'Current database' : null,
+        name: defaults.name ?? (fromBackups ? `Manual backup · ${formatDateTime(new Date())}` : ''),
         notes: defaults.notes ?? '',
         backupType: defaults.type ?? 'manual',
         error: null,
@@ -4438,6 +4439,10 @@ export async function submitCreateBackupConfirmation({ name = '', notes = '', ty
         return null;
     }
 
+    if (state.modal.backupDatabase) {
+        state.modal.name = name;
+        state.modal.notes = notes;
+    }
     startModalSubmission();
     state.connections.backupLoading = true;
     state.backups.operationLoading = true;
@@ -4521,7 +4526,9 @@ export function openDeleteBackupModal(backupId) {
         kind: 'delete-backup',
         backupId: backup.id,
         backupName: backup.name,
+        backupCreatedAt: backup.createdAt,
         fileName: backup.fileName,
+        fileExists: backup.fileExists,
         error: null,
         submitting: false,
     };
@@ -4584,14 +4591,68 @@ export function previewRestoreBackup() {
     return loadBackupDiff(modal.backupId, true);
 }
 
-async function loadBackupDiff(backupId, preview) {
+export function reloadBackupDiff() {
+    const diff = state.backups.diff;
+    const preview = state.modal?.kind === 'backup-restore-preview';
+    if (state.route.name !== 'backups' || (!preview && !diff.visible) || !diff.error?.canReload ||
+        state.backups.operationLoading || state.backups.loading) return;
+    return loadBackupDiff(diff.backupId, preview, { reload: true });
+}
+
+function unavailableBackup(code = 'NOT_FOUND', message = 'This backup is no longer available for comparison. Choose another backup.') {
+    return { code, message, unavailable: true };
+}
+
+// A saved connection can point at a different file even when its ID hasn't changed.
+// Refresh only this comparison's inputs, under the same abort guard as its reader.
+async function refreshBackupDiffTarget(controller, active, backup, preview) {
+    const { signal } = controller;
+    const statusVersion = transactionStatusVersion;
+    const { data: current, metadata } = await api.getActiveConnection({ signal });
+    if (controller !== backupDiffController) return false;
+    const sessionId = metadata?.sessionId;
+    if (!sameDatabase(active, current) || !sessionId) {
+        state.backups.diff.error = unavailableBackup('BACKUP_DATABASE_CHANGED',
+            'Reopen the original database to compare this backup.');
+        return false;
+    }
+
+    const { data: items } = await api.getBackups({ sessionId, signal });
+    if (controller !== backupDiffController) return false;
+    const selected = items.find(item => item.id === backup.id);
+    state.backups.items = items;
+    state.connections.active = current;
+    state.connections.sessionId = sessionId;
+    if (statusVersion === transactionStatusVersion) updateTransactionStatus(metadata.transactionId);
+    if (preview && current.readOnly) {
+        state.backups.diff.error = unavailableBackup('BACKUP_DATABASE_CHANGED',
+            'The database is now read-only. Reopen it with write access to preview a restore.');
+        return false;
+    }
+    if (!selected?.fileExists || selected.status !== 'verified' || selected.path !== backup.path ||
+        selected.connectionId !== current.id || selected.sourcePath !== backup.sourcePath) {
+        state.backups.diff.error = unavailableBackup(selected?.fileExists ? 'BACKUP_DIFF_DATABASE_CHANGED' : 'NOT_FOUND');
+        return false;
+    }
+
+    state.backups.diff.backupName = selected.name;
+    return true;
+}
+
+async function loadBackupDiff(backupId, preview, { reload = false } = {}) {
     const backup = state.backups.items.find(item => String(item.id) === String(backupId));
     const active = state.connections.active;
     if (!backup || !active) {
-        pushToast('The selected backup could not be loaded.', 'alert');
+        if (reload) {
+            state.backups.diff.error = unavailableBackup();
+            emitChange();
+        } else {
+            pushToast('The selected backup could not be loaded.', 'alert');
+        }
         return null;
     }
 
+    const activeTab = reload ? state.backups.diff.activeTab : 'schema';
     resetBackupDiff();
     if (preview) {
         state.modal = { kind: 'backup-restore-preview', backupId: backup.id, connectionId: active.id };
@@ -4601,6 +4662,7 @@ async function loadBackupDiff(backupId, preview) {
     const diff = state.backups.diff;
     Object.assign(diff, {
         visible: !preview,
+        activeTab,
         backupId: backup.id,
         backupName: backup.name,
         backupCreatedAt: backup.createdAt,
@@ -4612,6 +4674,7 @@ async function loadBackupDiff(backupId, preview) {
     emitChange();
 
     try {
+        if (reload && !(await refreshBackupDiffTarget(controller, active, backup, preview))) return null;
         const { data } = await api.getBackupDiff(backup.id, {
             connectionId: active.id,
             sessionId: state.connections.sessionId,
@@ -4629,7 +4692,16 @@ async function loadBackupDiff(backupId, preview) {
         diff.currentLabel = data.current?.label ?? diff.currentLabel;
         return data;
     } catch (error) {
-        if (controller === backupDiffController) diff.error = normalizeError(error);
+        if (controller !== backupDiffController) return null;
+        if (error.code === 'NOT_FOUND') {
+            // The file can disappear between listing the backups and starting the reader.
+            const item = state.backups.items.find(item => item.id === backup.id);
+            if (item) item.fileExists = false;
+            diff.error = unavailableBackup();
+        } else {
+            diff.error = normalizeError(error);
+            diff.error.canReload = ['BACKUP_DATABASE_CHANGED', 'BACKUP_DIFF_DATABASE_CHANGED'].includes(error.code);
+        }
         return null;
     } finally {
         if (controller === backupDiffController) {
@@ -4702,9 +4774,10 @@ export function openRestoreBackupModal(backupId, { fromPreview = false } = {}) {
         backupCreatedAt: backup.createdAt,
         backupSourcePath: backup.sourcePath,
         restoreTargetPath: active.path,
+        restoreTargetLabel: active.label || extractFileName(active.path) || 'current database',
         backupType: 'pre_restore',
         backupNameBeforeOperation: `Before restore of ${backup.name}`,
-        description: 'Restoring replaces the current database file with this backup.',
+        description: 'Replace the current database with this backup.',
     });
 }
 
@@ -4750,12 +4823,21 @@ export async function submitBackupSafetyChoice(choice) {
         return false;
     }
 
+    if (modal.operation === 'restore') modal.choice = choice;
     startModalSubmission();
 
     try {
         if (choice === 'create') {
-            await createSafetyBackupFromModal(modal);
+            const backup = await createSafetyBackupFromModal(modal);
             if (state.modal !== modal) return false;
+            // A successful HTTP response can contain a backup that failed verification.
+            if (modal.operation === 'restore' && (backup?.status !== 'verified' || backup.fileExists === false)) {
+                withModalError({
+                    code: 'BACKUP_VERIFICATION_FAILED',
+                    message: ['Safety backup failed. Nothing was restored.', backup?.errorMessage].filter(Boolean).join(' '),
+                });
+                return false;
+            }
         }
 
         if (modal.operation === 'restore') {
@@ -5568,13 +5650,13 @@ export function setStructureTableSearchQuery(query) {
 export function setTableDesignerSqlPreviewVisibility(visible) {
     const nextValue = typeof visible === 'boolean' ? visible : !Boolean(state.tableDesigner.sqlPreviewVisible);
 
-    if (state.tableDesigner.sqlPreviewVisible === nextValue) {
+    if (designerSqlPreviewPreference === nextValue) {
         return;
     }
 
-    state.tableDesigner.sqlPreviewVisible = nextValue;
+    designerSqlPreviewPreference = nextValue;
     storeBoolean(UI_PREFERENCE_STORAGE_KEYS.tableDesignerSqlPreviewVisible, nextValue);
-    emitChange();
+    emitChange('designer-sql-preview');
 }
 
 export function updateCurrentTableDesignerField(field, value, options = {}) {

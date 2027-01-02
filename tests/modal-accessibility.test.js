@@ -10,8 +10,8 @@ async function render(modal) {
 test("the shared dialog is named by its heading and exposes a labelled close button", async () => {
   assert.equal(await render(null), "");
   for (const [kind, title] of [
-    ["open-connection", "Open Database"],
-    ["delete-row", "Delete Row"],
+    ["open-connection", "Open database"],
+    ["delete-row", "Delete row"],
     ["transaction-switch", "Transaction open"],
   ]) {
     const html = await render({ kind });

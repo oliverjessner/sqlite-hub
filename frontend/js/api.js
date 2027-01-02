@@ -106,8 +106,8 @@ export function getConnectionTags() {
   return request("/api/connections/tags");
 }
 
-export function getActiveConnection() {
-  return request("/api/connections/active");
+export function getActiveConnection({ signal } = {}) {
+  return request("/api/connections/active", { signal });
 }
 
 export function openConnection(payload) {
@@ -219,7 +219,10 @@ export function getBackups(options = {}) {
   }
 
   const query = params.toString();
-  return request(`/api/backups${query ? `?${query}` : ""}`);
+  return request(`/api/backups${query ? `?${query}` : ""}`, {
+    signal: options.signal,
+    headers: backupSessionHeaders(options.sessionId),
+  });
 }
 
 function backupSessionHeaders(sessionId) {

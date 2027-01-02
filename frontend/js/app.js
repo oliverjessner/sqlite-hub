@@ -75,6 +75,7 @@ import {
     openCreateBackupModal,
     openEditBackupModal,
     openBackupDiffDrawer,
+    reloadBackupDiff,
     closeBackupDiffDrawer,
     openGenerateTypesModal,
     openDeleteBackupModal,
@@ -410,6 +411,15 @@ function syncTableDesignerReferenceColumnOptions(sourceNode, state) {
         ),
     );
     referenceColumnSelect.value = column.referencesColumn ?? '';
+    referenceColumnSelect.hidden = !column.referencesTable;
+    return true;
+}
+
+function syncTableDesignerSqlPreview(designer) {
+    const preview = shellRefs.view.querySelector('.table-designer-workspace__bottom');
+    if (!preview) return false;
+
+    replaceChildrenFromRenderedMarkup(preview, renderTableDesignerSqlPreview(designer));
     return true;
 }
 
@@ -422,6 +432,16 @@ function syncTableDesignerDraftUi(sourceNode) {
     }
 
     let synced = syncTableDesignerReferenceColumnOptions(sourceNode, state);
+
+    if (sourceNode.dataset.field === 'name') {
+        const row = sourceNode.closest('.table-designer-grid__row');
+        const context = row.querySelector('[data-column-context]');
+        context.textContent = `for ${sourceNode.value || context.dataset.columnContext}`;
+        const checks = row.querySelector('[data-action="open-table-designer-constraints"]');
+        checks.dataset.columnName = sourceNode.value;
+        checks.title = `Checks for ${sourceNode.value || 'Unnamed column'}`;
+        checks.setAttribute('aria-label', checks.title);
+    }
 
     const saveButton = shellRefs.view.querySelector('[data-table-designer-save-button]');
     if (saveButton instanceof HTMLButtonElement) {
@@ -442,20 +462,12 @@ function syncTableDesignerDraftUi(sourceNode) {
         synced = false;
     }
 
-    const previewNode = shellRefs.view.querySelector('.table-designer-workspace__bottom');
-    if (previewNode instanceof HTMLElement) {
-        previewNode.classList.toggle('is-collapsed', !state.tableDesigner.sqlPreviewVisible);
-        replaceChildrenFromRenderedMarkup(
-            previewNode,
-            renderTableDesignerSqlPreview(draft, state.tableDesigner.sqlPreviewVisible),
-        );
-    } else {
-        synced = false;
-    }
+    if (!syncTableDesignerSqlPreview(state.tableDesigner)) synced = false;
 
     if (synced) {
         lastRenderedMainMarkup = renderTableDesignerView(state).main;
         lastRenderedPanelMarkup = '';
+        if (document.activeElement === sourceNode) sourceNode.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
 
     return synced;
@@ -1268,6 +1280,7 @@ function focusTableDesignerColumnNameField(columnId) {
 
     input.focus({ preventScroll: true });
     input.setSelectionRange(input.value.length, input.value.length);
+    input.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     return true;
 }
 
@@ -1552,6 +1565,11 @@ function renderApp(state, change) {
     let mainPatched = false;
     let preservedChartsDom = false;
 
+    // Leave the column grid and its scroll position intact when toggling the SQL preview.
+    if (mainChanged && state.route.name === 'tableDesigner' && change === 'designer-sql-preview') {
+        mainPatched = syncTableDesignerSqlPreview(state.tableDesigner);
+    }
+
     // Keep Cancel mounted and preserve open SQL previews during progress updates.
     if (mainChanged && state.route.name === 'tableAdvisor' && state.tableAdvisor.running &&
         previousRoutePath === state.route.path) {
@@ -1667,7 +1685,9 @@ function renderApp(state, change) {
         if (state.route.name === 'backups' && state.backups.diff.loading) {
             shellRefs.panel.querySelector('[data-action="cancel-backup-diff"]')?.focus({ preventScroll: true });
         } else if (hadDiffFocus) {
-            shellRefs.panel.querySelector('[data-action="close-backup-diff-drawer"]')?.focus({ preventScroll: true });
+            const target = shellRefs.panel.querySelector('[data-action="reload-backup-diff"]') ??
+                shellRefs.panel.querySelector('[data-action="close-backup-diff-drawer"]');
+            target?.focus({ preventScroll: true });
         }
     }
 
@@ -1705,8 +1725,11 @@ function renderApp(state, change) {
         if (scroll) virtualSheets = mountVirtualSheets(scroll, state, loadMoreDataSheets, sheetPosition);
     }
 
+    const closingPreview = modalChanged && !modalMarkup && state.route.name === 'backups' &&
+        shellRefs.modal.querySelector('[data-modal-kind="backup-restore-preview"]');
     const modalFocused = modalChanged && !countsPatched && modalFocus.render(modalMarkup);
     if (!modalMarkup && !modalFocused) {
+        if (closingPreview) shellRefs.view.querySelector('[data-action="refresh-backups"]')?.focus();
         restoreWorkspaceFocus(state, focusedInput);
         restoreBrowseFocus(shellRefs.view, browseFocus, browsePage === lastRenderedBrowsePage);
     }
@@ -2730,9 +2753,26 @@ async function handleAction(actionNode) {
         case 'open-compare-backup-drawer':
             await openBackupDiffDrawer(actionNode.dataset.backupId);
             return;
-        case 'set-backup-diff-tab':
-            setBackupDiffTab(actionNode.dataset.tab);
+        case 'reload-backup-diff':
+            await reloadBackupDiff();
             return;
+        case 'copy-backup-diff-error': {
+            const details = actionNode.closest('details');
+            const status = details.querySelector('[role="status"]');
+            try {
+                await navigator.clipboard.writeText(details.querySelector('code').textContent);
+                status.textContent = 'Code copied.';
+            } catch {
+                status.textContent = 'Clipboard unavailable. Select and copy the code manually.';
+            }
+            return;
+        }
+        case 'set-backup-diff-tab': {
+            const restoreFocus = document.activeElement === actionNode && shellRefs.panel.contains(actionNode);
+            setBackupDiffTab(actionNode.dataset.tab);
+            if (restoreFocus) findControl(shellRefs.panel, actionNode)?.focus();
+            return;
+        }
         case 'cancel-backup-diff':
         case 'close-backup-diff-drawer': {
             const backupId = closeBackupDiffDrawer();
@@ -3097,6 +3137,8 @@ async function handleAction(actionNode) {
             setTableDesignerSqlPreviewVisibility(
                 actionNode.dataset.nextValue ? actionNode.dataset.nextValue === 'true' : undefined,
             );
+            shellRefs.view.querySelector('[data-action="toggle-table-designer-sql-preview"]')
+                ?.focus({ preventScroll: true });
             return;
         case 'import-table-designer-data': {
             const fileInput = document.querySelector('[data-bind="table-designer-import-file"]');
@@ -3369,6 +3411,10 @@ function focusDrawerTrigger(action, key, value) {
     if (value == null) return;
     const selector = `[data-action="${action}"][data-${key}="${CSS.escape(String(value))}"]`;
     const trigger = shellRefs.view.querySelector(selector);
+    if (action === 'open-compare-backup-drawer' && (!trigger || trigger.disabled)) {
+        shellRefs.view.querySelector('[data-action="refresh-backups"]')?.focus();
+        return;
+    }
     if (trigger?.matches('tr')) trigger.tabIndex = -1;
     trigger?.focus({ preventScroll: true });
 }
@@ -3871,57 +3917,25 @@ document.addEventListener('change', event => {
         return;
     }
 
-    if (bindNode.dataset.bind === 'table-designer-field') {
-        if (bindNode instanceof HTMLInputElement && bindNode.type === 'checkbox') {
-            updateCurrentTableDesignerField(bindNode.dataset.field, bindNode.checked);
-            return;
-        }
-
-        if (bindNode instanceof HTMLSelectElement) {
-            updateCurrentTableDesignerField(bindNode.dataset.field, bindNode.value, { notify: false });
-
-            if (!syncTableDesignerDraftUi(bindNode)) {
-                renderApp(getState());
-            }
-
-            return;
-        }
-
-        updateCurrentTableDesignerField(bindNode.dataset.field, bindNode.value, { notify: false });
-
-        if (!syncTableDesignerDraftUi(bindNode)) {
-            renderApp(getState());
-        }
-
+    // Text fields already update on input. Re-rendering on blur would replace the next focus target.
+    if (bindNode.dataset.bind === 'table-designer-field' && bindNode.type === 'checkbox') {
+        updateCurrentTableDesignerField(bindNode.dataset.field, bindNode.checked);
         return;
     }
 
-    if (bindNode.dataset.bind === 'table-designer-column-field') {
-        if (bindNode instanceof HTMLSelectElement) {
-            updateCurrentTableDesignerColumnField(bindNode.dataset.columnId, bindNode.dataset.field, bindNode.value, {
-                notify: false,
-            });
-
-            if (!syncTableDesignerDraftUi(bindNode)) {
-                renderApp(getState());
-            }
-
-            return;
-        }
-
+    if (bindNode.dataset.bind === 'table-designer-column-field' && bindNode instanceof HTMLSelectElement) {
         updateCurrentTableDesignerColumnField(bindNode.dataset.columnId, bindNode.dataset.field, bindNode.value, {
             notify: false,
         });
-
-        if (!syncTableDesignerDraftUi(bindNode)) {
-            renderApp(getState());
-        }
-
+        if (!syncTableDesignerDraftUi(bindNode)) renderApp(getState());
         return;
     }
 
     if (bindNode.dataset.bind === 'table-designer-column-flag') {
-        updateCurrentTableDesignerColumnField(bindNode.dataset.columnId, bindNode.dataset.field, bindNode.checked);
+        updateCurrentTableDesignerColumnField(bindNode.dataset.columnId, bindNode.dataset.field, bindNode.checked, {
+            notify: false,
+        });
+        if (!syncTableDesignerDraftUi(bindNode)) renderApp(getState());
         return;
     }
 

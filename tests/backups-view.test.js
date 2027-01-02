@@ -45,8 +45,9 @@ test("restore preview reverses counts, schema changes and row examples without a
     .replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
   const schema = preview("schema");
   assert.match(schema, /Safe &lt;copy&gt;/);
-  assert.match(schema, /Rows added 1 Rows changed 0 Rows removed 2 Skipped tables 1/);
-  assert.match(schema, /Row counts exclude skipped tables/);
+  assert.match(schema, /After restore/);
+  assert.match(schema, /Schema 3 Added \+1 Changed 0 Removed −2 Skipped 1/);
+  assert.match(schema, /Row counts exclude 1 skipped table\. Restoring will replace that table too\./);
   assert.match(schema, /Added view: old_view/);
   assert.match(schema, /Removed column: new_field/);
   assert.match(schema, /Removed table: new_table/);
@@ -55,6 +56,105 @@ test("restore preview reverses counts, schema changes and row examples without a
   assert.match(rows, /Rows added Column Backup item Backup only/);
   assert.match(rows, /Rows removed Column Current item Current only/);
   assert.deepEqual(data, original);
+});
+
+test("backup summaries show direction, skipped tables and unsigned zeros in both views", async () => {
+  const { renderBackupDiffDrawer, renderRestorePreview } = await loadModule();
+  const summary = { schemaChanges: 0, rowsAdded: 0, rowsChanged: 0, rowsRemoved: 0, skippedTables: 0 };
+  const diff = {
+    visible: true,
+    backupCreatedAt: "2026-06-24T12:30:00.000Z",
+    currentLabel: "Accounts <live>",
+    data: { summary, schema: { added: [], changed: [], removed: [] }, data: { tables: [] } },
+  };
+  const compare = () => renderBackupDiffDrawer(createState({ backups: { diff } }));
+  const preview = () => renderRestorePreview(diff);
+  const text = html => html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+  for (const result of [compare(), preview()]) {
+    assert.match(text(result), /Schema 0 Added 0 Changed 0 Removed 0 Skipped 0/);
+    assert.match(result, /No changes found/);
+    assert.doesNotMatch(result, /data-backup-diff-skipped|Row counts exclude/);
+  }
+
+  summary.skippedTables = 2;
+  const direct = text(compare());
+  const reverse = text(preview());
+  assert.match(direct, /Since backup \d+ Jun 2026, \d\d:\d\d → to Accounts &lt;live&gt;/);
+  assert.match(reverse, /After restore Accounts &lt;live&gt; → to \d+ Jun 2026, \d\d:\d\d/);
+  for (const result of [direct, reverse]) {
+    assert.match(result, /Row counts exclude 2 skipped tables\./);
+    assert.doesNotMatch(result, /No changes found/);
+  }
+  assert.doesNotMatch(direct, /Restoring will replace/);
+  assert.match(reverse, /Restoring will replace those tables too\./);
+});
+
+test("the Backups dialog names the active database and keeps edits on failure while Connections retains its defaults", async t => {
+  const store = await import("../frontend/js/store.js?manual-backup");
+  const { renderModal } = await import("../frontend/js/components/modal.js");
+  const active = { id: "local", label: "Ledger & <June>", path: "/tmp/ledger.db" };
+  t.mock.method(globalThis, "fetch", async (url, { method }) => {
+    if (url === "/api/backups" && method === "POST") {
+      return Response.json({ success: false, message: "Backup failed" }, { status: 500 });
+    }
+    return Response.json({ success: true, data: url === "/api/connections/active" ? active : [] });
+  });
+
+  await store.setRoute({ name: "connections", path: "/connections", params: {} });
+  await store.createActiveConnectionBackup();
+  const connections = renderModal(store.getState());
+  assert.match(connections, /<h2[^>]*>\s*Create backup\s*<\/h2>/);
+  assert.doesNotMatch(connections, /Managed SQLite snapshot/);
+  assert.match(connections, /placeholder="Manual backup"[^>]*value=""/);
+  assert.match(connections, /placeholder="Optional backup notes"/);
+  store.closeModal();
+
+  await store.setRoute({ name: "backups", path: "/backups", params: {} });
+  store.openCreateBackupModal({ name: "Before migration" });
+  const html = renderModal(store.getState());
+  assert.match(html, /<code>Ledger &amp; &lt;June&gt;<\/code>/);
+  assert.match(html, /value="Before migration"/);
+  assert.doesNotMatch(html, /Managed SQLite snapshot|Optional backup notes/);
+
+  await store.submitCreateBackupConfirmation({ name: "Revised", notes: "One & two" });
+  const failed = renderModal(store.getState());
+  assert.match(failed, /Backup failed/);
+  assert.match(failed, /value="Revised"/);
+  assert.match(failed, /One &amp; two<\/textarea>/);
+});
+
+test("backup deletion identifies missing files and keeps the selected backup on failure", async t => {
+  const store = await import("../frontend/js/store.js?delete-backup");
+  const { renderModal } = await import("../frontend/js/components/modal.js");
+  const backup = {
+    id: "chosen", name: "Accounts <trial>", fileExists: false,
+    fileName: "Ledger & " + "June".repeat(45) + ".SQLite", createdAt: "2026-06-21T11:42:18.000Z",
+  };
+  t.mock.method(globalThis, "fetch", async (url, { method }) => {
+    if (url === "/api/backups/chosen" && method === "DELETE") {
+      return Response.json({ success: false, message: "Backup is busy" }, { status: 409 });
+    }
+    if (url === "/api/connections/active") return Response.json({ success: true, data: { id: "local" } });
+    const data = url === "/api/backups" ? [backup] : [];
+    return Response.json({ success: true, data });
+  });
+  await store.refreshCurrentRoute();
+  await store.setRoute({ name: "backups", path: "/backups", params: {} });
+  store.openDeleteBackupModal(backup.id);
+  const html = renderModal(store.getState());
+  assert.match(html, /aria-describedby="delete-backup-description"/);
+  assert.match(html, /Accounts &lt;trial&gt;/);
+  assert.ok(html.includes("Ledger &amp; " + "June".repeat(45) + ".SQLite</code>"));
+  assert.match(html, /delete the file if it exists/);
+
+  const pending = store.submitDeleteBackupConfirmation();
+  store.closeModal();
+  assert.match(renderModal(store.getState()), /type="submit" disabled/);
+  assert.equal(await pending, false);
+  assert.match(renderModal(store.getState()), /role="alert"[\s\S]*Backup is busy/);
+  assert.equal(store.getState().modal.backupId, backup.id);
+  store.closeModal();
+  assert.equal(store.getState().modal, null);
 });
 
 test("backup manager renders empty state and create action", async () => {
@@ -197,6 +297,22 @@ test("backup comparison shows the current table and row progress with an accessi
   assert.doesNotMatch(comparing, /set-backup-diff-tab/);
 });
 
+test("only recoverable comparisons offer reload and codes are escaped in technical details", async () => {
+  const { renderBackupDiffDrawer, renderRestorePreview } = await loadModule();
+  const diff = { visible: true, error: { code: "BACKUP_DATABASE_CHANGED", canReload: true } };
+  const drawer = loading => renderBackupDiffDrawer(createState({ backups: { diff, loading } }));
+  for (const html of [drawer(false), renderRestorePreview(diff)]) {
+    assert.match(html, /role="alert"[\s\S]*The database changed/);
+    assert.match(html, /data-action="reload-backup-diff"[^>]*>\s*Reload comparison/);
+    assert.match(html, /<summary[^>]*>Technical details<\/summary>[\s\S]*BACKUP_DATABASE_CHANGED[\s\S]*Copy code/);
+    assert.doesNotMatch(html, /data-action="backup-safety-continue"/);
+  }
+  assert.match(drawer(true), /data-action="reload-backup-diff" disabled/);
+  diff.error = { code: "ERROR<code>", message: "Invalid <file>" };
+  assert.match(drawer(false), /Invalid &lt;file&gt;[\s\S]*ERROR&lt;code&gt;/);
+  assert.doesNotMatch(drawer(false), /reload-backup-diff/);
+});
+
 test("backup manager renders compare results in the right drawer", async () => {
   const { renderBackupsView } = await loadModule();
   const rendered = renderBackupsView(
@@ -280,7 +396,10 @@ test("backup manager renders compare results in the right drawer", async () => {
     })
   );
 
-  assert.match(rendered.panel, /Backup Compare/);
+  assert.match(rendered.panel, /aria-label="Backup comparison"/);
+  assert.match(rendered.panel, /Since backup/);
+  assert.match(rendered.panel, /<dt aria-label="Rows added">Added<\/dt>\s*<dd>\+1<\/dd>/);
+  assert.doesNotMatch(rendered.panel, /data-backup-diff-skipped|After restore/);
   assert.match(rendered.panel, /Before migration/);
   assert.match(rendered.panel, /Customers/);
   assert.doesNotMatch(rendered.panel, />\s*Base\s*</);

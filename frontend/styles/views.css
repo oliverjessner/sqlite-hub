@@ -274,7 +274,7 @@
     display: flex;
     flex: 1;
     flex-direction: column;
-    gap: var(--spacing-4);
+    gap: var(--spacing-2);
     min-height: 0;
     min-width: 0;
 }
@@ -314,11 +314,10 @@
 }
 
 .table-designer-workspace__bottom {
-    flex: 0 0 34%;
-}
-
-.table-designer-workspace__bottom.is-collapsed {
+    display: flex;
     flex: 0 0 auto;
+    flex-direction: column;
+    max-height: min(28%, 17rem);
 }
 
 .structure-view,
@@ -985,10 +984,6 @@
         flex-basis: 18rem;
         max-width: none;
         width: 100%;
-    }
-
-    .table-designer-workspace__bottom {
-        flex-basis: 280px;
     }
 }
 

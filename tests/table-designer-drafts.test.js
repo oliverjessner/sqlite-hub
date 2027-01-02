@@ -8,10 +8,24 @@ function existing(name, type = "TEXT") {
   };
 }
 
-async function fixture(t) {
+const previewKey = "sqlite_hub_table_designer_sql_preview_visible";
+
+async function fixture(t, preferences = new Map()) {
   const previous = global.window;
+  const previousStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: key => preferences.get(key) ?? null,
+      setItem: (key, value) => preferences.set(key, value),
+    },
+  });
   global.window = { setTimeout() {}, clearTimeout() {} };
-  t.after(() => { global.window = previous; });
+  t.after(() => {
+    global.window = previous;
+    if (previousStorage) Object.defineProperty(globalThis, "localStorage", previousStorage);
+    else delete globalThis.localStorage;
+  });
   const session = {
     tables: new Map([["notes", existing("notes")], ["other", existing("other")]]),
     writes: [],
@@ -39,6 +53,46 @@ async function fixture(t) {
   return { store, open, designer, session, ok };
 }
 
+test("SQL preview follows pending changes without storing automatic decisions", async t => {
+  const preferences = new Map();
+  const { store, open, designer, session, ok } = await fixture(t, preferences);
+  await open("table-designer/notes");
+  assert.equal(designer().sqlPreviewVisible, false);
+  store.updateCurrentTableDesignerField("tableName", "articles", { notify: false });
+  assert.equal(designer().sqlPreviewVisible, true);
+  assert.match(designer().draft.sqlPreview, /RENAME TO "articles"/);
+  store.updateCurrentTableDesignerField("tableName", "notes", { notify: false });
+  assert.equal(designer().sqlPreviewVisible, false);
+
+  const newColumn = store.addCurrentTableDesignerColumn();
+  assert.equal(designer().sqlPreviewVisible, true);
+  store.removeCurrentTableDesignerColumn(newColumn);
+  assert.equal(designer().sqlPreviewVisible, false);
+
+  store.updateCurrentTableDesignerField("tableName", "articles");
+  session.save = () => ok({ savedTableName: "articles", draft: existing("articles") });
+  assert.equal(await store.saveCurrentTableDesignerDraft(), "articles");
+  assert.equal(designer().sqlPreviewVisible, false);
+  assert.equal(preferences.has(previewKey), false);
+});
+
+for (const visible of [true, false]) {
+  test(`SQL preview respects an explicit ${visible ? "open" : "closed"} preference`, async t => {
+    const preferences = new Map([[previewKey, String(visible)]]);
+    const { store, open, designer } = await fixture(t, preferences);
+    await open("table-designer/notes");
+    assert.equal(designer().sqlPreviewVisible, visible);
+    store.addCurrentTableDesignerColumn();
+    assert.equal(designer().sqlPreviewVisible, visible);
+    store.setTableDesignerSqlPreviewVisibility(!visible);
+    assert.equal(preferences.get(previewKey), String(!visible));
+    await open("table-designer/other");
+    assert.equal(designer().sqlPreviewVisible, !visible);
+    await open("table-designer/notes");
+    assert.equal(designer().sqlPreviewVisible, !visible);
+  });
+}
+
 test("Table Designer retains incomplete edits by original table and revalidates the live schema", async t => {
   const { store, open, designer, session } = await fixture(t);
   await open("table-designer/notes");
@@ -52,6 +106,7 @@ test("Table Designer retains incomplete edits by original table and revalidates 
   store.updateCurrentTableDesignerField("tableName", "elsewhere");
   await open("table-designer/notes");
   assert.deepEqual(designer().draft, draft);
+  assert.equal(designer().sqlPreviewVisible, true);
   store.updateCurrentTableDesignerColumnField(column, "name", "views");
   assert.equal(designer().draft.canSave, true);
   session.tables.set("notes", existing("notes", "INTEGER"));
@@ -64,6 +119,7 @@ test("Table Designer retains incomplete edits by original table and revalidates 
   const discard = store.discardCurrentTableDraft();
   store.confirmDiscardTableDraft();
   await discard;
+  assert.equal(designer().sqlPreviewVisible, false);
   assert.equal(designer().draft.tableName, "notes");
   assert.equal(designer().draft.columns[0].type, "INTEGER");
   await open("table-designer/other");
@@ -74,6 +130,7 @@ test("Table Designer retains incomplete edits by original table and revalidates 
 test("a replacement import needs explicit consent and failed saves keep the draft and row mapping", async t => {
   const { store, open, designer, session } = await fixture(t);
   await open("table-designer/new");
+  assert.equal(designer().sqlPreviewVisible, false);
   store.addCurrentTableDesignerColumn();
   assert.equal(store.hasUnsavedTableDrafts(), true);
   const importFile = () => store.queueTableDesignerImport("sample.tsv", "id\tname\n1\tAda", { format: "tsv" });
@@ -87,6 +144,7 @@ test("a replacement import needs explicit consent and failed saves keep the draf
   store.confirmDiscardTableDraft();
   assert.equal((await second).importedRowCount, 1);
   await open("table-designer/new");
+  assert.equal(designer().sqlPreviewVisible, true);
   store.updateCurrentTableDesignerField("fillImportedRows", false);
   const before = designer().draft;
   assert.equal(await store.saveCurrentTableDesignerDraft(), null);

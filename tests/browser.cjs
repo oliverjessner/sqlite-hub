@@ -199,6 +199,87 @@ test("Logs keep active filters visible and group repeated errors locally across 
   assert.equal(await summary.isVisible(), false);
 });
 
+test("backup creation suggests an editable local timestamp and only saves on confirmation", async t => {
+  const { page, url, sample, services } = await createBrowserSession(t, { sampleFile: "CustomerLedger.db" });
+  const writes = [];
+  page.on("request", request => {
+    if (request.method() === "POST" && request.url() === url + "/api/backups") writes.push(request.postDataJSON());
+  });
+  await page.goto(url + "/#/backups");
+  await page.getByText("No backups yet", { exact: true }).waitFor();
+  const trigger = page.locator('[data-action="open-create-backup-modal"]').first();
+  const dialog = page.locator('[data-modal-kind="create-backup"]');
+  const name = dialog.getByLabel("Name", { exact: true });
+  const notes = dialog.getByLabel("Notes (optional)", { exact: true });
+  const time = await page.evaluate(() => new Date(2027, 0, 1, 17, 45).getTime());
+  for (const [index, action] of ["Escape", "Cancel", "Create backup"].entries()) {
+    await page.clock.setFixedTime(time + index * 60_000);
+    await trigger.click();
+    await dialog.waitFor();
+    assert.ok((await dialog.innerText()).includes(sample.label));
+    assert.doesNotMatch(await dialog.textContent(), /Managed SQLite snapshot/);
+    assert.ok(await name.evaluate(input => document.activeElement === input));
+    assert.equal(await name.inputValue(), `Manual backup · 1 Jan 2027, 17:${45 + index}`);
+    assert.equal(await notes.inputValue(), "");
+    assert.equal(await notes.getAttribute("placeholder"), null);
+    await name.fill("Before invoice import");
+    assert.deepEqual(writes, []);
+    assert.equal(services.backupService.listBackups().length, 0);
+    if (action === "Escape") {
+      await page.keyboard.press("Escape");
+      assert.equal(await name.inputValue(), "");
+      assert.deepEqual(writes, []);
+      await page.keyboard.press("Escape");
+    } else {
+      await dialog.getByRole("button", { name: action }).click();
+    }
+    await dialog.waitFor({ state: "hidden" });
+    if (action !== "Create backup") assert.ok(await trigger.evaluate(button => button === document.activeElement));
+  }
+  assert.equal(writes.length, 1);
+  const backups = services.backupService.listBackups();
+  assert.equal(backups.length, 1);
+  assert.equal(backups[0].name, "Before invoice import");
+  assert.equal(backups[0].notes, null);
+  assert.equal(backups[0].status, "verified");
+});
+
+test("backup deletion defaults to Cancel and removes only the confirmed file among similar backups", async t => {
+  const { page, url, services: { backupService } } = await createBrowserSession(t);
+  // Backup filenames have second precision.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() - 60_000 });
+  const selected = await backupService.createActiveBackup({ name: "Before import 1" });
+  t.mock.timers.reset();
+  const other = await backupService.createActiveBackup({ name: "Before import 10" });
+  const deletes = [];
+  page.on("request", request => {
+    if (request.method() === "DELETE") deletes.push(request.url());
+  });
+
+  await page.goto(url + "/#/backups");
+  const trigger = page.locator(`[data-action="open-delete-backup-modal"][data-backup-id="${selected.id}"]`);
+  const dialog = page.getByRole("dialog", { name: "Delete this backup?", exact: true });
+  const cancel = dialog.getByRole("button", { name: "Cancel" });
+  for (const action of ["Escape", "Cancel", "Delete backup"]) {
+    await trigger.click();
+    await dialog.waitFor();
+    assert.ok(await cancel.evaluate(button => button === document.activeElement));
+    assert.ok(await dialog.getByText(selected.name, { exact: true }).isVisible());
+    assert.equal(await dialog.locator("time").getAttribute("datetime"), selected.createdAt);
+    assert.equal(await dialog.locator("code").innerText(), selected.fileName);
+    assert.deepEqual(deletes, []);
+    assert.ok(fs.existsSync(selected.path) && fs.existsSync(other.path));
+    if (action === "Escape") await page.keyboard.press("Escape");
+    else await dialog.getByRole("button", { name: action }).click();
+    await dialog.waitFor({ state: "hidden" });
+    if (action !== "Delete backup") assert.ok(await trigger.evaluate(button => button === document.activeElement));
+  }
+  assert.deepEqual(deletes, [url + "/api/backups/" + selected.id]);
+  assert.equal(fs.existsSync(selected.path), false);
+  assert.ok(fs.existsSync(other.path));
+  assert.deepEqual(backupService.listBackups().map(backup => backup.id), [other.id]);
+});
+
 test("backup comparison cancels a locked reader, restores focus and can be reopened", async t => {
   const { page, url, connectionManager, services, sample } = await createBrowserSession(t);
   const db = connectionManager.getActiveDatabase();
@@ -237,6 +318,149 @@ test("backup comparison cancels a locked reader, restores focus and can be reope
   assert.deepEqual(await cells.allTextContents(), ["title", "Old title", "New title"]);
   await page.locator('[data-action="close-backup-diff-drawer"]').click();
   await page.locator(trigger + ":focus").waitFor();
+});
+
+test("backup comparison and restore preview show opposite row totals on both tabs without writes", async t => {
+  const { page, url, connectionManager, services, sample } = await createBrowserSession(t);
+  const db = connectionManager.getActiveDatabase();
+  db.exec(`
+    INSERT INTO notes VALUES (1, 'Original'), (2, 'Backup only');
+    CREATE TABLE logs (message TEXT);
+    INSERT INTO logs VALUES ('Before');
+  `);
+  const source = await services.backupService.createActiveBackup({ name: "Original copy" });
+  db.exec(`
+    UPDATE notes SET title = 'Current' WHERE id = 1;
+    DELETE FROM notes WHERE id = 2;
+    INSERT INTO notes VALUES (3, 'Live first'), (4, 'Live second');
+    UPDATE logs SET message = 'After';
+    CREATE TABLE current_only (id INTEGER PRIMARY KEY);
+  `);
+
+  const writes = [];
+  await page.route(url => url.pathname.startsWith("/api/backups"), route => {
+    const request = route.request();
+    if (request.method() === "GET") return route.continue();
+    writes.push(request.url());
+    return route.abort();
+  });
+  async function checkDiff(root, heading, totals, schemaChange, added, removed) {
+    const summary = root.locator("dl.backup-diff-summary");
+    const warning = root.locator("[data-backup-diff-skipped]");
+    await root.getByText(schemaChange).waitFor();
+    for (const tab of ["schema", "data"]) {
+      const button = root.locator(`[data-action="set-backup-diff-tab"][data-tab="${tab}"]`);
+      if (tab === "data") {
+        await button.press("Enter");
+        assert.ok(await button.evaluate(element => document.activeElement === element));
+      }
+      await root.locator(`[data-tab="${tab}"][aria-pressed="true"]`).waitFor();
+      await root.getByRole("heading", { name: heading, exact: true }).waitFor();
+      const values = await summary.locator("dd").allTextContents();
+      assert.deepEqual(values.map(value => value.trim()), totals);
+      await warning.waitFor();
+      assert.match(await warning.textContent(), /skipped/i);
+    }
+    await root.getByText("logs", { exact: true }).waitFor();
+    await root.getByText("No stable key", { exact: true }).waitFor();
+    await root.locator("details summary").filter({ hasText: "notes" }).click();
+    const groups = root.locator("details section");
+    await groups.filter({ hasText: "Rows added" }).getByText(added, { exact: true }).waitFor();
+    await groups.filter({ hasText: "Rows removed" }).getByText(removed, { exact: true }).waitFor();
+    const changed = groups.filter({ hasText: "Rows changed" }).locator("tbody td");
+    assert.deepEqual(await changed.allTextContents(), ["title", "Original", "Current"]);
+  }
+
+  await page.goto(url + "/#/backups");
+  await page.locator('[data-action="open-compare-backup-drawer"]').click();
+  await checkDiff(page.locator("#app-panel"), "Since backup", ["1", "+2", "1", "−1", "1"],
+    /Added\s+table: current_only/, "Live first", "Backup only");
+  await page.locator('[data-action="close-backup-diff-drawer"]').click();
+  await page.locator('[data-action="open-restore-backup-modal"]').click();
+  const safety = page.locator('[data-modal-kind="backup-safety"]');
+  await safety.locator('[data-action="preview-restore-backup"]').click();
+  const preview = page.locator('[data-modal-kind="backup-restore-preview"]');
+  await checkDiff(preview, "After restore", ["1", "+1", "1", "−2", "1"],
+    /Removed\s+table: current_only/, "Backup only", "Live first");
+  await page.keyboard.press("Escape");
+  await safety.locator('[data-action="backup-safety-cancel"]').click();
+  await safety.waitFor({ state: "hidden" });
+  assert.deepEqual(writes, []);
+  assert.ok(!services.backupService.getBackup(source.id).lastRestoredAt);
+  assert.deepEqual(committedTitles(sample), ["Current", "Live first", "Live second"]);
+  assert.equal(db.prepare("SELECT message FROM logs").pluck().get(), "After");
+});
+
+test("backup comparison reloads the same backup after a stale session or interrupted preview without writes", async t => {
+  const { page, url, connectionManager, services, sample, other } = await createBrowserSession(t, { withSecondConnection: true });
+  const db = connectionManager.getActiveDatabase();
+  db.exec("PRAGMA journal_mode = DELETE; INSERT INTO notes VALUES (1, 'Original')");
+  const backup = await services.backupService.createActiveBackup({ name: "Original copy" });
+  db.exec("INSERT INTO notes VALUES (2, 'Live only')");
+  const endpoint = `/api/backups/${backup.id}/diff`;
+  const sessions = [];
+  const writes = [];
+  await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", { value: {
+    async writeText(text) { window.copiedCode = text; },
+  } }));
+  await page.route(url => url.pathname.startsWith("/api/backups"), route => {
+    const request = route.request();
+    if (new URL(request.url()).pathname === endpoint) sessions.push(request.headers()["x-database-session"]);
+    if (request.method() === "GET") return route.continue();
+    writes.push(request.url());
+    return route.abort();
+  });
+  function reopen() {
+    connectionManager.selectActiveConnection(other.id);
+    connectionManager.selectActiveConnection(sample.id);
+    return connectionManager.activeSession.id;
+  }
+  async function reload(root, code, heading, totals) {
+    const button = root.locator('[data-action="reload-backup-diff"]');
+    await button.waitFor();
+    assert.match(await button.textContent(), /Reload comparison/);
+    const details = root.locator("details").filter({ hasText: "Technical details" });
+    const copy = details.locator('[data-action="copy-backup-diff-error"]');
+    assert.equal(await copy.isVisible(), false);
+    await details.locator("summary").press("Enter");
+    assert.ok((await details.innerText()).includes(code));
+    await copy.press("Enter");
+    assert.equal(await page.evaluate(() => window.copiedCode), code);
+    await button.press("Enter");
+    await root.getByRole("heading", { name: heading, exact: true }).waitFor();
+    assert.deepEqual(await root.locator(".backup-diff-summary dd").allTextContents(), totals);
+    assert.equal(await button.count(), 0);
+  }
+
+  const first = connectionManager.activeSession.id;
+  await page.goto(url + "/#/backups");
+  const compare = page.locator('[data-action="open-compare-backup-drawer"]');
+  await compare.waitFor();
+  const second = reopen();
+  await compare.click();
+  await reload(page.locator("#app-panel"), "BACKUP_DATABASE_CHANGED", "Since backup", ["0", "+1", "0", "0", "0"]);
+  await page.keyboard.press("Escape");
+
+  // Hold the reader until the stream has started, then invalidate its session.
+  await page.locator('[data-action="open-restore-backup-modal"]').click();
+  const safety = page.locator('[data-modal-kind="backup-safety"]');
+  const trigger = '[data-action="preview-restore-backup"]';
+  await safety.locator("[data-latest-verified-backup] time").waitFor();
+  connectionManager.getActiveDatabase().exec("BEGIN EXCLUSIVE");
+  const [response] = await Promise.all([
+    page.waitForResponse(r => new URL(r.url()).pathname === endpoint),
+    safety.locator(trigger).click(),
+  ]);
+  assert.equal(response.status(), 200);
+  const third = reopen();
+  const preview = page.locator('[data-modal-kind="backup-restore-preview"]');
+  await reload(preview, "BACKUP_DIFF_DATABASE_CHANGED", "After restore", ["0", "0", "0", "−1", "0"]);
+  await page.keyboard.press("Escape");
+  await safety.locator(trigger + ":focus").waitFor();
+  await safety.locator('[data-action="backup-safety-cancel"]').click();
+  assert.deepEqual(sessions, [first, second, second, third]);
+  assert.deepEqual(writes, []);
+  assert.deepEqual(committedTitles(sample), ["Original", "Live only"]);
 });
 
 test("restore preview compares the selected backup and returns to confirmation without writes", async t => {
@@ -303,6 +527,98 @@ test("restore preview compares the selected backup and returns to confirmation w
   assert.deepEqual(committedTitles(sample), ["Current", "Only in live database"]);
   assert.ok(db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'current_only'").get());
 });
+
+test("restore keeps the selected source and keyboard focus when the last backup lookup fails on mobile", async t => {
+  const { page, url, services, sample } = await createBrowserSession(t);
+  const source = await services.backupService.createActiveBackup({ name: "Weekly <snapshot>" });
+  const lookup = Promise.withResolvers();
+  await page.route(url => url.pathname === "/api/backups/latest-verified", route => lookup.resolve(route));
+  await page.setViewportSize({ width: 390, height: 740 });
+  await page.goto(url + "/#/backups");
+  const trigger = page.locator(`[data-action="open-restore-backup-modal"][data-backup-id="${source.id}"]`);
+  await trigger.click();
+  const dialog = page.getByRole("dialog", { name: `Restore ${sample.label}?`, exact: true });
+  await dialog.locator('[data-action="backup-safety-cancel"]:focus').waitFor();
+  await page.keyboard.press("Shift+Tab");
+  const preview = dialog.getByRole("button", { name: "Preview changes" });
+  assert.ok(await preview.evaluate(button => button === document.activeElement));
+  await (await lookup.promise).fulfill({ status: 503, json: { success: false, message: "Unavailable" } });
+  const warning = dialog.getByRole("alert");
+  await warning.waitFor();
+  assert.match(await warning.innerText(), /Could not check.*verified backup/);
+  assert.ok(await preview.evaluate(button => button === document.activeElement));
+  assert.ok(await dialog.getByText(source.name, { exact: true }).isVisible());
+  assert.equal(await dialog.locator(".restore-source time").getAttribute("datetime"), source.createdAt);
+  assert.ok(await dialog.locator(".backup-safety-actions").evaluate(row => row.scrollWidth <= row.clientWidth));
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  assert.ok(await trigger.evaluate(button => button === document.activeElement));
+});
+
+async function openRestoreChoice(t) {
+  const { page, url, connectionManager, services, sample } = await createBrowserSession(t);
+  const { backupService } = services;
+  const db = connectionManager.getActiveDatabase();
+  db.exec("INSERT INTO notes VALUES (1, 'Original')");
+  // Keep the source and safety backup in distinct second-resolution files.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() - 60_000 });
+  const source = await backupService.createActiveBackup({ name: "Original copy" });
+  t.mock.timers.reset();
+  db.exec("UPDATE notes SET title = 'Current'");
+
+  const posts = [];
+  page.on("request", request => {
+    const pathname = new URL(request.url()).pathname;
+    if (request.method() === "POST" && pathname.startsWith("/api/backups")) posts.push(pathname);
+  });
+  await page.goto(url + "/#/backups");
+  await page.locator(`[data-action="open-restore-backup-modal"][data-backup-id="${source.id}"]`).click();
+  const dialog = page.locator('[data-modal-kind="backup-safety"]');
+  const create = dialog.locator('[data-action="backup-safety-create"]');
+  const skip = dialog.locator('[data-action="backup-safety-continue"]');
+  assert.match(await create.textContent(), /Back up & restore/);
+  assert.match(await skip.textContent(), /Restore without backup/);
+  return { page, sample, backupService, source, posts, dialog, create, skip };
+}
+
+for (const withBackup of [true, false]) {
+  test(`restore replaces the active database ${withBackup ? "with" : "without"} a safety backup`, async t => {
+    const { page, sample, backupService, source, posts, dialog, create, skip } = await openRestoreChoice(t);
+    const restore = `/api/backups/${source.id}/restore`;
+    await Promise.all([waitForSuccessfulPost(page, restore), (withBackup ? create : skip).click()]);
+    await dialog.waitFor({ state: "hidden" });
+    assert.deepEqual(posts, withBackup ? ["/api/backups", restore] : [restore]);
+    assert.deepEqual(committedTitles(sample), ["Original"]);
+    assert.ok(backupService.getBackup(source.id).lastRestoredAt);
+    const copies = backupService.listBackups().filter(backup => backup.id !== source.id);
+    assert.equal(copies.length, withBackup ? 1 : 0);
+    if (withBackup) {
+      assert.equal(copies[0].type, "pre_restore");
+      assert.equal(copies[0].status, "verified");
+      assert.deepEqual(committedTitles(copies[0]), ["Current"]);
+    }
+  });
+}
+
+for (const status of [500, 200]) {
+  test(`failed safety backup (HTTP ${status}) never submits a restore`, async t => {
+    const { page, sample, backupService, source, posts, dialog, create } = await openRestoreChoice(t);
+    const message = status === 500 ? "Could not write backup." : "Backup verification failed.";
+    // A verification failure can arrive as a successful request with a failed backup record.
+    const json = status === 500 ? { success: false, message }
+      : { success: true, data: { status: "failed", errorMessage: message } };
+    await page.route("**/api/backups", route => route.request().method() === "POST"
+      ? route.fulfill({ status, json }) : route.continue());
+    await create.click();
+    const error = dialog.getByRole("alert").filter({ hasText: message });
+    await error.waitFor();
+    if (status === 200) assert.match(await error.innerText(), /Nothing was restored/);
+    assert.ok(await create.isEnabled());
+    assert.deepEqual(posts, ["/api/backups"]);
+    assert.ok(!backupService.getBackup(source.id).lastRestoredAt);
+    assert.deepEqual(committedTitles(sample), ["Current"]);
+  });
+}
 
 async function openEditor(t, options = {}) {
   const session = await createBrowserSession(t, options);
@@ -2396,6 +2712,77 @@ for (const source of ["displayed", "run"]) {
   });
 }
 
+test("Table Designer previews the exact foreign key addition saved to SQLite", async t => {
+  const { page, url, connectionManager } = await createBrowserSession(t);
+  const db = connectionManager.getActiveDatabase();
+  db.exec("CREATE TABLE categories (id INTEGER PRIMARY KEY)");
+  await page.goto(url + "/#/table-designer/notes");
+  const add = page.locator('[data-action="add-table-designer-column"]');
+  const preview = page.locator(".table-designer-preview__body");
+  const save = page.locator("[data-table-designer-save-button]");
+  await add.waitFor();
+  assert.equal(await preview.isVisible(), false);
+  await add.click();
+  const row = page.locator(".table-designer-grid__row").nth(2);
+  const name = row.locator('[data-bind="table-designer-column-field"][data-field="name"]');
+  await name.fill("category_id");
+  for (const label of ["Not null", "Unique", "PK"]) {
+    await row.getByRole("checkbox", { name: `${label} for category_id`, exact: true }).waitFor();
+  }
+  await row.locator('[data-field="type"]').selectOption("INTEGER");
+  const table = row.locator('[data-field="referencesTable"]');
+  const column = row.locator('[data-field="referencesColumn"]');
+  assert.ok(await table.isVisible());
+  assert.equal(await column.isVisible(), false);
+  await table.selectOption("categories");
+  await column.selectOption("id");
+  assert.match(await preview.innerText(), /REFERENCES "categories"\("id"\)/);
+  await table.selectOption("");
+  assert.equal(await column.isVisible(), false);
+  assert.doesNotMatch(await preview.innerText(), /REFERENCES/);
+  assert.ok(await save.isEnabled());
+  await table.selectOption("categories");
+  assert.equal(await column.inputValue(), "");
+  assert.ok(await save.isDisabled());
+  await column.selectOption("id");
+  const sql = await preview.innerText();
+  assert.equal(sql, 'ALTER TABLE "notes" ADD COLUMN "category_id" INTEGER REFERENCES "categories"("id");');
+  const [response] = await Promise.all([waitForSuccessfulPost(page, "/api/table-designer/save"), save.click()]);
+  assert.deepEqual((await response.json()).data.executedSql, [sql]);
+  const keys = db.prepare('SELECT "from", "table", "to" FROM pragma_foreign_key_list(?)').all("notes");
+  assert.deepEqual(keys, [{ from: "category_id", table: "categories", to: "id" }]);
+  await preview.waitFor({ state: "hidden" });
+});
+
+test("Table Designer shows blocked column edits and respects manual SQL preview visibility", async t => {
+  const { page, url } = await createBrowserSession(t);
+  await page.goto(url + "/#/table-designer/notes");
+  const title = page.locator('[data-bind="table-designer-column-field"][data-field="name"]').nth(1);
+  const preview = page.locator(".table-designer-preview__body");
+  const toggle = page.locator('[data-action="toggle-table-designer-sql-preview"]');
+  const unique = page.getByRole("checkbox", { name: "Unique for title", exact: true });
+  await unique.press("Space");
+  assert.ok(await unique.evaluate(input => input === document.activeElement));
+  assert.match(await preview.innerText(), /UNIQUE Change Requires Rebuild/);
+  await unique.press("Space");
+  await preview.waitFor({ state: "hidden" });
+  await title.fill("headline");
+  assert.match(await preview.innerText(), /Column Rename Requires Rebuild/);
+  assert.ok(await page.locator("[data-table-designer-save-button]").isDisabled());
+  await title.fill("title");
+  await preview.waitFor({ state: "hidden" });
+  await title.fill("headline");
+  await preview.waitFor();
+  await toggle.press("Enter");
+  await preview.waitFor({ state: "hidden" });
+  assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+  assert.ok(await toggle.evaluate(button => button === document.activeElement));
+  await title.fill("summary");
+  assert.equal(await preview.isVisible(), false);
+  await toggle.press("Enter");
+  assert.match(await preview.innerText(), /Renaming column title to summary/);
+});
+
 async function openImportedTableDraft(t, options) {
   const session = await openEditor(t, options);
   const { page, editor } = session;
@@ -2966,14 +3353,14 @@ test("the logo opens Connections with the active file first and accessible actio
 
   const modal = page.locator("#modal-root");
   const heading = modal.locator("h2");
-  for (const [label, content] of [
-    ["Open Database", '[data-form="open-connection"]'],
-    ["Create Database", '[data-form="create-connection"]'],
+  for (const [label, title, content] of [
+    ["Open Database", "Open database", '[data-form="open-connection"]'],
+    ["Create Database", "Create database", '[data-form="create-connection"]'],
   ]) {
     await page.getByRole("button", { name: label, exact: true }).click();
     await modal.locator(content).waitFor({ state: "attached" });
     await heading.waitFor();
-    assert.equal((await heading.textContent()).trim(), label);
+    assert.equal((await heading.textContent()).trim(), title);
     await page.keyboard.press("Escape");
     await heading.waitFor({ state: "detached" });
   }
@@ -3103,6 +3490,67 @@ test("connection cards use database icons while sidebar and dialog initials foll
   await search.fill("research");
   assert.deepEqual(await connectionCardIds(page), [sample.id]);
   await checkCard("Production Database");
+});
+
+test("shared dialogs use readable headings and actions that fit a narrow screen", async t => {
+  const { page, url } = await createBrowserSession(t);
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.goto(url + "/#/connections");
+  await page.locator(".connection-card.is-active").waitFor();
+  const issues = await page.evaluate(async () => {
+    const { getState } = await import("/js/store.js");
+    const { renderModal } = await import("/js/components/modal.js");
+    const { replaceChildrenFromRenderedMarkup } = await import("/js/utils/dom.js");
+    const state = getState();
+    const db = state.connections.active;
+    const column = { tableName: "notes", columnName: "noteTitle", newColumnName: "title" };
+    const tag = "CustomerBillingAndReportingProduction";
+    const change = { action: "changed", objectType: "column", name: "noteTitle", before: "TEXT", after: "columnName".repeat(12) };
+    const diff = {
+      summary: { schemaChanges: 1 },
+      schema: { added: [], removed: [], changed: [{ name: "notes", changes: [change] }] },
+      data: { tables: [] },
+    };
+    const backups = { ...state.backups, diff: { ...state.backups.diff, data: diff } };
+    const cases = [
+      "open-connection", "create-connection", "transaction-switch",
+      { kind: "edit-connection", connection: db, assignedTags: [{ name: tag }] },
+      "import-sql", "create-backup", { kind: "create-backup", backupDatabase: db.label }, "edit-backup", "delete-backup",
+      { kind: "backup-safety", operation: "query" }, { kind: "backup-safety", operation: "restore", restoreTargetLabel: db.label },
+      "backup-restore-preview", { kind: "generate-types", scope: "all", result: { files: [{ fileName: "Note.ts" }] } },
+      { kind: "generate-data", tableName: "notes", rowCount: 10 }, "delete-row", "row-update-preview",
+      { kind: "rename-data-sheet-column", ...column }, { kind: "delete-data-sheet-column", ...column },
+      "chart-editor", "delete-chart", "delete-query-history", "clear-query-history", "discard-table-draft",
+      "delete-api-token", "query-export", "data-export", { kind: "copy-column", ...column, copyMode: "markdown-todo" },
+    ];
+    const issues = [];
+    const host = document.body.appendChild(document.createElement("div"));
+    await document.fonts.ready;
+    for (const entry of cases) {
+      const modal = typeof entry === "string" ? { kind: entry } : entry;
+      replaceChildrenFromRenderedMarkup(host, renderModal({ ...state, backups, modal }));
+      const heading = host.querySelector("#app-modal-title");
+      const body = host.querySelector(".app-modal-body");
+      const buttons = body.querySelectorAll("button:is(.standard-button, .signature-button, .delete-button)");
+      const name = modal.kind + " " + heading.textContent.trim();
+      if (heading.parentElement.textContent.includes("//")) issues.push(name + " has a technical subtitle");
+      if (!buttons.length || body.scrollWidth > body.clientWidth) issues.push(name + " missing actions or overflow");
+      for (const hint of body.querySelectorAll(".leading-5, .connection-edit-tag-chip__label")) {
+        if (hint.clientWidth && hint.scrollWidth > hint.clientWidth) issues.push(name + " clipped: " + hint.innerText);
+      }
+      for (const element of [heading, ...buttons, ...body.querySelectorAll(".app-modal-label")]) {
+        const style = getComputedStyle(element);
+        const size = element === heading ? "22px" : element.matches(".app-modal-label") ? "14px" : "13px";
+        const box = element.getBoundingClientRect();
+        if (style.fontSize !== size || style.textTransform === "uppercase" || box.left < 0 || box.right > innerWidth) {
+          issues.push(name + " incorrectly styled or off screen: " + element.innerText);
+        }
+      }
+    }
+    host.remove();
+    return issues;
+  });
+  assert.deepEqual(issues, []);
 });
 
 test("Open Database contains keyboard focus and restores the Connections trigger on Cancel and Escape", async t => {

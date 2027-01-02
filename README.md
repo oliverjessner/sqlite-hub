@@ -252,7 +252,9 @@ In SQL Editor, open **Export** and choose **Duplicate as table** for the display
 
 Compare the source and target row counts before saving. Turn off **Fill** to create an empty table. If a displayed BLOB is incomplete, choose **Run full query** for a fresh read of the full value. The original data stays untouched. Saving a draft is subject to the 10 MiB JSON request limit.
 
-CSV, TSV, and JSON file imports use separate type inference and can also fill a new table. Every change produces a copyable live SQL preview that can be hidden or shown before the schema operation is applied.
+CSV, TSV, and JSON file imports use separate type inference and can also fill a new table.
+
+To add a foreign key, choose a table and then a column under **References**. **SQL preview** opens on the first change and closes when the draft is saved or discarded. If you open or close it yourself, SQLite Hub remembers your choice. Use **Copy SQL** to copy the preview.
 
 ### Settings
 
@@ -269,7 +271,13 @@ The Settings view reports the installed SQLite Hub version and the actual SQLite
 
 Create verified local backups of the active SQLite database, compare backup contents with the current database, review backup metadata, edit backup notes, download backup files, restore verified backups, and delete managed backups from the Backups view. SQLite Hub stores backup files under its local app-state backup directory by connection id and keeps a `manifest.json` beside each database's backup files. Each backup is created through SQLite's backup API, hashed with SHA-256, and verified with `PRAGMA quick_check` before it is marked as verified.
 
-**Compare with current** reads a consistent snapshot of the committed database in a separate read-only process. For tables with a shared primary key or a non-null unique key, it compares rows in key order and keeps up to 25 examples per change type and table by default. The totals cover the entire table. Tables without an unambiguous key are marked as skipped. You can follow the table and row counters, choose **Cancel**, or press Escape to stop the comparison.
+In **Backups**, choose **Create backup** to see the active database and a suggested name with the local date and time. You can edit the name and add optional notes. Select **Create backup** in the dialog to save it.
+
+**Compare with current** reads a consistent snapshot of the committed database in a separate read-only process. **Since backup** shows schema changes and rows added, changed or removed since the selected backup. For tables with a shared primary key or a non-null unique key, it compares rows in key order and keeps up to 25 examples per change type and table by default. The totals cover all rows in the compared tables. The summary flags tables skipped because they lack an unambiguous key. Their rows are excluded from the counts. You can follow the table and row counters, choose **Cancel**, or press Escape to stop the comparison.
+
+If the database or backup changes during a comparison or restore preview, choose **Reload comparison**. SQLite Hub checks the active database and the selected backup again before reopening the same tab. This does not restore any data. Expand **Technical details** to copy the error code.
+
+Before confirming **Delete backup**, check the backup name, creation time, and filename. Confirming permanently deletes the backup file from disk. **Cancel** is selected by default.
 
 SQLite Hub also proposes a safety backup before operations that can be hard to undo:
 
@@ -280,7 +288,9 @@ SQLite Hub also proposes a safety backup before operations that can be hard to u
 
 The safety dialog shows the age and creation date of the most recent verified backup still available for the active database. Rechecking an older backup does not reset its age. The dialog distinguishes a missing backup from a failed lookup.
 
-Before a restore, **Preview changes** compares the current committed database with the selected backup. Rows listed as removed would be lost on restore. The preview excludes skipped tables from row counts, but restoring replaces those tables too. **Back to restore** or Escape returns to the safety dialog without changing the database. You can then create a safety backup and continue, continue without creating one, or cancel.
+Before a restore, **Preview changes** shows the reverse comparison under **After restore**. Rows listed as removed would be lost on restore. The preview excludes skipped tables from row counts, but restoring replaces those tables too. **Back to restore** or Escape returns to the safety dialog without changing the database.
+
+Check the target database in the title and the selected backup’s name and creation time. **Back up & restore** replaces the database only after the new safety backup passes verification. **Restore without backup** immediately replaces it without saving the current state. **Cancel** leaves the database unchanged.
 
 If a saved connection now points to a different file, the dialog shows both paths. Switching databases while the dialog is open invalidates the restore request. Closing the dialog while a safety backup is being created lets that backup finish and cancels the follow-up action.
 
