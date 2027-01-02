@@ -36,7 +36,11 @@ brew install sqlite-hub
 npm install -g sqlite-hub
 ```
 
-## Alternative port
+## Start SQLite Hub
+
+Run `sqlite-hub serve --open` to open **Connections** at `http://127.0.0.1:4173` in your default browser. Running `sqlite-hub` alone starts the server without opening a browser.
+
+### Alternative port
 
 ```bash
 sqlite-hub serve --port 4174
@@ -46,14 +50,11 @@ sqlite-hub serve --port 4174
 
 Many database tools are powerful, but feel oversized when all you want is to inspect a local SQLite file, edit a few rows, and run a query fast.
 
-SQLite Hub keeps that workflow sharp:
-
-- browse tables with filters and row editing or switch to a spreadsheet-like Sheets view
 - open existing databases or create new SQLite files with a native save dialog
 - manage recent connections with labels, color-coded database icons, tag filters and read-only mode
-- discover installed SQLite databases in standard macOS, Windows, and Linux application-data locations
+- find SQLite files in app folders or directories you choose and share aggregate results with SQLite Wrapped
+- filter, sort and page through rows in Browse or edit cells directly in Sheets
 - inspect database health, storage metrics, and schema connectivity from one overview
-- filter, sort, page through, and export table data
 - inspect schema, structure, and relationships
 - recognize virtual and shadow tables with visual badges and Structure graph links
 - analyze individual tables with a deterministic local advisor
@@ -67,7 +68,6 @@ SQLite Hub keeps that workflow sharp:
 - keep large interactive query results bounded while full exports remain available
 - turn query-history results into local charts
 - create and edit tables with a live SQL preview
-- stay local and move fast
 
 ## Features
 
@@ -201,7 +201,6 @@ Potentially destructive statements are tracked in query history.
 - Only the editor keeps a connection across runs. Close explicit transactions and savepoints within the same CLI command or external API call. An unfinished transaction is rolled back and reported as `SQL_TRANSACTION_OPEN`.
 - Charts and query exports require read-only results. Use the editor to run writes with `RETURNING`.
 - Run connection settings and maintenance commands such as `VACUUM` separately. File operations and connection settings generally cannot be rolled back with table changes.
-- SQL file imports treat the entire dump as one operation. Even completed `BEGIN` and `COMMIT` blocks within the file roll back if a later statement fails. The dump must close its own savepoints. If it temporarily disables foreign key enforcement, SQLite Hub checks for new violations before committing.
 - Query history lives in a separate database. A history warning after successful SQL execution means the SQL already ran. Retrying a write could duplicate it.
 
 ### Error diagnostics
@@ -214,7 +213,7 @@ The editor shows which statement failed when SQLite can identify it. For example
 
 [![SQLite Hub query history details](./frontend/assets/mockups/sql_editor_2_query_detail.webp)](./frontend/assets/mockups/sql_editor_2_query_detail.webp)
 
-SQLite Hub stores query history per database. You can browse recent and saved tabs, search SQL, titles, and notes, assign titles and notes, mark useful queries as saved, delete history entries, load older entries, re-run previous queries, reopen them in the editor, and execute saved queries from the CLI.
+SQLite Hub stores query history per database. Switch between **Recent**, **Saved**, **Unsaved** and **Failed**. Search SQL, titles and notes, load older entries, reopen a query in the editor or run it again. You can add a title and notes, save a query for reuse from the CLI or delete an individual entry.
 
 **Query History → ⋯ → Delete all unsaved queries…** covers the entire active database, even when a search or tab hides some entries. The confirmation shows the number of unsaved queries and recorded runs, plus any affected charts. Deletion also removes their published chart PNGs. Saved queries, their runs and charts stay intact. If the selection changes, review the new counts before confirming again.
 
@@ -228,7 +227,9 @@ Logs combines SQL runs and access events for the active database. Server-wide MC
 
 Each card shows the source query and when it last ran for that chart. If the query returns more than 5,000 rows, the chart uses only the first 5,000. A yellow **Partial data** notice appears on the card and in both downloaded and published PNGs. Refine or aggregate the query to chart the full dataset.
 
-Create bar, line, pie/donut, and scatter charts from chartable `SELECT` query-history entries. Charts can be saved per query, edited, deleted, resized, reopened later, rendered from live query results, and exported as PNG. Every rendered chart is also published automatically to `/<databaseId>/chart/<chartId>.png`; the backing file is stored in `public/<databaseId>/charts/<chartId>.png` inside SQLite Hub's persistent application-state directory. Chart configuration supports compatible column selection, sorting, labels, legends, line smoothing, scatter series, and optional scatter point sizing.
+Create bar, line, pie/donut, and scatter charts from chartable `SELECT` query-history entries. Charts can be saved per query, edited, deleted, resized, reopened later, rendered from live query results, and exported as PNG. Chart configuration supports compatible column selection, sorting, labels, legends, line smoothing, scatter series, and optional scatter point sizing.
+
+Each rendered chart is also available **without an API token** on the local server at `/<databaseId>/chart/<chartId>.png`. SQLite Hub stores the image in `public/<databaseId>/charts/<chartId>.png` inside its application-state directory. Opening the image does not rerun the query.
 
 <p>
   <a href="./frontend/assets/mockups/charts_2_query_detail.webp"><img src="./frontend/assets/mockups/charts_2_query_detail.webp" alt="SQLite Hub chart query detail drawer" width="49%"></a>
@@ -260,7 +261,9 @@ To add a foreign key, choose a table and then a column under **References**. **S
 
 [![SQLite Hub settings](./frontend/assets/mockups/settings_1.webp)](./frontend/assets/mockups/settings_1.webp)
 
-The Settings view reports the installed SQLite Hub version and the actual SQLite runtime version used to execute queries.
+- **Information** shows the installed SQLite Hub and SQLite runtime versions. Choose **Check for updates** to check the latest release on npm.
+- **API Tokens** lets you copy the active database ID and create or delete tokens for that database. Copy a new token when it appears. It is shown only once.
+- **MCP** shows connected clients, recent tool activity and available tools. **Copy Config** copies the Codex setup.
 
 ### Backup Manager
 
@@ -279,12 +282,11 @@ If the database or backup changes during a comparison or restore preview, choose
 
 Before confirming **Delete backup**, check the backup name, creation time, and filename. Confirming permanently deletes the backup file from disk. **Cancel** is selected by default.
 
-SQLite Hub also proposes a safety backup before operations that can be hard to undo:
+#### Safety backups
 
-- SQL Editor execution when the statement set contains `DROP TABLE`, `ALTER TABLE`, `CREATE TABLE`, `CREATE INDEX`, `CREATE VIEW`, `CREATE TRIGGER`, `DROP INDEX`, `DROP VIEW`, `DROP TRIGGER`, `REINDEX`, or `VACUUM`.
-- SQL Editor execution with multiple schema-affecting statements in one run; this is treated as a migration and suggests a `Before migration` backup.
-- SQL import into the currently active database when the dump is larger than 5 MB or contains more than 1,000 parsed SQL statements.
-- Restore from a managed backup, because the current active database file will be replaced.
+SQLite Hub offers a safety backup before restoring a managed backup or running `DROP TABLE`, `ALTER TABLE`, `CREATE TABLE`, `CREATE INDEX`, `CREATE VIEW`, `CREATE TRIGGER`, `DROP INDEX`, `DROP VIEW`, `DROP TRIGGER`, `REINDEX` or `VACUUM` in the SQL Editor.
+
+If a batch contains several statements and any of them triggers a backup prompt, SQLite Hub suggests **Before migration**. A `DROP TABLE` prompt takes priority.
 
 The safety dialog shows the age and creation date of the most recent verified backup still available for the active database. Rechecking an older backup does not reset its age. The dialog distinguishes a missing backup from a failed lookup.
 
@@ -309,11 +311,11 @@ If a saved connection now points to a different file, the dialog shows both path
 The database overview combines operational and schema information for the active database:
 
 - file size, page count, table/view counts, index/trigger counts, journal mode, and foreign-key status
-- largest tables by row count and estimated size
+- tables ranked by row count, with estimated sizes where available
 - database path, modification time, SQLite version, page size, freelist count, and encoding
 - schema-map statistics for foreign-key links, connected clusters, and isolated tables
 - the last manual integrity check, access mode, user version, and schema version
-- shortcuts to the SQL Editor, Structure view, and the database location in Finder
+- shortcuts to the SQL Editor, Structure view, and the database location in your system file manager
 
 File information and object counts appear first. Table statistics and the schema map load in the background.
 
@@ -325,15 +327,15 @@ If a backup restore reports that Browse, Overview, Table Advisor or a backup com
 
 SQLite Hub opens **Connections** at `#/connections`. The app URL without a hash and `#/` take you there directly. Click the **SQLite Hub** logo to return from any view. Bookmarks such as `#/editor` and `#/browse` still open their target views.
 
-On first use, choose **Open Database** for an existing file, **Create Database** for a new file or **Find Installed Databases** to scan local folders. Once you have saved connections, these actions move to the page header.
+On first use, choose **Open Database** for an existing file, **Create Database** for a new file or **Find Installed Databases** to scan local folders. Once you have saved connections, these actions move to the page header. With an active database, you can also choose **Create Backup** there.
 
 [![Connections before the first database is added](./frontend/assets/mockups/connections_3_empty_state.webp)](./frontend/assets/mockups/connections_3_empty_state.webp)
 
 [![SQLite Hub connections](./frontend/assets/mockups/connections_1.webp)](./frontend/assets/mockups/connections_1.webp)
 
-The active database appears first, followed by the most recently used databases. Files added through Discover stay below previously opened files until you open them. Select a card to activate its database or select the active card to open **Overview**.
+The active database appears first, followed by the most recently used databases. Files added through Discover stay below previously opened files until you open them. Select a card or choose **Set Active** to switch databases. The active card opens **Overview**.
 
-Each card shows the filename, file size, tags, last opening time and a lock for read-only access. Hover over the path or focus its copy button to see the full path. Search covers the full path, label and tags. You can also filter by tag.
+Each card shows the filename, file size, tags, last opening time and a lock for read-only access. Hover over the path or focus its copy button to see the full path. Search covers the full path, label and tags. The page actions, search field and tag filter stay visible while you scroll through the cards.
 
 Open the three-dot menu to **Edit** the path, label, tags or read-only setting, **Copy path** or **Remove from list**. Removing a connection leaves the database file in place.
 
@@ -352,7 +354,9 @@ Choose **Find Installed Databases** in **Connections** or open **Workspace → D
 
 SQLite Hub checks file headers locally. Each matching main-file path counts once, including extensionless files and already connected databases. Symlinks and SQLite sidecars are excluded. Review private matches, preview a schema on request and confirm a selection to add read-only connections. Filtering and importing leave the totals unchanged.
 
-**SQLite Wrapped** shows the count, total size, largest file, extensionless files and an app estimate when identifiable. It flags limited coverage. Copy the completed summary as text or save a locally generated PNG without paths, names or contents.
+**SQLite Wrapped** shows the file count, total size, largest file, extensionless files and an app estimate when available. It flags limited coverage.
+
+After a scan, **Copy image** and **Save PNG** use the same local 1200 × 630 preview. The yellow part of the bar shows the share of SQLite files without an extension. The image omits names, paths, the operating system, the app estimate and the number of files checked. **Copy text** includes the platform and scan scope. If clipboard access is unavailable, SQLite Hub downloads the image or text instead.
 
 ![SQLite Wrapped PNG exported from synthetic data](./docs/images/sqlite-wrapped.png)
 
@@ -360,22 +364,21 @@ Run `npx sqlite-hub wrapped --json` or `npx sqlite-hub scan` without starting th
 
 ### Local-first
 
-Built around local SQLite files, not hosted dashboards or team complexity. The server binds explicitly to the IPv4 loopback interface, and API middleware rejects foreign hosts and cross-origin mutations while still allowing same-origin browser and local CLI requests.
+SQLite Hub stores connections and query history in `sqlite-hub-state.db` in your local application data directory. Managed backups live in the adjacent `backups/` directory. The server listens on `127.0.0.1` and rejects foreign hosts and cross-origin writes.
 
 ## CLI
 
-SQLite Hub ships with a built-in CLI for starting the app, inspecting imported
-databases, executing raw or saved SQL, exporting query results, exporting single
-rows as JSON, and generating schema types. See the
-[CLI documentation](./docs/CLI.md) for resources, actions, options, and examples.
+Use the CLI to start the app, run SQLite Wrapped, inspect databases and tables, save or execute SQL, export query results, retrieve a row as JSON, list or create verified backups and generate schema types. See the [CLI documentation](./docs/CLI.md) for commands and examples.
 
 ## API
 
-SQLite Hub also provides a local JSON API for app info, database metadata, tables, saved queries, exports, and schema type generation. `/api/v1/info` returns the same app/version status as `sqlite-hub info`; database data is protected by database-specific API tokens created in Settings. See the [API documentation](./docs/API.md) for authentication, endpoints, and examples.
+The local JSON API at `/api/v1` lets you inspect databases and tables, retrieve rows, execute SQL, manage saved queries, export results, list or create backups and generate schema types. `GET /api/v1/info` returns the same version information as `sqlite-hub info` without a token. Database requests under `/api/v1` require a token for the selected database. See the [API documentation](./docs/API.md) for authentication, endpoints and examples.
 
 ## MCP
 
-SQLite Hub includes a local MCP server for agents such as Codex. Clients launch it directly with `sqlite-hub mcp` over STDIO. No HTTP server, port, or tunnel is required. It exposes the shared API/CLI service layer as guarded tools for adding or creating database connections, schema inspection, Table Advisor analysis, read-only queries, inserting JSON rows, updating rows by primary key, query-plan explanation, backups, type generation, and chart creation. MCP can insert new rows and update selected existing rows, while deleting rows and dropping tables remain blocked. See the [MCP documentation](./docs/MCP.md) for setup, tool names, and security boundaries.
+Local clients such as Codex launch `sqlite-hub mcp` over STDIO. No HTTP server, port or tunnel is required. Agents can request SQLite Wrapped, inspect schemas, run Table Advisor, save queries, execute read-only SQL, explain query plans, generate types and create charts or backups.
+
+Agents can also add or create databases, insert JSON rows and update rows by primary key. Deleting rows and dropping tables are blocked. A client can receive query results and may send them to its AI provider. See the [MCP documentation](./docs/MCP.md) for setup, tool names and access limits.
 
 ## Running the tests
 
