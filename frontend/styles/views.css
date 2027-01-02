@@ -529,6 +529,194 @@
     width: min(var(--subnavi-item-width), 100%);
 }
 
+.app-right-panel:has(.chart-query-detail [data-action="expand-chart-query"][aria-expanded="true"]) {
+    width: 100%;
+}
+
+.chart-query-detail {
+    --query-padding: 20px;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    overflow: auto;
+    font-size: 13px;
+}
+
+.chart-query-detail > header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 12px;
+    align-items: center;
+    padding: var(--spacing-4) var(--query-padding) 0;
+}
+
+.chart-query-title h2 {
+    font: 700 20px/1.35 var(--font-family-body);
+    margin-top: var(--spacing-1);
+    overflow-wrap: anywhere;
+}
+
+.chart-query-meta,
+.chart-query-actions,
+.chart-query-toolbar,
+.chart-query-toolbar [role="tablist"] {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-2);
+}
+
+.chart-query-meta {
+    align-items: baseline;
+    color: var(--color-on-surface-variant);
+    padding: var(--spacing-2) var(--query-padding) 0;
+    flex-wrap: wrap;
+    gap: var(--spacing-1);
+    font-variant-numeric: tabular-nums;
+}
+
+.chart-query-meta details {
+    margin-left: var(--spacing-2);
+}
+
+.chart-query-meta summary {
+    cursor: pointer;
+}
+
+.chart-query-meta details span {
+    color: var(--color-on-surface);
+}
+
+.chart-query-meta summary:hover,
+.chart-query-toolbar .query-history-tab:hover {
+    color: var(--color-primary-container);
+}
+
+.chart-query-detail :is(.standard-button, .query-history-tab) {
+    font: 600 13px/1.25 var(--font-family-body);
+    letter-spacing: 0;
+    text-transform: none;
+}
+
+.chart-query-toolbar {
+    border-bottom: 1px solid var(--border-medium);
+    margin-top: var(--spacing-4);
+    padding: 0 var(--query-padding);
+}
+
+.chart-query-toolbar [role="tablist"] {
+    margin-right: auto;
+}
+
+.chart-query-toolbar .query-history-tab {
+    padding: 0 var(--spacing-2);
+    height: 42px;
+}
+
+.chart-query-toolbar .query-history-tab:not(.is-active, :hover) {
+    color: var(--color-on-surface-variant);
+}
+
+.chart-query-order {
+    color: var(--text-muted);
+    font-size: 12px;
+    margin-right: var(--spacing-2);
+}
+
+.chart-query-toolbar:has(#chart-sql-tab[aria-selected="true"]) .chart-query-order {
+    display: none;
+}
+
+.chart-query-detail .standard-button .material-symbols-outlined {
+    font-size: 16px;
+}
+
+.chart-query-detail [role="tabpanel"] {
+    flex: 1;
+    min-height: 12rem;
+    overflow: auto;
+    background: var(--color-surface-lowest);
+    overflow-wrap: anywhere;
+}
+
+#chart-results {
+    display: flex;
+    flex-direction: column;
+}
+
+#chart-sql {
+    white-space: pre-wrap;
+    padding: var(--query-padding);
+    font: 400 14px/1.65 var(--font-family-mono);
+}
+
+.chart-query-detail :is(summary, [role="region"], [role="tab"], pre):focus-visible {
+    outline: 2px solid var(--color-primary-container);
+    outline-offset: -2px;
+}
+
+#chart-results .query-result-header-cell {
+    min-width: 8rem;
+    max-width: 18rem;
+    text-transform: none;
+    letter-spacing: 0;
+    font-size: 13px;
+    border-bottom: 1px solid var(--border-medium);
+}
+
+#chart-results .query-result-column-menu__toggle {
+    opacity: 0.75;
+}
+
+#chart-results .query-result-column-menu__panel {
+    width: 15rem;
+    overflow-y: auto;
+}
+
+#chart-results .query-result-column-menu__panel::before {
+    content: attr(aria-label);
+    display: block;
+    padding: var(--spacing-2) var(--spacing-4);
+    font-weight: 400;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+    color: var(--color-on-surface-variant);
+}
+
+#chart-results td {
+    max-width: 24rem;
+    font-size: 13px;
+}
+
+#chart-results td > span {
+    white-space: pre-wrap;
+}
+
+@media (max-width: 680px) {
+    .chart-query-toolbar [data-action="expand-chart-query"] {
+        display: none;
+    }
+}
+
+@media (max-width: 540px) {
+    .chart-query-detail {
+        --query-padding: 12px;
+    }
+
+    .chart-query-detail > header {
+        grid-template-columns: minmax(0, 1fr) auto;
+        padding-top: 12px;
+    }
+
+    .chart-query-actions {
+        grid-row: 2;
+        grid-column: 1 / -1;
+    }
+
+    .chart-query-toolbar {
+        margin-top: var(--spacing-2);
+    }
+}
+
 .charts-detail-scroll {
     container: charts / inline-size;
     scrollbar-gutter: stable;

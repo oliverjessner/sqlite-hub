@@ -27,7 +27,7 @@ function renderColumnActionMenu(columnName, resultScope) {
       >
         <span class="material-symbols-outlined" aria-hidden="true">more_vert</span>
       </summary>
-      <div class="query-result-column-menu__panel" role="menu">
+      <div class="query-result-column-menu__panel" role="menu"${resultScope === "charts" ? ` aria-label="${escapeHtml(columnName)}"` : ""}>
         ${COPY_COLUMN_ACTIONS.map(
           (item) => `
             <button
@@ -174,6 +174,7 @@ export function renderQueryResultsPane(
       }
       <div
         class="custom-scrollbar min-h-0 flex-1 overflow-auto bg-surface-container-lowest"
+        ${resultScope === "charts" ? 'data-chart-rows tabindex="0" role="region" aria-label="Query rows"' : ""}
         ${virtual ? `data-virtual-results data-revision="${Number(revision)}" data-editable="${Boolean(editable)}"` : ""}
         ${
           scrollKey

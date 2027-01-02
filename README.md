@@ -229,6 +229,8 @@ Logs combines SQL runs and access events for the active database. Server-wide MC
 
 The source query appears above the charts. Each card shows the last run time and offers **Open PNG** and **Export PNG**. If the query returns more than 5,000 rows, the chart uses only the first 5,000. A yellow **Partial data** notice appears on the card and in both downloaded and published PNGs. Refine or aggregate the query to chart the full dataset.
 
+In Query History, open the info button to switch between **Results** and **SQL**. **Expand** uses the full width on larger screens. The preview places fields used by the charts first. The original query and export column order stay unchanged.
+
 Create bar, line, pie/donut, and scatter charts from chartable `SELECT` query-history entries. Charts can be saved per query, edited, deleted, resized, reopened later, rendered from live query results, and exported as PNG. Chart configuration supports compatible column selection, sorting, labels, legends, line smoothing, scatter series, and optional scatter point sizing.
 
 Each rendered chart is also available **without an API token** on the local server at `/<databaseId>/chart/<chartId>.png`. SQLite Hub stores the image in `public/<databaseId>/charts/<chartId>.png` inside its application-state directory. Opening the image does not rerun the query.

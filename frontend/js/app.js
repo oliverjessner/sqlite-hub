@@ -1,4 +1,4 @@
-import { focusDataCellEditor, handleDataCellKeydown, patchDataGridCells, positionSheetColumnMenu, syncSheetFocus } from './components/editableDataCell.js';
+import { focusDataCellEditor, handleDataCellKeydown, patchDataGridCells, positionColumnMenu, syncSheetFocus } from './components/editableDataCell.js';
 import { browsePageKey, handleBrowseRowKeydown, restoreBrowseFocus, syncBrowseRowFocus } from './components/browseRowNavigation.js';
 import { renderAppShell } from './components/appShell.js';
 import { setupMobileNavigation } from './components/mobileNavigation.js';
@@ -1683,6 +1683,11 @@ function renderApp(state, change) {
         const hadDiffFocus = state.route.name === 'backups' && shellRefs.panel.contains(document.activeElement) &&
             shellRefs.panel.querySelector('[data-backup-diff-progress]');
         replaceChildrenFromRenderedMarkup(shellRefs.panel, panel);
+        if (state.route.name === 'charts' && panelOpen && !state.modal) {
+            const tab = shellRefs.panel.querySelector('[role="tab"][aria-selected="true"]');
+            const close = shellRefs.panel.querySelector('[data-action="close-charts-query-detail"]');
+            (tab ?? close)?.focus({ preventScroll: true });
+        }
         if (state.route.name === 'backups' && state.backups.diff.loading) {
             shellRefs.panel.querySelector('[data-action="cancel-backup-diff"]')?.focus({ preventScroll: true });
         } else if (hadDiffFocus) {
@@ -2937,8 +2942,18 @@ async function handleAction(actionNode) {
             }
             return;
         case 'close-charts-query-detail':
-            setChartsDetailPanelVisibility(false);
+            closeChartQueryDetail();
             return;
+        case 'select-chart-query-tab':
+            selectChartQueryTab(actionNode);
+            return;
+        case 'expand-chart-query': {
+            const expand = actionNode.getAttribute('aria-expanded') !== 'true';
+            actionNode.setAttribute('aria-expanded', String(expand));
+            actionNode.firstElementChild.textContent = expand ? 'close_fullscreen' : 'open_in_full';
+            actionNode.lastElementChild.textContent = expand ? 'Collapse' : 'Expand';
+            return;
+        }
         case 'toggle-charts-sql-panel':
             toggleChartsSqlPanel();
             return;
@@ -3287,7 +3302,11 @@ function isEditableShortcutTarget(target) {
 
 shellRefs.view.addEventListener('toggle', event => {
     if (event.target.matches('.connections-view details[data-dropdown-button][open]')) positionConnectionMenu(event.target);
-    if (event.target.matches('[data-data-sheet-column-menu][open]')) positionSheetColumnMenu(event.target);
+    if (event.target.matches('[data-data-sheet-column-menu][open]')) positionColumnMenu(event.target);
+}, true);
+
+shellRefs.panel.addEventListener('toggle', event => {
+    if (event.target.matches('[data-chart-rows] [data-copy-column-menu][open]')) positionColumnMenu(event.target);
 }, true);
 
 shellRefs.view.addEventListener('focusout', event => {
@@ -3424,6 +3443,24 @@ function focusDrawerTrigger(action, key, value) {
     trigger?.focus({ preventScroll: true });
 }
 
+function closeChartQueryDetail() {
+    const historyId = getState().charts.selectedHistoryId;
+    setChartsDetailPanelVisibility(false);
+    focusDrawerTrigger('open-charts-query-detail', 'history-id', historyId);
+}
+
+// Keep both panels mounted so switching tabs retains the table and SQL scroll positions.
+function selectChartQueryTab(selected) {
+    for (const tab of selected.parentElement.querySelectorAll('[role="tab"]')) {
+        const active = tab === selected;
+        tab.classList.toggle('is-active', active);
+        tab.setAttribute('aria-selected', String(active));
+        tab.tabIndex = active ? 0 : -1;
+        document.getElementById(tab.getAttribute('aria-controls')).hidden = !active;
+    }
+    selected.focus({ preventScroll: true });
+}
+
 function handleModalKeydown(event, dialog) {
     if (event.defaultPrevented || event.isComposing) return;
     const target = event.target;
@@ -3483,6 +3520,20 @@ document.addEventListener('keydown', event => {
         if (event.defaultPrevented) return;
     }
     if (mobileNavigation.isOpen() && event.key !== 'Escape') return;
+    if (target?.dataset?.action === 'select-chart-query-tab' && !event.altKey && !event.ctrlKey && !event.metaKey) {
+        const tabs = target.parentElement;
+        const next = {
+            ArrowRight: target.nextElementSibling ?? tabs.firstElementChild,
+            ArrowLeft: target.previousElementSibling ?? tabs.lastElementChild,
+            Home: tabs.firstElementChild,
+            End: tabs.lastElementChild,
+        }[event.key];
+        if (next) {
+            event.preventDefault();
+            selectChartQueryTab(next);
+            return;
+        }
+    }
     if (target?.dataset?.bind === 'data-search-query' && event.key === 'Enter' &&
         !event.isComposing && !event.defaultPrevented) {
         event.preventDefault();
@@ -3574,8 +3625,7 @@ document.addEventListener('keydown', event => {
 
     if (state.route.name === 'charts' && state.charts.detailPanelVisible) {
         event.preventDefault();
-        setChartsDetailPanelVisibility(false);
-        focusDrawerTrigger('open-charts-query-detail', 'history-id', state.charts.selectedHistoryId);
+        closeChartQueryDetail();
         return;
     }
 

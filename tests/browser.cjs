@@ -2923,6 +2923,63 @@ async function seedPublishedCharts({ page, sample, root, services }) {
   return { query, first, replacement };
 }
 
+test("chart details put both charts' fields first without rerunning SQL or changing column exports", async t => {
+  const { page, url, sample, services: { appStateStore } } = await createBrowserSession(t);
+  const reference = "internal_reference_for_daily_market_observations_and_comparisons";
+  const rawSql = `SELECT 7 AS ${reference}, 'North' AS category, 3 AS quantity, 5 AS rate
+    UNION ALL SELECT 8, 'South', 4, 6`;
+  const { query } = appStateStore.createStoredQuery({ databaseKey: sample.id, title: "Regional totals", rawSql });
+  for (const [chartType, name] of [["bar", "quantity"], ["line", "rate"]]) {
+    appStateStore.createQueryHistoryChart({
+      databaseKey: sample.id, queryHistoryId: query.id, name, chartType,
+      config: { x_column: "category", y_column: name },
+    });
+  }
+  const execute = `/api/charts/query-history/${query.id}/execute`;
+  let executions = 0;
+  page.on("request", request => {
+    if (new URL(request.url()).pathname === execute) executions++;
+  });
+  const [response] = await Promise.all([waitForSuccessfulPost(page, execute), page.goto(`${url}/#/charts/${query.id}`)]);
+  assert.deepEqual((await response.json()).data.columns, [reference, "category", "quantity", "rate"]);
+  const trigger = page.locator(`[data-action="open-charts-query-detail"][data-history-id="${query.id}"]`);
+  const panel = page.locator(".app-right-panel");
+  await trigger.click();
+  const results = panel.getByRole("tab", { name: /Results/ });
+  const sql = panel.getByRole("tab", { name: "SQL" });
+  await panel.locator("table").waitFor();
+  const headers = panel.locator("[data-result-column-header]");
+  assert.deepEqual(await headers.evaluateAll(nodes => nodes.map(n => n.dataset.columnName)),
+    ["category", "quantity", "rate", reference]);
+  assert.deepEqual(await panel.locator("tbody tr").first().locator("td").allInnerTexts(), ["North", "3", "5", "7"]);
+  await results.press("ArrowRight");
+  assert.equal(await sql.getAttribute("aria-selected"), "true");
+  assert.ok(await sql.evaluate(tab => tab === document.activeElement));
+  await panel.locator("pre").waitFor();
+  assert.ok((await panel.locator("pre").textContent()).includes(reference));
+  assert.equal(await panel.locator("table").isVisible(), false);
+  await sql.press("ArrowLeft");
+  assert.equal(await results.getAttribute("aria-selected"), "true");
+  assert.ok(await results.evaluate(tab => tab === document.activeElement));
+
+  const width = (await panel.boundingBox()).width;
+  await panel.getByRole("button", { name: /Expand/ }).click();
+  assert.ok((await panel.boundingBox()).width > width);
+  await panel.getByRole("button", { name: /Collapse/ }).click();
+  assert.equal((await panel.boundingBox()).width, width);
+  const menu = panel.locator('[data-result-column-header][data-column-name="quantity"] [data-copy-column-menu]');
+  await menu.locator("summary").click();
+  await menu.locator('[data-copy-mode="column"]').click();
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.locator('[data-form="copy-column"] button[value="export"]').click(),
+  ]);
+  assert.equal(fs.readFileSync(await download.path(), "utf8"), '"3","4"');
+  await page.keyboard.press("Escape");
+  await trigger.and(page.locator(":focus")).waitFor();
+  assert.equal(executions, 1);
+});
+
 test("chart suggestions respect manual choices and leave saved categorical lines intact", async t => {
   const { page, url, sample, services: { appStateStore } } = await createBrowserSession(t);
   const { query } = appStateStore.createStoredQuery({

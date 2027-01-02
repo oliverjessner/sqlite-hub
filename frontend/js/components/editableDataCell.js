@@ -144,9 +144,9 @@ export function syncSheetFocus(target) {
     else if (rect.bottom > bottom) scroll.scrollTop += Math.ceil(rect.bottom - bottom);
 }
 
-export function positionSheetColumnMenu(menu) {
+export function positionColumnMenu(menu) {
     const panel = menu.querySelector('[role="menu"]');
-    const scroll = menu.closest('[data-sheets-infinite-scroll]');
+    const scroll = menu.closest('[data-sheets-infinite-scroll], [data-chart-rows]');
     const bounds = scroll.getBoundingClientRect();
     const end = menu.getBoundingClientRect().right - bounds.left;
     const available = bounds.top + scroll.clientHeight - panel.getBoundingClientRect().top;

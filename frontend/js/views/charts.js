@@ -4,6 +4,7 @@ import {
     buildDefaultQueryChartName,
     chartMetric,
     chartPartialDataLabel,
+    chartPreviewColumns,
     getQueryChartTypeLabel,
     isWidePieChartResult,
     validateQueryChartConfig,
@@ -261,235 +262,117 @@ function renderPartialDataNotice(result, showAdvice = false) {
 }
 
 function renderQueryResultState(state, result) {
-    if (state.charts.resultLoading && !result) {
-        return `
-      <div class="border border-outline-variant/10 bg-surface-container-lowest px-4 py-4 text-[10px] font-mono uppercase tracking-[0.16em] text-on-surface-variant/55">
-        Loading live query result...
-      </div>
-    `;
+    if (state.charts.resultLoading) {
+        return '<p role="status" class="p-5 text-sm">Loading results…</p>';
     }
 
     if (state.charts.resultError) {
+        const { code, message } = state.charts.resultError;
         return `
-      <div class="border border-error/30 bg-error-container/15 px-4 py-4 text-sm text-error">
-        <div class="font-mono text-[10px] uppercase tracking-[0.18em]">
-          ${escapeHtml(state.charts.resultError.code ?? 'RESULT_ERROR')}
-        </div>
-        <div class="mt-2">${escapeHtml(state.charts.resultError.message)}</div>
-      </div>
-    `;
+          <div role="alert" class="p-5 text-sm text-error">
+            <code>${escapeHtml(code ?? 'RESULT_ERROR')}</code>
+            <p class="mt-2">${escapeHtml(message)}</p>
+          </div>
+        `;
     }
 
     if (!result) {
-        return `
-      <div class="border border-outline-variant/10 bg-surface-container-lowest px-4 py-4 text-sm text-on-surface-variant/60">
-        No live result set is available for this query.
-      </div>
-    `;
+        return '<p class="p-5 text-sm text-on-surface-variant" role="status">No live result set is available for this query.</p>';
     }
 
     return renderPartialDataNotice(result, true);
 }
 
-function renderChartsDetailDrawerMetaItem(label, value) {
+function renderChartQueryMeta(item, charts, result) {
+    const count = (value, label) => `${formatNumber(value)} ${label}${value === 1 ? '' : 's'}`;
+    const counts = [
+        ...(result ? [count(result.rows.length, 'row'), count(result.columns.length, 'column')] : []),
+        count(charts.length, 'chart'),
+    ];
+
     return `
-    <div class="border border-outline-variant/10 bg-surface-container px-3 py-3">
-      <div class="text-[10px] font-mono uppercase tracking-[0.16em] text-on-surface-variant/55">
-        ${escapeHtml(label)}
+      <div class="chart-query-meta">
+        <span data-charts-saved-badge data-history-id="${escapeHtml(item.id)}" ${item.isSaved ? '' : 'hidden'}>Saved ·</span>
+        <span>${counts.join(' · ')}</span>
+        <details>
+          <summary>Details</summary>
+          <span>Query ID <code>${escapeHtml(item.id)}</code></span>
+        </details>
       </div>
-      <div class="mt-2 text-sm text-on-surface">${escapeHtml(value)}</div>
-    </div>
-  `;
+    `;
 }
 
-function renderChartsDetailDrawerQuerySection(rawSql) {
-    return `
-    <section class="mt-5 border border-outline-variant/10 bg-surface-container-lowest">
-      <div class="border-b border-outline-variant/10 px-4 py-3">
-        <span class="text-[10px] font-mono uppercase tracking-[0.16em] text-on-surface-variant/55">
-          Query
-        </span>
-      </div>
-      <pre class="query-history-detail-sql custom-scrollbar max-h-[22rem] overflow-auto p-4 font-mono text-sm leading-6 text-on-surface"><code>${highlightSql(
-          rawSql ?? '',
-      )}</code></pre>
-    </section>
-  `;
-}
-
-function renderChartsDetailDrawerResultsSection(state, result) {
-    const statusMarkup = renderQueryResultState(state, result);
+function renderChartQueryBody(state, item, charts) {
+    const result = currentChartResult(state.charts);
+    const columns = chartPreviewColumns(result, charts);
+    const reordered = result && columns.some((name, index) => name !== result.columns[index]);
+    const preview = result ? renderQueryResultsPane({ ...result, columns }, {
+        resultScope: 'charts',
+        sortAction: null,
+    }) : '';
 
     return `
-    <section class="mt-5 border border-outline-variant/10 bg-surface-container-lowest">
-      <div class="border-b border-outline-variant/10 px-4 py-3">
-        <span class="text-[10px] font-mono uppercase tracking-[0.16em] text-on-surface-variant/55">
-          Results
-        </span>
+      ${renderChartQueryMeta(item, charts, result)}
+      <div class="chart-query-toolbar">
+        <div role="tablist" aria-label="Query details">
+          <button type="button" class="query-history-tab is-active" role="tab" id="chart-results-tab"
+            data-action="select-chart-query-tab" aria-controls="chart-results" aria-selected="true">Results</button>
+          <button type="button" class="query-history-tab" role="tab" id="chart-sql-tab"
+            data-action="select-chart-query-tab" aria-controls="chart-sql" aria-selected="false" tabindex="-1">SQL</button>
+        </div>
+        ${reordered ? '<span class="chart-query-order">Chart fields first</span>' : ''}
+        <button type="button" class="standard-button" data-action="expand-chart-query" aria-expanded="false"
+          aria-controls="chart-results chart-sql">
+          <span class="material-symbols-outlined" aria-hidden="true">open_in_full</span>
+          <span>Expand</span>
+        </button>
       </div>
-      ${statusMarkup}
-      ${
-          result
-              ? `
-            <div class="h-[18rem] overflow-hidden">
-              ${renderQueryResultsPane(result, {
-                  selectedRowIndex: null,
-                  editable: false,
-                  sortColumn: null,
-                  sortDirection: null,
-                  resultScope: 'charts',
-                  sortAction: null,
-              })}
-            </div>
-          `
-              : ''
-      }
-    </section>
-  `;
+      <section id="chart-results" role="tabpanel" aria-labelledby="chart-results-tab">
+        ${renderQueryResultState(state, result)}
+        ${preview}
+      </section>
+      <pre id="chart-sql" role="tabpanel" aria-labelledby="chart-sql-tab" class="custom-scrollbar"
+        tabindex="0" hidden><code>${highlightSql(item.rawSql ?? '')}</code></pre>
+    `;
 }
 
 export function renderChartsDetailDrawer(state) {
-    if (!state.charts.detailPanelVisible) {
-        return '';
-    }
+    const { detailPanelVisible, detail, detailLoading, detailError } = state.charts;
+    if (!detailPanelVisible) return '';
 
-    const detail = state.charts.detail;
+    const item = detail?.item;
+    if (!item && !detailLoading && !detailError) return '';
 
-    if (state.charts.detailLoading && !detail) {
-        return `
-      <section class="flex h-full min-h-0 flex-col bg-surface-low">
-        <div class="border-b border-outline-variant/10 px-5 py-4">
-          <div class="flex items-center justify-between gap-3">
-            <div class="min-w-0">
-              <div class="font-mono text-[10px] uppercase tracking-[0.18em] text-primary-container/70">
-                Charts // Query Detail
-              </div>
-              <h2 class="mt-1 truncate font-body text-lg font-black uppercase tracking-tight text-on-surface">
-                Loading
-              </h2>
-            </div>
-            <button class="query-history-icon-button" data-action="close-charts-query-detail" type="button">
-              <span class="material-symbols-outlined text-[18px]">close</span>
-            </button>
-          </div>
-        </div>
-        <div class="flex flex-1 items-center justify-center px-6 text-[10px] font-mono uppercase tracking-[0.18em] text-on-surface-variant/55">
-          Loading chart detail...
-        </div>
-      </section>
-    `;
-    }
-
-    if (state.charts.detailError && !detail) {
-        return `
-      <section class="flex h-full min-h-0 flex-col bg-surface-low">
-        <div class="border-b border-outline-variant/10 px-5 py-4">
-          <div class="flex items-center justify-between gap-3">
-            <div class="min-w-0">
-              <div class="font-mono text-[10px] uppercase tracking-[0.18em] text-primary-container/70">
-                Charts // Query Detail
-              </div>
-              <h2 class="mt-1 truncate font-body text-lg font-black uppercase tracking-tight text-on-surface">
-                Error
-              </h2>
-            </div>
-            <button class="query-history-icon-button" data-action="close-charts-query-detail" type="button">
-              <span class="material-symbols-outlined text-[18px]">close</span>
-            </button>
-          </div>
-        </div>
-        <div class="p-5">
-          <div class="border border-error/30 bg-error-container/20 px-4 py-4 text-sm text-error">
-            ${escapeHtml(state.charts.detailError.message)}
-          </div>
-        </div>
-      </section>
-    `;
-    }
-
-    if (!detail?.item) {
-        return '';
-    }
-
-    const charts = detail.charts ?? [];
-    const result = currentChartResult(state.charts);
-    const chartTypeBadges = charts.length
-        ? charts.map(chart => renderStatusBadge(getQueryChartTypeLabel(chart.chartType), 'muted')).join('')
-        : renderStatusBadge('no charts', 'muted');
-    const savedBadgeMarkup = `
-      <span
-        data-charts-saved-badge
-        data-history-id="${escapeHtml(detail.item.id)}"
-        ${detail.item.isSaved ? '' : 'hidden'}
-      >
-        ${renderStatusBadge('saved', 'muted')}
-      </span>
-    `;
-    const statusMarkup = [
-        savedBadgeMarkup,
-        state.charts.resultError ? renderStatusBadge('result error', 'muted') : '',
-        state.charts.resultLoading ? renderStatusBadge('loading result', 'muted') : '',
-        chartTypeBadges,
-    ].join('');
-    const metaMarkup = [
-        renderChartsDetailDrawerMetaItem('Charts', formatNumber(charts.length)),
-        renderChartsDetailDrawerMetaItem('Rows', formatNumber(result?.rows?.length ?? 0)),
-        renderChartsDetailDrawerMetaItem('Columns', formatNumber(result?.columns?.length ?? 0)),
-        renderChartsDetailDrawerMetaItem('Query ID', String(detail.item.id)),
-    ].join('');
-
+    const title = item ? item.displayTitle : detailLoading ? 'Loading' : 'Error';
     return `
-    <section class="flex h-full min-h-0 flex-col bg-surface-low">
-      <div class="border-b border-outline-variant/10 px-5 py-4">
-        <div class="flex items-center justify-between gap-3">
-          <div class="min-w-0">
-            <div class="text-[10px] font-mono uppercase tracking-[0.18em] text-primary-container/70">
-              Charts // Query Detail
-            </div>
-            <h2 class="mt-1 truncate font-body text-lg font-black uppercase tracking-tight text-on-surface">
-              ${escapeHtml(detail.item.displayTitle)}
-            </h2>
+      <section class="chart-query-detail custom-scrollbar" aria-labelledby="chart-query-title">
+        <header>
+          <div class="chart-query-title">
+            <div class="font-mono text-xs text-primary-container">Query details</div>
+            <h2 id="chart-query-title">${escapeHtml(title)}</h2>
           </div>
-          <button
-            class="query-history-icon-button"
-            data-action="close-charts-query-detail"
-            title="Close chart detail"
-            type="button"
-          >
-            <span class="material-symbols-outlined text-[18px]">close</span>
+          ${item ? `
+            <div class="chart-query-actions">
+              <button class="standard-button" data-action="open-query-history" data-history-id="${escapeHtml(item.id)}" type="button">
+                Open in editor
+              </button>
+              <button class="standard-button" data-action="toggle-charts-query-history-saved"
+                data-history-id="${escapeHtml(item.id)}" data-next-value="${!item.isSaved}"
+                title="${item.isSaved ? 'Remove from saved' : 'Save query'}" type="button">
+                <span data-charts-saved-label>${item.isSaved ? 'Unsave' : 'Save'}</span>
+              </button>
+            </div>
+          ` : ''}
+          <button class="query-history-icon-button" data-action="close-charts-query-detail"
+            aria-label="Close chart detail" title="Close chart detail" type="button">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">close</span>
           </button>
-        </div>
-        ${renderQueryHistoryBadgeRow(statusMarkup, { compact: false, className: 'mt-4' })}
-      </div>
-      <div class="custom-scrollbar min-h-0 flex-1 overflow-auto px-5 py-5">
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          ${metaMarkup}
-        </div>
-        <div class="mt-5 flex flex-wrap gap-2">
-          <button
-            class="standard-button"
-            data-action="open-query-history"
-            data-history-id="${escapeHtml(detail.item.id)}"
-            type="button"
-          >
-            Open In Editor
-          </button>
-          <button
-            class="standard-button"
-            data-action="toggle-charts-query-history-saved"
-            data-history-id="${escapeHtml(detail.item.id)}"
-            data-next-value="${detail.item.isSaved ? 'false' : 'true'}"
-            title="${detail.item.isSaved ? 'Remove from saved' : 'Save query'}"
-            type="button"
-          >
-            <span data-charts-saved-label>${detail.item.isSaved ? 'Unsave' : 'Save'}</span>
-          </button>
-        </div>
-        ${renderChartsDetailDrawerQuerySection(detail.item.rawSql)}
-        ${renderChartsDetailDrawerResultsSection(state, result)}
-      </div>
-    </section>
-  `;
+        </header>
+        ${item ? renderChartQueryBody(state, item, detail.charts ?? []) : detailLoading
+            ? '<p class="p-5 text-sm" role="status">Loading chart details…</p>'
+            : `<p class="p-5 text-sm text-error" role="alert">${escapeHtml(detailError.message)}</p>`}
+      </section>
+    `;
 }
 
 function resolveChartCardSizeClass(state) {

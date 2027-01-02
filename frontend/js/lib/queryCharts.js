@@ -397,6 +397,33 @@ export function isWidePieChartResult(analysis) {
   return (analysis?.rows?.length ?? 0) === 1 && (analysis?.numberColumns?.length ?? 0) >= 2;
 }
 
+// Only the drawer uses this order. The query result also feeds exports and chart rendering.
+export function chartPreviewColumns(result, charts = []) {
+  const columns = result?.columns ?? [];
+  const priority = new Map();
+  const singleRow = result?.rows?.length === 1 && charts.some(chart => chart.chartType === "pie")
+    ? analyzeQueryChartResult(result)
+    : null;
+
+  for (const { chartType, config } of charts) {
+    let fields;
+    if (chartType === "pie") {
+      fields = isWidePieChartResult(singleRow)
+        ? singleRow.numberColumns.map(column => column.name)
+        : [config.label_column, config.value_column];
+    } else {
+      fields = [config.x_column, config.y_column];
+      if (chartType === "scatter") fields.push(config.size_column, config.series_column);
+    }
+    for (const field of fields) {
+      if (field != null && !priority.has(field)) priority.set(field, priority.size);
+    }
+  }
+
+  const rank = name => priority.get(name) ?? priority.size;
+  return [...columns].sort((a, b) => rank(a) - rank(b));
+}
+
 export function suggestQueryChartType(analysis) {
   if (isWidePieChartResult(analysis)) {
     return "pie";

@@ -124,6 +124,24 @@ test("complete results use the query ID as a fallback and never substitute SQL o
   assert.doesNotMatch(complete, /data-chart-partial-data/);
 });
 
+test("query details distinguish an empty result from a missing result and keep SQL available", async () => {
+  const { renderChartsDetailDrawer } = await import(moduleUrl);
+  const { charts } = createChartState();
+  charts.detailPanelVisible = true;
+  charts.detail.item.rawSql = "SELECT 42";
+  charts.result.rows = [];
+  const empty = renderChartsDetailDrawer({ charts });
+  assert.match(empty, /0 rows · 2 columns · 1 chart/);
+  assert.match(empty, /<details>\s*<summary>Details<\/summary>\s*<span>Query ID <code>22<\/code>/);
+  assert.match(empty, /data-chart-rows/);
+  assert.doesNotMatch(empty, /Chart fields first/);
+  charts.result = null;
+  const missing = renderChartsDetailDrawer({ charts });
+  assert.match(missing, /No live result set/);
+  assert.match(missing, /id="chart-sql"[\s\S]*SELECT[\s\S]*42/);
+  assert.doesNotMatch(missing, /0 rows|0 columns|data-chart-rows/);
+});
+
 test("loading, failed and superseded results cannot leave a stale chart time or warning", async () => {
   const { renderChartsDetail, renderChartsDetailDrawer } = await import(moduleUrl);
   const state = createChartState();
@@ -140,6 +158,6 @@ test("loading, failed and superseded results cannot leave a stale chart time or 
     const html = renderChartsDetail(pending);
     assert.match(html, /data-chart-query-title>AI vs REAL</);
     assert.doesNotMatch(html, /data-chart-executed-at|data-chart-partial-data|data-query-chart-id/);
-    assert.doesNotMatch(renderChartsDetailDrawer(pending), /data-chart-partial-data|Showing the first/);
+    assert.doesNotMatch(renderChartsDetailDrawer(pending), /data-chart-partial-data|Showing the first|data-chart-rows/);
   }
 });
