@@ -2923,6 +2923,40 @@ async function seedPublishedCharts({ page, sample, root, services }) {
   return { query, first, replacement };
 }
 
+test("chart suggestions respect manual choices and leave saved categorical lines intact", async t => {
+  const { page, url, sample, services: { appStateStore } } = await createBrowserSession(t);
+  const { query } = appStateStore.createStoredQuery({
+    databaseKey: sample.id, title: "Daily returns",
+    rawSql: "SELECT 'ALP' AS ticker, -2 AS return_pct UNION ALL SELECT 'BAY', 0 UNION ALL SELECT 'ALP', 4",
+  });
+  const chart = appStateStore.createQueryHistoryChart({
+    databaseKey: sample.id, queryHistoryId: query.id, name: "Saved comparison", chartType: "line",
+    config: { x_column: "ticker", y_column: "return_pct", sort_direction: "asc", show_legend: true },
+  });
+  const saved = appStateStore.getQueryHistoryChartsForDatabase(sample.id);
+  await Promise.all([
+    waitForSuccessfulPost(page, `/api/charts/${chart.id}/png`), page.goto(`${url}/#/charts/${query.id}`),
+  ]);
+  const rendered = await page.locator("[data-query-chart-id]").evaluate(node => {
+    const { series, xAxis, legend } = window.echarts.getInstanceByDom(node).getOption();
+    return [series[0].type, legend[0].show, xAxis[0].data, series[0].data];
+  });
+  assert.deepEqual(rendered, ["line", true, ["ALP · 1", "ALP · 2", "BAY"], [-2, 4, 0]]);
+
+  await page.locator('[data-action="open-create-query-chart-modal"]').click();
+  const dialog = page.getByRole("dialog");
+  const type = dialog.locator('[data-bind="query-chart-draft:chartType"]');
+  assert.equal(await type.inputValue(), "bar");
+  assert.equal(await dialog.locator('[data-bind="query-chart-draft-config:show_legend"]').isChecked(), false);
+  await type.selectOption("pie");
+  assert.equal(await dialog.locator('[data-bind="query-chart-draft-config:label_column"]').inputValue(), "ticker");
+  assert.equal(await type.inputValue(), "pie");
+  await dialog.getByRole("button", { name: "Cancel" }).focus();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  assert.deepEqual(appStateStore.getQueryHistoryChartsForDatabase(sample.id), saved);
+});
+
 test("published chart PNGs remain accessible after changing ports", async t => {
   const session = await createBrowserSession(t);
   const { first } = await seedPublishedCharts(session);

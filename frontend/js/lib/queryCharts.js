@@ -161,7 +161,7 @@ function getColumnNameSignal(columnName = "") {
         normalized
       ),
     looksDatetime:
-      /(date|time|day|week|month|quarter|year|bucket|hour|minute|second|at)/.test(normalized),
+      /(?:^|_)(date|time|datetime|timestamp|day|week|month|quarter|year|hour|minute|second|at)$/.test(normalized),
   };
 }
 
@@ -289,6 +289,21 @@ export function getQueryChartTypeLabel(chartType) {
   return QUERY_CHART_TYPE_LABELS[chartType] ?? String(chartType ?? "").trim();
 }
 
+const METRIC_UNITS = new Map([
+  ["pct", "%"], ["percent", "%"], ["percentage", "%"],
+  ["ms", "ms"], ["milliseconds", "ms"], ["seconds", "s"], ["bytes", "bytes"],
+  ["usd", "USD"], ["eur", "EUR"], ["gbp", "GBP"],
+]);
+
+export function chartMetric(columnName) {
+  const name = String(columnName ?? "").trim();
+  const match = /^(.+)_([a-z]+)$/i.exec(name);
+  const unit = (match && METRIC_UNITS.get(match[2].toLowerCase())) || "";
+  const metric = (unit ? match[1] : name).replaceAll("_", " ");
+  const label = metric.charAt(0).toUpperCase() + metric.slice(1);
+  return { label: unit ? `${label} (${unit})` : label, unit };
+}
+
 export function buildDefaultQueryChartName(chartType, queryName) {
   const normalizedQueryName = String(queryName ?? "").replace(/\s+/g, " ").trim() || "Query";
   return `${getQueryChartTypeLabel(chartType)}_${normalizedQueryName}`;
@@ -362,29 +377,20 @@ function getNumericMeasureScore(columnName = "") {
 
 function getPrimaryDimensionColumn(analysis) {
   return (
-    getFirstColumn(analysis?.datetimeColumns, () => true) ??
-    getFirstColumn(analysis?.textColumns, () => true) ??
-    getFirstColumn(analysis?.unknownColumns, () => true)
+    getTimeDimensionColumn(analysis) ??
+    analysis?.textColumns?.[0] ??
+    getFirstColumn(analysis?.datetimeColumns, column => column.distinctValues.length > 1) ??
+    analysis?.datetimeColumns?.[0] ??
+    analysis?.unknownColumns?.[0]
   );
 }
 
 function getTimeDimensionColumn(analysis) {
-  return (
-    getFirstColumn(analysis?.datetimeColumns, () => true) ??
-    getFirstColumn(analysis?.columns, (column) => getColumnNameSignal(column.name).looksDatetime)
+  // Date.parse also accepts codes such as "A-1". Require a time or a dated series.
+  return getFirstColumn(analysis?.datetimeColumns, ({ distinctValues, datetimeKind }) =>
+    distinctValues.length > 1 && (datetimeKind === "time" ||
+      distinctValues.every(value => value instanceof Date || /\b\d{4}\b/.test(value)))
   );
-}
-
-function shouldPreferPie(analysis) {
-  const dimensionColumn = getPrimaryDimensionColumn(analysis);
-  const numericColumn = getNextNumericColumn(analysis);
-
-  if (!dimensionColumn || !numericColumn) {
-    return false;
-  }
-
-  const distinctCount = dimensionColumn.distinctValues?.length ?? 0;
-  return distinctCount > 0 && distinctCount <= 8 && (analysis?.numberColumns?.length ?? 0) === 1;
 }
 
 export function isWidePieChartResult(analysis) {
@@ -396,23 +402,11 @@ export function suggestQueryChartType(analysis) {
     return "pie";
   }
 
-  if ((analysis?.numberColumns?.length ?? 0) >= 2 && !(analysis?.textColumns?.length ?? 0)) {
-    return "scatter";
-  }
-
   if (getTimeDimensionColumn(analysis) && getNextNumericColumn(analysis)) {
     return "line";
   }
 
-  if (shouldPreferPie(analysis)) {
-    return "pie";
-  }
-
-  if (getPrimaryDimensionColumn(analysis) && getNextNumericColumn(analysis)) {
-    return "bar";
-  }
-
-  if ((analysis?.numberColumns?.length ?? 0) >= 2) {
+  if (!getPrimaryDimensionColumn(analysis) && (analysis?.numberColumns?.length ?? 0) >= 2) {
     return "scatter";
   }
 
@@ -422,16 +416,15 @@ export function suggestQueryChartType(analysis) {
 export function buildSuggestedChartConfig(chartType, analysis) {
   const type = QUERY_CHART_TYPES.includes(chartType) ? chartType : "bar";
   const primaryDimension = getPrimaryDimensionColumn(analysis);
-  const timeDimension = getTimeDimensionColumn(analysis);
   const firstNumeric = getNextNumericColumn(analysis);
   const secondNumeric = getNextNumericColumn(analysis, [firstNumeric?.name]);
 
   switch (type) {
     case "line":
       return {
-        x_column: timeDimension?.name ?? primaryDimension?.name ?? "",
+        x_column: primaryDimension?.name ?? "",
         y_column: firstNumeric?.name ?? "",
-        show_legend: true,
+        show_legend: false,
         show_labels: false,
         sort_direction: "asc",
         smooth: false,
@@ -454,14 +447,14 @@ export function buildSuggestedChartConfig(chartType, analysis) {
         y_column: secondNumeric?.name ?? firstNumeric?.name ?? "",
         size_column: null,
         series_column: primaryDimension?.name ?? null,
-        show_legend: true,
+        show_legend: Boolean(primaryDimension),
       };
     case "bar":
     default:
       return {
-        x_column: primaryDimension?.name ?? timeDimension?.name ?? "",
+        x_column: primaryDimension?.name ?? "",
         y_column: firstNumeric?.name ?? "",
-        show_legend: true,
+        show_legend: false,
         show_labels: false,
         sort_by: "y",
         sort_direction: "desc",

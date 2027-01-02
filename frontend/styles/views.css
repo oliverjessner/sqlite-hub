@@ -530,6 +530,7 @@
 }
 
 .charts-detail-scroll {
+    container: charts / inline-size;
     scrollbar-gutter: stable;
 }
 
@@ -548,24 +549,39 @@
     min-width: 0;
 }
 
-.charts-detail-shell__controls {
-    align-items: end;
+.charts-detail-shell__controls,
+.charts-detail-shell__controls-group,
+.charts-height-control,
+.query-chart-card__actions {
+    align-items: center;
     display: flex;
     flex-wrap: wrap;
-    gap: var(--spacing-4);
-    justify-content: space-between;
-}
-
-.charts-detail-shell__controls-group {
-    align-items: end;
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--spacing-4);
+    gap: var(--spacing-2);
 }
 
 .charts-detail-shell__controls-group--end {
-    justify-content: flex-end;
     margin-left: auto;
+}
+
+.charts-height-control {
+    color: var(--color-on-surface-variant);
+    font-size: 13px;
+    margin-right: var(--spacing-2);
+}
+
+.charts-detail-shell :is(.standard-button, .signature-button, .delete-button) {
+    font: 600 13px/1.25 var(--font-family-body);
+    letter-spacing: 0;
+    padding-inline: 12px;
+    text-transform: none;
+}
+
+.charts-height-control .charts-height-toggle {
+    overflow: visible;
+}
+
+.charts-height-control .charts-height-toggle__button {
+    height: 100%;
 }
 
 .charts-height-toggle {
@@ -871,65 +887,83 @@
 
 .query-chart-card__header {
     align-items: center;
-    background: var(--color-surface-container-highest);
     display: flex;
     flex-wrap: wrap;
-    gap: var(--spacing-4);
+    gap: 12px;
     justify-content: space-between;
-    padding: var(--spacing-4) var(--spacing-6);
+    padding: var(--spacing-4) var(--spacing-4) 0;
+}
+
+.query-chart-card__header h3 {
+    font: 650 18px/1.4 var(--font-family-body);
+    overflow-wrap: anywhere;
+}
+
+.query-chart-card__header code {
+    font: 500 16px/1.4 var(--font-family-mono);
+}
+
+.query-chart-card__meta {
+    color: var(--color-on-surface-variant);
+    display: flex;
+    flex-wrap: wrap;
+    font-size: 12px;
+    gap: 0 12px;
+    line-height: 1.65;
+    overflow-wrap: anywhere;
 }
 
 .query-chart-card__body {
-    background:
-        radial-gradient(circle at top right, var(--primary-alpha-08), transparent 28%),
-        linear-gradient(180deg, rgba(32, 31, 31, 0.92), rgba(14, 14, 14, 1));
     min-height: var(--query-chart-height);
-    padding: var(--spacing-4);
+    padding: var(--spacing-2);
 }
 
-.query-chart-card__footer {
-    align-items: center;
-    background: var(--color-surface-container-highest);
-    border-top: 1px solid var(--border-subtle);
-    display: flex;
-    gap: var(--spacing-4);
-    justify-content: space-between;
-    padding: var(--spacing-2) var(--spacing-4);
-}
-
-.query-chart-card__public-url-wrap {
-    align-items: center;
-    display: flex;
-    gap: var(--spacing-2);
-}
-
-.query-chart-card__public-url-wrap > .material-symbols-outlined {
-    margin-right: var(--spacing-1);
-}
-
-.query-chart-card__public-url {
-    color: var(--color-on-surface-variant);
-    font-family: var(--font-family-mono);
-    font-size: 0.75rem;
-    overflow: hidden;
-    text-decoration: underline;
-    text-decoration-color: var(--primary-alpha-24);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.query-chart-card__public-url:hover {
-    color: var(--color-primary-container);
-}
-
-@media (max-width: 720px) {
-    .query-chart-card__footer {
-        align-items: stretch;
-        flex-direction: column;
+@container charts (max-width: 700px) {
+    .charts-detail-shell {
+        padding: var(--spacing-4);
     }
 
-    .query-chart-card__footer .standard-button {
-        justify-content: center;
+    .charts-detail-shell :is(.standard-button, .signature-button, .delete-button) {
+        padding-inline: var(--spacing-2);
+    }
+}
+
+@container charts (max-width: 650px) {
+    .charts-detail-shell {
+        padding: 12px;
+    }
+
+    .charts-detail-shell__header {
+        display: grid;
+        gap: 12px;
+        grid-template-columns: minmax(0, 1fr) auto;
+    }
+
+    .charts-detail-shell__controls,
+    .charts-detail-shell__controls-group--end {
+        display: contents;
+    }
+
+    .charts-detail-shell__controls-group:first-child {
+        grid-column: 1 / -1;
+        grid-row: 2;
+    }
+
+    .query-chart-card__header {
+        padding: 12px 12px 0;
+    }
+
+    .charts-height-control {
+        flex-basis: 100%;
+        margin-right: 0;
+    }
+}
+
+@container charts (max-width: 425px) {
+    .query-chart-card__actions {
+        display: grid;
+        grid-template-columns: repeat(2, 1fr);
+        width: 100%;
     }
 }
 

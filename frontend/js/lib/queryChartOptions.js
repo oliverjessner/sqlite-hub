@@ -1,4 +1,5 @@
 import {
+  chartMetric,
   coerceDatetimeChartValue,
   coerceNumericChartValue,
   formatTimeOfDayAxisValue,
@@ -67,86 +68,108 @@ function buildLineLabelConfig(enabled) {
     : { show: false };
 }
 
-export function buildBarChartOption(chart, rows) {
-  const sortedRows =
-    chart.config.sort_by === "y"
-      ? sortQueryChartRowsByNumericColumn(rows, chart.config.y_column, chart.config.sort_direction)
-      : sortQueryChartRows(rows, chart.config.x_column, chart.config.sort_direction);
+// Number duplicates in query order, before any chart-specific sorting.
+function categoryLabels(rows, column) {
+  const names = rows.map(row => formatQueryChartAxisValue(row[column]));
+  const counts = new Map();
+  for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
+
+  const next = new Map();
+  return names.map(name => {
+    if (counts.get(name) === 1) return name;
+    let index = (next.get(name) ?? 0) + 1;
+    while (counts.has(`${name} · ${index}`)) index++;
+    next.set(name, index);
+    return `${name} · ${index}`;
+  });
+}
+
+function buildCategoryChartOption({ config }, rows, series) {
+  const labels = categoryLabels(rows, config.x_column);
+  const points = rows.map((row, i) => ({
+    x: row[config.x_column],
+    y: coerceNumericChartValue(row[config.y_column]),
+    label: labels[i],
+  }));
+  const isBar = series.type === "bar";
+  const sorted = isBar && config.sort_by === "y"
+    ? sortQueryChartRowsByNumericColumn(points, "y", config.sort_direction)
+    : sortQueryChartRows(points, "x", config.sort_direction);
+  const { label, unit } = chartMetric(config.y_column);
+  const axisLabel = { ...buildAxisLabel(), fontSize: 12, hideOverlap: true };
 
   return {
     ...buildCommonOption(),
+    media: [
+      {
+        query: { maxWidth: 560 },
+        option: { xAxis: { axisLabel: { formatter: value => value.replace(/ · (\d+)$/, "\n· $1") } } },
+      },
+      // ECharts merges media options on resize. Restore single-line labels when space returns.
+      { option: { xAxis: { axisLabel: { formatter: "{value}" } } } },
+    ],
+    grid: { left: 10, right: 12, top: config.show_legend ? 44 : 24, bottom: 12, containLabel: true },
     legend: {
-      show: chart.config.show_legend,
+      show: Boolean(config.show_legend),
+      top: 0,
       textStyle: { color: "#cdc7ab" },
     },
     xAxis: {
       type: "category",
-      data: sortedRows.map((row) => formatQueryChartAxisValue(row[chart.config.x_column])),
-      axisLabel: buildAxisLabel(),
-      axisLine: { lineStyle: { color: "rgba(205, 199, 171, 0.28)" } },
+      data: sorted.map(point => point.label),
+      axisLabel: { ...axisLabel, margin: 14, lineHeight: 15 },
+      axisLine: {
+        show: true,
+        onZero: true,
+        lineStyle: isBar ? { color: "#b5b5b5", width: 1.5 } : { color: "rgba(205, 199, 171, 0.28)" },
+      },
     },
     yAxis: {
       type: "value",
-      axisLabel: buildAxisLabel(),
+      axisLabel: {
+        ...axisLabel,
+        formatter: unit ? `{value}${unit === "%" ? "" : " "}${unit}` : "{value}",
+      },
       splitLine: { lineStyle: { color: "rgba(205, 199, 171, 0.12)" } },
     },
     series: [
       {
-        name: chart.name,
-        type: "bar",
-        label: buildLineLabelConfig(chart.config.show_labels),
-        emphasis: { focus: "series" },
-        data: sortedRows.map((row) => coerceNumericChartValue(row[chart.config.y_column]) ?? 0),
+        ...series,
+        name: label,
+        label: buildLineLabelConfig(config.show_labels),
+        data: sorted.map(point => point.y),
       },
     ],
   };
+}
+
+export function buildBarChartOption(chart, rows) {
+  return buildCategoryChartOption(chart, rows, {
+    type: "bar",
+    emphasis: { focus: "series" },
+  });
 }
 
 export function buildLineChartOption(chart, rows) {
-  const sortedRows = sortQueryChartRows(rows, chart.config.x_column, chart.config.sort_direction);
-
-  return {
-    ...buildCommonOption(),
-    legend: {
-      show: chart.config.show_legend,
-      textStyle: { color: "#cdc7ab" },
-    },
-    xAxis: {
-      type: "category",
-      data: sortedRows.map((row) => formatQueryChartAxisValue(row[chart.config.x_column])),
-      axisLabel: buildAxisLabel(),
-      axisLine: { lineStyle: { color: "rgba(205, 199, 171, 0.28)" } },
-    },
-    yAxis: {
-      type: "value",
-      axisLabel: buildAxisLabel(),
-      splitLine: { lineStyle: { color: "rgba(205, 199, 171, 0.12)" } },
-    },
-    series: [
-      {
-        name: chart.name,
-        type: "line",
-        smooth: chart.config.smooth,
-        showSymbol: sortedRows.length < 60,
-        symbolSize: 8,
-        lineStyle: {
-          width: 3,
-        },
-        label: buildLineLabelConfig(chart.config.show_labels),
-        data: sortedRows.map((row) => coerceNumericChartValue(row[chart.config.y_column]) ?? 0),
-      },
-    ],
-  };
+  return buildCategoryChartOption(chart, rows, {
+    type: "line",
+    smooth: chart.config.smooth,
+    showSymbol: rows.length < 60,
+    symbolSize: 8,
+    lineStyle: { width: 3 },
+  });
 }
 
 export function buildPieChartOption(chart, rows, analysis) {
-  const data = isWidePieChartResult(analysis)
+  const wide = isWidePieChartResult(analysis);
+  const labels = wide ? null : categoryLabels(rows, chart.config.label_column);
+  const data = wide
     ? (analysis.numberColumns ?? []).map((column) => ({
         name: column.name,
         value: coerceNumericChartValue(rows[0]?.[column.name]) ?? 0,
       }))
-    : rows.map((row) => ({
-        name: formatQueryChartAxisValue(row[chart.config.label_column]),
+    : rows.map((row, i) => ({
+        name: labels[i],
         value: coerceNumericChartValue(row[chart.config.value_column]) ?? 0,
       }));
 

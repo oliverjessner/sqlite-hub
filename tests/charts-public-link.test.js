@@ -45,15 +45,39 @@ function createChartState() {
   };
 }
 
-test("chart cards show the public PNG URL and an open-in-browser action", async () => {
+test("chart cards keep one safe PNG link and a separate export without printing the URL", async () => {
   const { renderChartsDetail } = await import(moduleUrl);
   const html = renderChartsDetail(createChartState());
 
   assert.match(html, /href="\/conn_steam\/chart\/1844\.png"/);
-  assert.match(html, />\/conn_steam\/chart\/1844\.png<\/a>/);
-  assert.match(html, /Open in Browser/);
+  assert.equal(html.split("/conn_steam/chart/1844.png").length - 1, 1);
+  assert.match(html, /Open PNG\s*<\/a>/);
+  assert.match(html, /data-action="export-query-chart-png"[^>]*>Export PNG<\/button>/);
   assert.match(html, /target="_blank"/);
   assert.match(html, /rel="noopener noreferrer"/);
+});
+
+test("redundant chart headings give way to the metric and dimension without renaming stored charts", async () => {
+  const { renderChartsDetail } = await import(moduleUrl);
+  const state = createChartState();
+  const { detail, result } = state.charts;
+  const chart = detail.charts[0];
+  detail.item.displayTitle = "Daily returns";
+  chart.chartType = "bar";
+  chart.config = { x_column: "<ticker>", y_column: "return_pct", show_legend: false };
+  result.columns = ["<ticker>", "return_pct"];
+  result.rows = [{ "<ticker>": "ALP", return_pct: 3.2 }];
+  for (const name of ["Bar_Daily returns", "Daily returns"]) {
+    chart.name = name;
+    const html = renderChartsDetail(state);
+    assert.match(html, /<h3[^>]*>Return \(%\) by <code>&lt;ticker&gt;<\/code><\/h3>/);
+    assert.doesNotMatch(html, /<ticker>/);
+    assert.equal(chart.name, name);
+  }
+  chart.name = "Portfolio & cash";
+  const custom = renderChartsDetail(state);
+  assert.match(custom, />Portfolio &amp; cash<\/h3>/);
+  assert.match(custom, /<span>Return \(%\)<\/span>/);
 });
 
 test("each card shows its escaped query title, actual execution time and partial data beside the chart", async () => {

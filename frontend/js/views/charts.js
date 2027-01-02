@@ -1,8 +1,11 @@
 import { renderQueryResultsPane } from '../components/queryResults.js';
 import {
     analyzeQueryChartResult,
+    buildDefaultQueryChartName,
+    chartMetric,
     chartPartialDataLabel,
     getQueryChartTypeLabel,
+    isWidePieChartResult,
     validateQueryChartConfig,
 } from '../lib/queryCharts.js';
 import { buildChartPublicUrl } from '../lib/chartPublicUrl.js';
@@ -506,10 +509,8 @@ function renderChartHeightPresetToggle(state) {
     ];
 
     return `
-    <div class="flex flex-col gap-2">
-      <div class="text-[10px] font-mono uppercase tracking-[0.16em] text-on-surface-variant/55">
-        Chart Height
-      </div>
+    <div class="charts-height-control">
+      <span>Height</span>
       <div class="charts-height-toggle" role="group" aria-label="Chart height preset">
         ${presets
             .map(
@@ -518,6 +519,7 @@ function renderChartHeightPresetToggle(state) {
                 class="standard-button charts-height-toggle__button ${activePreset === preset.value ? 'is-active' : ''}"
                 data-action="set-charts-height-preset"
                 data-preset="${preset.value}"
+                aria-pressed="${activePreset === preset.value}"
                 type="button"
                 title="${preset.height}"
               >
@@ -575,27 +577,10 @@ function renderChartPublicLink(chart, state) {
     }
 
     return `
-      <footer class="query-chart-card__footer">
-        <div class="query-chart-card__public-url-wrap min-w-0">
-          <span class="material-symbols-outlined text-base text-primary-container">link</span>
-          <a
-            class="query-chart-card__public-url"
-            href="${escapeHtml(publicUrl)}"
-            rel="noopener noreferrer"
-            target="_blank"
-            title="${escapeHtml(publicUrl)}"
-          >${escapeHtml(publicUrl)}</a>
-        </div>
-        <a
-          class="standard-button shrink-0"
-          href="${escapeHtml(publicUrl)}"
-          rel="noopener noreferrer"
-          target="_blank"
-        >
-          <span class="material-symbols-outlined text-sm">open_in_new</span>
-          Open in Browser
-        </a>
-      </footer>
+      <a class="standard-button" href="${escapeHtml(publicUrl)}" rel="noopener noreferrer" target="_blank">
+        <span aria-hidden="true" class="material-symbols-outlined text-sm">open_in_new</span>
+        Open PNG
+      </a>
     `;
 }
 
@@ -605,47 +590,52 @@ function renderChartSource(item, result) {
     const hasTime = typeof executedAt === 'string' && Number.isFinite(Date.parse(executedAt));
 
     return `
-      <p class="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs leading-5 text-on-surface-variant">
-        <span class="min-w-0 break-words">Query <span class="text-on-surface" data-chart-query-title>${escapeHtml(title)}</span></span>
-        ${hasTime ? `
-          <span>Last run <time data-chart-executed-at datetime="${escapeHtml(executedAt)}">${escapeHtml(formatDateTime(executedAt))}</time></span>
-        ` : ''}
-      </p>
+      <span class="sr-only">Query <span data-chart-query-title>${escapeHtml(title)}</span></span>
+      ${hasTime ? `
+        <span>Last run <time data-chart-executed-at datetime="${escapeHtml(executedAt)}">${escapeHtml(formatDateTime(executedAt))}</time></span>
+      ` : ''}
     `;
 }
 
 function renderChartCard(chart, state, { analysis, source, notice }) {
-    const sizeClass = resolveChartCardSizeClass(state);
+    const queryTitle = state.charts.detail.item.displayTitle;
+    const isDefault = chart.name === queryTitle || chart.name === buildDefaultQueryChartName(chart.chartType, queryTitle);
+    const isPie = chart.chartType === 'pie';
+    const dimension = isPie ? chart.config.label_column : chart.config.x_column;
+    const metric = isPie && isWidePieChartResult(analysis)
+        ? ''
+        : chartMetric(isPie ? chart.config.value_column : chart.config.y_column).label;
+    const showMetric = !isDefault && metric && chart.name !== metric && (isPie || !chart.config.show_legend);
+    const title = isDefault && metric && dimension
+        ? `${escapeHtml(metric)} by <code>${escapeHtml(dimension)}</code>`
+        : escapeHtml(chart.name);
 
-    return [
-        '<article class="query-chart-card ',
-        sizeClass,
-        '"><header class="query-chart-card__header"><div class="min-w-0">',
-        '<div class="flex flex-wrap items-center gap-2">',
-        '<h3 class="truncate font-body text-xl font-black uppercase tracking-tight text-on-surface">',
-        escapeHtml(chart.name),
-        '</h3>',
-        renderStatusBadge(getQueryChartTypeLabel(chart.chartType), 'primary'),
-        '</div>',
-        source,
-        '</div><div class="flex flex-wrap items-center gap-2">',
-        '<button class="standard-button" data-action="open-edit-query-chart-modal" data-chart-id="',
-        escapeHtml(chart.id),
-        '" type="button">Edit</button>',
-        '<button class="delete-button" data-action="open-delete-query-chart-modal" data-chart-id="',
-        escapeHtml(chart.id),
-        '" type="button"><span class="material-symbols-outlined">delete</span> Delete</button>',
-        '<button class="standard-button" data-action="export-query-chart-png" data-chart-id="',
-        escapeHtml(chart.id),
-        '" type="button">Export PNG</button>',
-        '</div></header>',
-        notice,
-        '<div class="query-chart-card__body">',
-        renderChartSurface(chart, state, analysis),
-        '</div>',
-        renderChartPublicLink(chart, state),
-        '</article>',
-    ].join('');
+    return `
+      <article class="query-chart-card ${resolveChartCardSizeClass(state)}">
+        <header class="query-chart-card__header">
+          <div class="min-w-0">
+            <h3 title="${escapeHtml(chart.name)}">${title}</h3>
+            <p class="query-chart-card__meta">
+              <span>${escapeHtml(getQueryChartTypeLabel(chart.chartType))}</span>
+              ${showMetric ? `<span>${escapeHtml(metric)}</span>` : ''}
+              ${source}
+            </p>
+          </div>
+          <div class="query-chart-card__actions">
+            <button class="standard-button" data-action="open-edit-query-chart-modal" data-chart-id="${escapeHtml(chart.id)}" type="button">Edit</button>
+            <button class="delete-button" data-action="open-delete-query-chart-modal" data-chart-id="${escapeHtml(chart.id)}" type="button">
+              <span aria-hidden="true" class="material-symbols-outlined">delete</span>Delete
+            </button>
+            ${renderChartPublicLink(chart, state)}
+            <button class="standard-button" data-action="export-query-chart-png" data-chart-id="${escapeHtml(chart.id)}" type="button">Export PNG</button>
+          </div>
+        </header>
+        ${notice}
+        <div class="query-chart-card__body">
+          ${renderChartSurface(chart, state, analysis)}
+        </div>
+      </article>
+    `;
 }
 
 export function renderChartsDetail(state) {
@@ -695,8 +685,8 @@ export function renderChartsDetail(state) {
       <div class="charts-detail-shell">
         <header class="charts-detail-shell__header" data-charts-detail-header>
           <div class="charts-detail-shell__title">
-            <h1 class="mt-2 truncate font-body text-4xl font-black uppercase tracking-tight text-primary-container">
-              ${escapeHtml(detail.item.displayTitle)}
+            <h1 class="truncate font-body text-2xl font-bold tracking-tight text-primary-container">
+              ${escapeHtml(String(detail.item.displayTitle ?? '').trim() || `#${detail.item.id}`)}
             </h1>
           </div>
           <div class="charts-detail-shell__controls">
@@ -708,8 +698,8 @@ export function renderChartsDetail(state) {
                 data-history-id="${escapeHtml(detail.item.id)}"
                 type="button"
               >
-                <span class="material-symbols-outlined text-sm">terminal</span>
-                Open In Editor
+                <span class="material-symbols-outlined text-sm" aria-hidden="true">terminal</span>
+                Open in editor
               </button>
               <button
                 class="signature-button"
@@ -717,7 +707,7 @@ export function renderChartsDetail(state) {
                 type="button"
                 ${!result ? 'disabled' : ''}
               >
-                New Chart
+                New chart
               </button>
             </div>
             <div class="charts-detail-shell__controls-group charts-detail-shell__controls-group--end">
@@ -728,16 +718,16 @@ export function renderChartsDetail(state) {
                 data-next-value="${historyVisible ? 'false' : 'true'}"
                 type="button"
               >
-                <span class="material-symbols-outlined text-sm">${
+                <span aria-hidden="true" class="material-symbols-outlined text-sm">${
                     historyVisible ? 'visibility_off' : 'visibility'
                 }</span>
-                ${historyVisible ? 'Hide History' : 'Show History'}
+                ${historyVisible ? 'Hide history' : 'Show history'}
               </button>
             </div>
           </div>
         </header>
 
-        <section class="mt-6 space-y-5" data-charts-card-list>
+        <section class="mt-4 space-y-5" data-charts-card-list>
           ${
               charts.length
                   ? charts.map(chart => renderChartCard(chart, state, cardContext)).join('')
