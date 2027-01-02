@@ -1257,9 +1257,28 @@
     max-width: 100%;
 }
 
+.connections-view,
+.connections-view .view-frame {
+    height: 100%;
+}
+
 .connections-view .view-frame {
     container: connections / inline-size;
+    display: flex;
+    flex-direction: column;
     padding: clamp(var(--spacing-4), 5vw, var(--spacing-8));
+}
+
+.connections-header,
+.connections-view .connection-registry-toolbar {
+    flex: none;
+}
+
+.connections-results {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
 }
 
 .connections-header h1 {
@@ -1313,5 +1332,26 @@
 
     .connections-view .connection-filter-empty {
         padding-inline: var(--spacing-4);
+    }
+}
+
+/* Leave room for the card list when the action buttons wrap on short screens. */
+@media (max-height: 44rem) and (max-width: 64rem) {
+    .connections-view .view-frame {
+        padding-block: var(--spacing-2);
+    }
+
+    .connections-header > div,
+    .connections-view .connection-registry-toolbar {
+        gap: var(--spacing-2);
+        margin-bottom: var(--spacing-2);
+    }
+
+    .connections-header h1 {
+        font-size: 1.75rem;
+    }
+
+    .connections-header .connections-actions {
+        gap: var(--spacing-1);
     }
 }

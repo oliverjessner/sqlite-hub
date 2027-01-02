@@ -12,7 +12,7 @@ async function checkMenuPosition(page) {
   await menu.waitFor();
   // The native details toggle event can arrive after the panel becomes visible.
   await page.waitForFunction(() => {
-    const bounds = document.querySelector("#app-view").getBoundingClientRect();
+    const bounds = document.querySelector(".connections-results").getBoundingClientRect();
     const panel = document.querySelector("details[open] .connection-card__menu")?.getBoundingClientRect();
     return panel && panel.top >= bounds.top && panel.bottom <= bounds.bottom;
   });
@@ -25,6 +25,45 @@ async function checkMenuPosition(page) {
 }
 
 function connectionCardTests(createBrowserSession, waitForNotesOverview) {
+  for (const [width, height, hasTouch] of [[1440, 900, false], [390, 844, true]]) {
+    test(`only connection cards scroll while the header, actions and filters stay in place (${width}px)`, async t => {
+      const { page, url, root, connectionManager } = await createBrowserSession(t, { hasTouch });
+      for (let i = 0; i < 10; i++) {
+        connectionManager.createConnection({ filePath: path.join(root, `archive-${i}.db`), makeActive: false });
+      }
+      await page.setViewportSize({ width, height });
+      await page.goto(url + "/#/connections");
+      const results = page.locator(".connections-results");
+      await results.locator(".connection-card").first().waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      const positions = () => page.evaluate(() => [
+        ".connections-header h1", ".connections-actions", "[data-connections-search-input]", ".connection-tag-filter summary",
+      ].map(selector => document.querySelector(selector).getBoundingClientRect().top));
+      const before = await positions();
+      if (hasTouch) {
+        const client = await page.context().newCDPSession(page);
+        const box = await results.boundingBox();
+        const touch = (type, fraction) => client.send("Input.dispatchTouchEvent", {
+          type, touchPoints: fraction ? [{ x: box.x + 12, y: box.y + box.height * fraction }] : [],
+        });
+        await touch("touchStart", 0.8);
+        await touch("touchMove", 0.5);
+        await touch("touchMove", 0.2);
+        await touch("touchEnd");
+        await client.detach();
+      } else {
+        await results.hover();
+        await page.mouse.wheel(0, 400);
+      }
+      await page.waitForFunction(() => document.querySelector(".connections-results").scrollTop > 50);
+      assert.deepEqual(await positions(), before);
+      const outer = await page.locator("#app-view").evaluate(view => ({
+        windowY: window.scrollY, viewY: view.scrollTop, overflow: view.scrollHeight - view.clientHeight,
+      }));
+      assert.deepEqual(outer, { windowY: 0, viewY: 0, overflow: 0 });
+    });
+  }
+
   test("connection cards fit long names, tags and paths and keep touch menus reachable at the viewport edge", async t => {
     const { page, url, sample, other, connectionManager } = await createBrowserSession(t, {
       sampleFile: "search-source/archive/projects/exports/com.oli.bulkpixel/presets.sqlite3",

@@ -1687,6 +1687,7 @@
     border-color: rgb(var(--rgb-outline) / 0.16);
     box-shadow: 0 18px 32px rgb(0 0 0 / 0.42);
     min-width: 15.5rem;
+    overflow-y: auto;
     padding: var(--spacing-2);
 }
 
@@ -1942,6 +1943,7 @@
     top: calc(100% + var(--spacing-1));
 }
 
+.connection-tag-filter__panel.above,
 .connection-card__menu.above {
     bottom: calc(100% + var(--spacing-1));
     top: auto;
@@ -2334,7 +2336,7 @@
     color: rgb(var(--rgb-on-surface-variant) / 0.82);
 }
 
-@media (max-width: 720px) {
+@media (max-width: 30rem), (max-width: 720px) and (min-height: 30rem) {
     .connection-registry-toolbar {
         grid-template-columns: 1fr;
     }

@@ -4,7 +4,7 @@ import { renderAppShell } from './components/appShell.js';
 import { setupMobileNavigation } from './components/mobileNavigation.js';
 import { downloadTextFile } from './utils/download.js';
 import { connectionInitials } from './components/connectionAvatar.js';
-import { cardPrimaryForClick, positionCardMenu } from './components/connectionCard.js';
+import { cardPrimaryForClick } from './components/connectionCard.js';
 import { getColumnRenameFeedback, getGenerateDataStatus, renderModal, renderQueryExportExample } from './components/modal.js';
 import { createModalFocus, wrapModalTab } from './components/modalFocus.js';
 import { closeMenusOutside, dismissMenuOnEscape } from './components/menuDismissal.js';
@@ -228,7 +228,7 @@ import {
 } from './store.js';
 import { renderChartsDetail, renderChartsView } from './views/charts.js';
 import { renderBackupDiffDrawer, renderBackupDiffProgress, renderBackupsView } from './views/backups.js';
-import { renderConnectionsView } from './views/connections.js';
+import { positionConnectionMenu, renderConnectionsView } from './views/connections.js';
 import { browsePagination, buildDataSidebarSignature, renderDataRowEditorPanel, renderDataView } from './views/data.js';
 import { dataExportLabel, describeTableCount } from './components/tableScope.js';
 import { renderEditorView } from './views/editor.js';
@@ -1482,6 +1482,7 @@ function renderApp(state, change) {
     const chartsCardSignature = buildChartsCardSignature(state);
     const dataSidebarSignature = buildDataSidebarSignature(state);
     const isLockedRoute = [
+        'connections',
         'editor',
         'editorResults',
         'data',
@@ -3285,7 +3286,7 @@ function isEditableShortcutTarget(target) {
 }
 
 shellRefs.view.addEventListener('toggle', event => {
-    if (event.target.matches('.connection-card details[open]')) positionCardMenu(event.target);
+    if (event.target.matches('.connections-view details[data-dropdown-button][open]')) positionConnectionMenu(event.target);
     if (event.target.matches('[data-data-sheet-column-menu][open]')) positionSheetColumnMenu(event.target);
 }, true);
 
@@ -3293,8 +3294,12 @@ shellRefs.view.addEventListener('focusout', event => {
     if (event.target.closest('[data-sheet-cell], [data-data-sheet-header]')) {
         shellRefs.view.querySelector('[data-sheet-cell-status]')?.replaceChildren();
     }
-    const menu = event.target.closest('.connection-card details[open]');
-    if (menu && event.relatedTarget && !menu.contains(event.relatedTarget)) menu.open = false;
+});
+
+shellRefs.view.addEventListener('focusin', event => {
+    const menu = event.relatedTarget?.closest?.('.connection-card details[open]');
+    // Let the outside-click handler dismiss the menu before a card can activate.
+    if (menu && !menu.contains(event.target) && event.target.matches(':focus-visible')) menu.open = false;
 });
 
 let connectionCardPending = false;
