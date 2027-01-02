@@ -235,12 +235,12 @@ function assertReviewNavigation(html, disabled) {
   for (const button of closeButtons) {
     assert.equal(button.includes("disabled"), disabled, button);
   }
-  assert.match(html, /data-action="close-modal"[^>]*autofocus[^>]*>\s*Back to Edit\s*</);
+  assert.match(html, /data-action="close-modal"[^>]*autofocus[^>]*>\s*Back to edit\s*</);
 }
 
 test("row review opens immediately and only offers a return to editing until a preview loads", async () => {
   const loading = await renderRowReview({ loading: true });
-  assert.match(loading, /<h2[^>]*>\s*Review Changes\s*</);
+  assert.match(loading, /<h2[^>]*>\s*Review changes\s*</);
   assert.match(loading, /role="status"[^>]*data-row-update-preview-loading>Loading preview/);
   const failed = await renderRowReview({ error: { code: "PREVIEW_FAILED", message: "Invalid <value>" } });
   assert.match(failed, /role="alert"[\s\S]*Invalid &lt;value&gt;/);
@@ -248,7 +248,7 @@ test("row review opens immediately and only offers a return to editing until a p
   for (const html of [loading, failed]) {
     assert.match(html, /data-form="apply-row-update-preview"/);
     assertReviewNavigation(html, false);
-    assert.doesNotMatch(html, /type="submit"|Apply Changes|SQL Preview|Changed Values|No changed values/);
+    assert.doesNotMatch(html, /type="submit"|Apply changes|SQL preview|Changed values|No changed values/);
   }
 });
 
@@ -261,7 +261,7 @@ test("row review keeps the SQL, warnings, parameters and distinct SQL NULL and e
   assert.match(html, /Parameters/);
   assert.equal(html.match(/data-value-state="null"/g)?.length, 3);
   assert.equal(html.match(/data-value-state="empty"/g)?.length, 2);
-  assert.match(html, /type="submit"\s*>\s*Apply Changes\s*</);
+  assert.match(html, /type="submit"\s*>\s*Apply changes\s*</);
 });
 
 test("row review locks both exits and Apply while saving and permits retry after a failed apply", async () => {
@@ -276,7 +276,7 @@ test("row review locks both exits and Apply while saving and permits retry after
   assertReviewNavigation(failed, false);
   assert.match(failed, /role="alert"[\s\S]*Update rejected/);
   assert.ok(failed.includes(rowPreview.sql));
-  assert.match(failed, /type="submit"\s*>\s*Apply Changes\s*</);
+  assert.match(failed, /type="submit"\s*>\s*Apply changes\s*</);
 });
 
 test("data updates can change NULL to empty string and empty string to NULL", () => {

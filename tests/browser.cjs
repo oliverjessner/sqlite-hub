@@ -3353,14 +3353,14 @@ test("the logo opens Connections with the active file first and accessible actio
 
   const modal = page.locator("#modal-root");
   const heading = modal.locator("h2");
-  for (const [label, content] of [
-    ["Open Database", '[data-form="open-connection"]'],
-    ["Create Database", '[data-form="create-connection"]'],
+  for (const [label, title, content] of [
+    ["Open Database", "Open database", '[data-form="open-connection"]'],
+    ["Create Database", "Create database", '[data-form="create-connection"]'],
   ]) {
     await page.getByRole("button", { name: label, exact: true }).click();
     await modal.locator(content).waitFor({ state: "attached" });
     await heading.waitFor();
-    assert.equal((await heading.textContent()).trim(), label);
+    assert.equal((await heading.textContent()).trim(), title);
     await page.keyboard.press("Escape");
     await heading.waitFor({ state: "detached" });
   }
@@ -3490,6 +3490,67 @@ test("connection cards use database icons while sidebar and dialog initials foll
   await search.fill("research");
   assert.deepEqual(await connectionCardIds(page), [sample.id]);
   await checkCard("Production Database");
+});
+
+test("shared dialogs use readable headings and actions that fit a narrow screen", async t => {
+  const { page, url } = await createBrowserSession(t);
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.goto(url + "/#/connections");
+  await page.locator(".connection-card.is-active").waitFor();
+  const issues = await page.evaluate(async () => {
+    const { getState } = await import("/js/store.js");
+    const { renderModal } = await import("/js/components/modal.js");
+    const { replaceChildrenFromRenderedMarkup } = await import("/js/utils/dom.js");
+    const state = getState();
+    const db = state.connections.active;
+    const column = { tableName: "notes", columnName: "noteTitle", newColumnName: "title" };
+    const tag = "CustomerBillingAndReportingProduction";
+    const change = { action: "changed", objectType: "column", name: "noteTitle", before: "TEXT", after: "columnName".repeat(12) };
+    const diff = {
+      summary: { schemaChanges: 1 },
+      schema: { added: [], removed: [], changed: [{ name: "notes", changes: [change] }] },
+      data: { tables: [] },
+    };
+    const backups = { ...state.backups, diff: { ...state.backups.diff, data: diff } };
+    const cases = [
+      "open-connection", "create-connection", "transaction-switch",
+      { kind: "edit-connection", connection: db, assignedTags: [{ name: tag }] },
+      "import-sql", "create-backup", { kind: "create-backup", backupDatabase: db.label }, "edit-backup", "delete-backup",
+      { kind: "backup-safety", operation: "query" }, { kind: "backup-safety", operation: "restore", restoreTargetLabel: db.label },
+      "backup-restore-preview", { kind: "generate-types", scope: "all", result: { files: [{ fileName: "Note.ts" }] } },
+      { kind: "generate-data", tableName: "notes", rowCount: 10 }, "delete-row", "row-update-preview",
+      { kind: "rename-data-sheet-column", ...column }, { kind: "delete-data-sheet-column", ...column },
+      "chart-editor", "delete-chart", "delete-query-history", "clear-query-history", "discard-table-draft",
+      "delete-api-token", "query-export", "data-export", { kind: "copy-column", ...column, copyMode: "markdown-todo" },
+    ];
+    const issues = [];
+    const host = document.body.appendChild(document.createElement("div"));
+    await document.fonts.ready;
+    for (const entry of cases) {
+      const modal = typeof entry === "string" ? { kind: entry } : entry;
+      replaceChildrenFromRenderedMarkup(host, renderModal({ ...state, backups, modal }));
+      const heading = host.querySelector("#app-modal-title");
+      const body = host.querySelector(".app-modal-body");
+      const buttons = body.querySelectorAll("button:is(.standard-button, .signature-button, .delete-button)");
+      const name = modal.kind + " " + heading.textContent.trim();
+      if (heading.parentElement.textContent.includes("//")) issues.push(name + " has a technical subtitle");
+      if (!buttons.length || body.scrollWidth > body.clientWidth) issues.push(name + " missing actions or overflow");
+      for (const hint of body.querySelectorAll(".leading-5, .connection-edit-tag-chip__label")) {
+        if (hint.clientWidth && hint.scrollWidth > hint.clientWidth) issues.push(name + " clipped: " + hint.innerText);
+      }
+      for (const element of [heading, ...buttons, ...body.querySelectorAll(".app-modal-label")]) {
+        const style = getComputedStyle(element);
+        const size = element === heading ? "22px" : element.matches(".app-modal-label") ? "14px" : "13px";
+        const box = element.getBoundingClientRect();
+        if (style.fontSize !== size || style.textTransform === "uppercase" || box.left < 0 || box.right > innerWidth) {
+          issues.push(name + " incorrectly styled or off screen: " + element.innerText);
+        }
+      }
+    }
+    host.remove();
+    return issues;
+  });
+  assert.deepEqual(issues, []);
 });
 
 test("Open Database contains keyboard focus and restores the Connections trigger on Cancel and Escape", async t => {

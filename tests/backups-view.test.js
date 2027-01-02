@@ -89,7 +89,7 @@ test("backup summaries show direction, skipped tables and unsigned zeros in both
   assert.match(reverse, /Restoring will replace those tables too\./);
 });
 
-test("the Backups dialog names the active database and keeps edits on failure without changing Connections", async t => {
+test("the Backups dialog names the active database and keeps edits on failure while Connections retains its defaults", async t => {
   const store = await import("../frontend/js/store.js?manual-backup");
   const { renderModal } = await import("../frontend/js/components/modal.js");
   const active = { id: "local", label: "Ledger & <June>", path: "/tmp/ledger.db" };
@@ -103,7 +103,8 @@ test("the Backups dialog names the active database and keeps edits on failure wi
   await store.setRoute({ name: "connections", path: "/connections", params: {} });
   await store.createActiveConnectionBackup();
   const connections = renderModal(store.getState());
-  assert.match(connections, /Managed SQLite snapshot/);
+  assert.match(connections, /<h2[^>]*>\s*Create backup\s*<\/h2>/);
+  assert.doesNotMatch(connections, /Managed SQLite snapshot/);
   assert.match(connections, /placeholder="Manual backup"[^>]*value=""/);
   assert.match(connections, /placeholder="Optional backup notes"/);
   store.closeModal();

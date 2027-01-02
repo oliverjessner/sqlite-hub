@@ -318,15 +318,15 @@ async function renderDiscardDraft(options) {
   return renderModal(state);
 }
 
-test("discard confirmation focuses Keep Draft and explains the scope for an unnamed draft", async () => {
+test("discard confirmation focuses Keep draft and explains the scope for an unnamed draft", async () => {
   const html = await renderDiscardDraft({ tableName: "", importRowCount: 0 });
   assert.match(html, /data-discard-table-draft/);
-  assert.match(html, /Discard Draft\?/);
+  assert.match(html, /Discard draft\?/);
   assert.match(html, /only your unsaved changes to <strong>Unnamed table<\/strong>/);
   assert.match(html, /The database will remain unchanged/);
   assert.doesNotMatch(html, /imported row|open a new draft/);
-  assert.match(html, /class="standard-button"[^>]*data-action="close-modal"[^>]*autofocus[^>]*>Keep Draft</);
-  assert.match(html, /class="delete-button"[^>]*data-action="confirm-discard-table-draft"[^>]*>\s*<span[^>]*>delete<\/span>\s*Discard Draft/);
+  assert.match(html, /class="standard-button"[^>]*data-action="close-modal"[^>]*autofocus[^>]*>Keep draft</);
+  assert.match(html, /class="delete-button"[^>]*data-action="confirm-discard-table-draft"[^>]*>\s*<span[^>]*>delete<\/span>\s*Discard draft/);
 });
 
 test("replacement confirmation identifies both drafts and counts the imported rows at risk", async () => {
@@ -335,7 +335,7 @@ test("replacement confirmation identifies both drafts and counts the imported ro
     replacementName: "Orders <B> & C",
     importRowCount: 1234,
   });
-  assert.match(html, /Replace Draft\?/);
+  assert.match(html, /Replace draft\?/);
   assert.match(html, /Orders &lt;A&gt;<\/strong>, including 1,234 imported rows/);
   assert.match(html, /will open a new draft for <strong>Orders &lt;B&gt; &amp; C<\/strong>/);
   assert.doesNotMatch(html, /<A>|<B>/);

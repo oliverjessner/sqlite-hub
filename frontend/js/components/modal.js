@@ -12,7 +12,6 @@ import {
 import { renderConnectionAvatar } from './connectionAvatar.js';
 import { renderBackupAge } from './backupAge.js';
 import { renderRestorePreview } from '../views/backups.js';
-import { databaseActions } from './connectionActions.js';
 import { renderDataValueBadge } from './badges.js';
 import { renderTextInput } from './formControls.js';
 import { dataExportLabel, renderTableScope } from './tableScope.js';
@@ -29,10 +28,13 @@ import {
     normalizeConnectionTagName,
 } from '../utils/connectionRegistry.js';
 
+const openDatabaseLabel = 'Open database';
+const createDatabaseLabel = 'Create database';
+
 function renderField({ label, name, type = 'text', placeholder = '', value = '' }) {
     return `
     <label class="block space-y-2">
-      <span class="text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">
+      <span class="app-modal-label">
         ${escapeHtml(label)}
       </span>
       ${renderTextInput({ name, placeholder, type, value })}
@@ -40,20 +42,15 @@ function renderField({ label, name, type = 'text', placeholder = '', value = '' 
   `;
 }
 
-function renderCheckboxField({ label, name, checked = false, text }) {
+function renderCheckboxField({ label, name, checked = false }) {
     return `
-    <label class="flex flex-col gap-2">
-      <span class="text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">
-        ${escapeHtml(label)}
-      </span>
-      <span class="standard-checkbox">
-        <input
-          ${checked ? 'checked' : ''}
-          name="${escapeHtml(name)}"
-          type="checkbox"
-        />
-        <span>${escapeHtml(text || label)}</span>
-      </span>
+    <label class="standard-checkbox self-end">
+      <input
+        ${checked ? 'checked' : ''}
+        name="${escapeHtml(name)}"
+        type="checkbox"
+      />
+      <span>${escapeHtml(label)}</span>
     </label>
   `;
 }
@@ -102,7 +99,7 @@ function renderSelectField({ label, name, value = '', options = [], bind = '' })
 
     return [
         '<label class="block space-y-2">',
-        '<span class="block text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">',
+        '<span class="app-modal-label">',
         escapeHtml(label),
         '</span>',
         '<select class="control-select w-full border border-outline-variant/20 bg-surface-container-lowest text-sm text-on-surface outline-none transition-colors focus:border-primary-container" ',
@@ -120,7 +117,7 @@ function renderError(error) {
 
     return `
     <div class="border border-error/20 bg-error-container/20 px-4 py-3 text-sm text-error">
-      <div class="font-body text-xs font-bold uppercase tracking-[0.18em]">${escapeHtml(
+      <div class="font-mono text-[13px] font-semibold">${escapeHtml(
           error.code || 'Request failed',
       )}</div>
       <div class="mt-1 text-on-surface">${escapeHtml(error.message)}</div>
@@ -150,27 +147,27 @@ export function renderOpenConnectionForm(modal) {
     <form class="space-y-5" data-form="open-connection">
       <fieldset class="min-w-0 space-y-5" ${modal.submitting ? 'disabled' : ''}>
         <div class="space-y-2">
-          <label for="open-database-path" class="block text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">
-            SQLite File Path
+          <label for="open-database-path" class="app-modal-label">
+            SQLite file path
           </label>
-          <div class="flex items-stretch gap-2">
+          <div class="flex flex-col gap-2 sm:flex-row">
             ${renderTextInput({
                 className: 'min-w-0 flex-1',
                 dataAttributes: { openDatabasePath: true },
                 id: 'open-database-path',
                 name: 'path',
-                placeholder: '/absolute/path/to/database.sqlite',
+                placeholder: '/path/to/database.sqlite',
                 value: draft.path,
                 autofocus: Boolean(pathError),
                 errorId: pathError ? 'open-database-path-error' : '',
             })}
             <button class="standard-button flex-none" data-action="choose-open-database-path" type="button">
-              <span class="material-symbols-outlined text-sm">folder_open</span>
+              <span class="material-symbols-outlined text-sm" aria-hidden="true">folder_open</span>
               <span data-open-database-path-button-label>Browse...</span>
             </button>
           </div>
           ${pathError ? `<p id="open-database-path-error" role="alert" class="break-words text-sm text-error">${escapeHtml(pathError)}</p>` : ''}
-          <span class="block text-[11px] leading-5 text-on-surface-variant/60">
+          <span class="block text-[13px] leading-5 text-on-surface-variant">
             Choose an existing SQLite file, or enter an absolute path manually.
           </span>
         </div>
@@ -184,11 +181,10 @@ export function renderOpenConnectionForm(modal) {
             label: 'Open read-only',
             name: 'readOnly',
             checked: draft.readOnly,
-            text: 'Open read-only',
         })}
       </fieldset>
       ${pathError ? '' : renderError(modal.error)}
-      <div class="flex items-center justify-between gap-3 pt-2">
+      <div class="flex flex-wrap items-center justify-between gap-3 pt-2">
         <button
           class="standard-button"
           data-action="close-modal"
@@ -197,11 +193,11 @@ export function renderOpenConnectionForm(modal) {
           Cancel
         </button>
         <button
-          class="standard-button"
+          class="signature-button"
           type="submit"
           ${modal.submitting ? 'disabled' : ''}
         >
-          ${modal.submitting ? 'Opening...' : databaseActions.open.label}
+          ${modal.submitting ? 'Opening...' : openDatabaseLabel}
         </button>
       </div>
     </form>
@@ -247,7 +243,7 @@ function renderEditConnectionTagEditor(modal, state) {
                   `,
               )
               .join('')
-        : '<div class="connection-edit-tags__empty">NO_TAGS_ASSIGNED</div>';
+        : '<div class="connection-edit-tags__empty">No tags assigned</div>';
     const matchMarkup = matchingTags
         .map(
             tag => `
@@ -266,7 +262,7 @@ function renderEditConnectionTagEditor(modal, state) {
 
     return `
       <div class="connection-edit-tags">
-        <div class="connection-edit-tags__label">Tags</div>
+        <div class="app-modal-label">Tags</div>
         <div class="connection-edit-tags__assigned">
           ${assignedMarkup}
         </div>
@@ -277,7 +273,7 @@ function renderEditConnectionTagEditor(modal, state) {
             class="control-input connection-edit-tags__input"
             data-bind="edit-connection-tag-query"
             maxlength="${MAX_CONNECTION_TAG_NAME_LENGTH}"
-            placeholder="ADD_OR_CREATE_TAG..."
+            placeholder="Add or create tag…"
             spellcheck="false"
             type="text"
             value="${escapeHtml(tagQuery)}"
@@ -291,13 +287,13 @@ function renderEditConnectionTagEditor(modal, state) {
         <div class="connection-edit-tag-options">
           ${
               matchMarkup
-                  ? `<div class="connection-edit-tag-options__section">MATCHING_TAGS</div>${matchMarkup}`
+                  ? `<div class="app-modal-label">Matching tags</div>${matchMarkup}`
                   : ''
           }
           ${
               canCreate
                   ? `
-                    <div class="connection-edit-tag-options__section">CREATE_NEW</div>
+                    <div class="app-modal-label">Create new</div>
                     <button
                       class="connection-edit-tag-option connection-edit-tag-option--create"
                       data-action="create-edit-connection-tag"
@@ -305,7 +301,7 @@ function renderEditConnectionTagEditor(modal, state) {
                       data-tag-name="${escapeHtml(normalizedQuery)}"
                       type="button"
                     >
-                      <span>CREATE "${escapeHtml(normalizedQuery)}"</span>
+                      <span>Create "${escapeHtml(normalizedQuery)}"</span>
                     </button>
                   `
                   : ''
@@ -322,9 +318,9 @@ function renderEditConnectionForm(modal, state) {
     <form class="space-y-5" data-form="edit-connection">
       <input name="connectionId" type="hidden" value="${escapeHtml(connection.id ?? '')}" />
       ${renderField({
-          label: 'SQLite File Path',
+          label: 'SQLite file path',
           name: 'path',
-          placeholder: '/absolute/path/to/database.sqlite',
+          placeholder: '/path/to/database.sqlite',
           value: connection.path ?? '',
       })}
       <div class="flex items-center gap-4">
@@ -342,11 +338,10 @@ function renderEditConnectionForm(modal, state) {
           label: 'Open read-only',
           name: 'readOnly',
           checked: Boolean(connection.readOnly),
-          text: 'Open read-only',
       })}
       ${renderEditConnectionTagEditor(modal, state)}
       ${renderError(modal.error)}
-      <div class="flex items-center justify-between gap-3 pt-2">
+      <div class="flex flex-wrap items-center justify-between gap-3 pt-2">
         <button
           class="standard-button"
           data-action="close-modal"
@@ -355,10 +350,10 @@ function renderEditConnectionForm(modal, state) {
           Cancel
         </button>
         <button
-          class="standard-button"
+          class="signature-button"
           type="submit"
         >
-          ${modal.submitting ? 'Saving...' : 'Save Changes'}
+          ${modal.submitting ? 'Saving...' : 'Save changes'}
         </button>
       </div>
     </form>
@@ -369,26 +364,26 @@ export function renderCreateDatabaseForm(modal) {
     return `
     <form class="space-y-5" data-form="create-connection">
       <label class="block space-y-2">
-        <span class="text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">
-          New SQLite File Path
+        <span class="app-modal-label">
+          New SQLite file path
         </span>
-        <span class="flex items-stretch gap-2">
+        <span class="flex flex-col gap-2 sm:flex-row">
           ${renderTextInput({
               className: 'min-w-0 flex-1',
               dataAttributes: { createDatabasePath: true },
               name: 'path',
-              placeholder: '/absolute/path/to/new-database.sqlite',
+              placeholder: '/path/to/new.sqlite',
           })}
           <button
             class="standard-button flex-none"
             data-action="choose-create-database-path"
             type="button"
           >
-            <span class="material-symbols-outlined text-sm">folder_open</span>
+            <span class="material-symbols-outlined text-sm" aria-hidden="true">folder_open</span>
             <span data-create-database-path-button-label>Browse...</span>
           </button>
         </span>
-        <span class="block text-[11px] leading-5 text-on-surface-variant/60">
+        <span class="block text-[13px] leading-5 text-on-surface-variant">
           Choose a folder and filename, or enter an absolute path manually.
         </span>
       </label>
@@ -398,7 +393,7 @@ export function renderCreateDatabaseForm(modal) {
           placeholder: 'Optional display name',
       })}
       ${renderError(modal.error)}
-      <div class="flex items-center justify-between gap-3 pt-2">
+      <div class="flex flex-wrap items-center justify-between gap-3 pt-2">
         <button
           class="standard-button"
           data-action="close-modal"
@@ -407,10 +402,10 @@ export function renderCreateDatabaseForm(modal) {
           Cancel
         </button>
         <button
-          class="standard-button"
+          class="signature-button"
           type="submit"
         >
-          ${modal.submitting ? 'Creating...' : databaseActions.create.label}
+          ${modal.submitting ? 'Creating...' : createDatabaseLabel}
         </button>
       </div>
     </form>
@@ -438,7 +433,7 @@ function renderImportTargetOptions(state) {
     const recentConnectionSelect = state.connections.recent.length
         ? [
               '<label class="block space-y-2">',
-              '<span class="text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">Recent Connection</span>',
+              '<span class="app-modal-label">Recent connection</span>',
               '<select class="control-select w-full border border-outline-variant/20 bg-surface-container-lowest text-sm text-on-surface outline-none transition-colors focus:border-primary-container" name="targetConnectionId">',
               recentOptions,
               '</select></label>',
@@ -447,7 +442,7 @@ function renderImportTargetOptions(state) {
 
     return [
         '<label class="block space-y-2">',
-        '<span class="text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">Import Target</span>',
+        '<span class="app-modal-label">Import target</span>',
         '<select class="control-select w-full border border-outline-variant/20 bg-surface-container-lowest text-sm text-on-surface outline-none transition-colors focus:border-primary-container" name="targetMode">',
         activeOption,
         recentModeOption,
@@ -456,12 +451,12 @@ function renderImportTargetOptions(state) {
         '</select></label>',
         recentConnectionSelect,
         renderField({
-            label: 'Target Path',
+            label: 'Target path',
             name: 'targetPath',
-            placeholder: '/absolute/path/to/target.sqlite',
+            placeholder: '/path/to/target.sqlite',
         }),
         renderField({
-            label: 'Target Label',
+            label: 'Target label',
             name: 'label',
             placeholder: 'Optional display name',
         }),
@@ -472,17 +467,17 @@ function renderImportSqlForm(modal, state) {
     return `
     <form class="space-y-5" data-form="import-sql">
       ${renderField({
-          label: 'SQL Dump Path',
+          label: 'SQL dump path',
           name: 'sqlFilePath',
-          placeholder: '/absolute/path/to/dump.sql',
+          placeholder: '/path/to/dump.sql',
       })}
       ${renderImportTargetOptions(state)}
-      <p class="text-[11px] leading-6 text-on-surface-variant/60">
+      <p class="text-[13px] leading-5 text-on-surface-variant">
         Use an absolute filesystem path. Browsers do not expose local file paths, so SQLite Hub imports by
         explicit path instead of file upload.
       </p>
       ${renderError(modal.error)}
-      <div class="flex items-center justify-between gap-3 pt-2">
+      <div class="flex flex-wrap items-center justify-between gap-3 pt-2">
         <button
           class="standard-button"
           data-action="close-modal"
@@ -491,10 +486,10 @@ function renderImportSqlForm(modal, state) {
           Cancel
         </button>
         <button
-          class="standard-button"
+          class="signature-button"
           type="submit"
         >
-          ${modal.submitting ? 'Importing...' : 'Import SQL Dump'}
+          ${modal.submitting ? 'Importing...' : 'Import SQL dump'}
         </button>
       </div>
     </form>
@@ -511,7 +506,7 @@ function renderCreateBackupForm(modal) {
           value: modal.name ?? '',
       })}
       <label class="block space-y-2">
-        <span class="text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">${modal.backupDatabase ? 'Notes (optional)' : 'Notes'}</span>
+        <span class="app-modal-label">${modal.backupDatabase ? 'Notes (optional)' : 'Notes'}</span>
         <textarea
           class="control-input min-h-28 w-full resize-y border border-outline-variant/20 bg-surface-container-lowest px-3 py-3 text-sm text-on-surface outline-none transition-colors focus:border-primary-container"
           name="notes"
@@ -520,10 +515,10 @@ function renderCreateBackupForm(modal) {
       </label>
       <input name="type" type="hidden" value="${escapeHtml(modal.backupType ?? 'manual')}" />
       ${renderError(modal.error)}
-      <div class="flex items-center justify-between gap-3 pt-2">
+      <div class="flex flex-wrap items-center justify-between gap-3 pt-2">
         <button class="standard-button" data-action="close-modal" type="button">Cancel</button>
         <button class="signature-button" type="submit" ${modal.submitting ? 'disabled' : ''}>
-          <span class="material-symbols-outlined text-sm">inventory_2</span>
+          <span class="material-symbols-outlined text-sm" aria-hidden="true">inventory_2</span>
           ${modal.submitting ? 'Creating...' : 'Create backup'}
         </button>
       </div>
@@ -565,13 +560,13 @@ function renderEditBackupForm(modal) {
     return `
     <form class="space-y-5" data-form="edit-backup">
       <div class="border border-outline-variant/10 bg-surface-container-lowest px-4 py-3">
-        <div class="font-mono text-[10px] uppercase tracking-[0.18em] text-on-surface-variant/55">Primary Key</div>
-        <div class="mt-2 font-mono text-[10px] uppercase tracking-[0.12em] text-on-surface/80">
+        <div class="app-modal-label">Primary key</div>
+        <div class="mt-1 font-mono text-sm text-on-surface">
           ${escapeHtml(modal.backupId ?? 'n/a')}
         </div>
       </div>
       <label class="block space-y-2">
-        <span class="text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">Name</span>
+        <span class="app-modal-label">Name</span>
         <input
           class="control-input w-full border border-outline-variant/20 bg-surface-container-lowest px-3 py-3 text-sm text-on-surface outline-none transition-colors focus:border-primary-container"
           name="name"
@@ -581,7 +576,7 @@ function renderEditBackupForm(modal) {
         />
       </label>
       <label class="block space-y-2">
-        <span class="text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">Notes</span>
+        <span class="app-modal-label">Notes</span>
         <textarea
           class="control-input min-h-36 w-full resize-y border border-outline-variant/20 bg-surface-container-lowest px-3 py-3 text-sm text-on-surface outline-none transition-colors focus:border-primary-container"
           name="notes"
@@ -589,10 +584,10 @@ function renderEditBackupForm(modal) {
         >${escapeHtml(modal.notes ?? '')}</textarea>
       </label>
       ${renderError(modal.error)}
-      <div class="flex items-center justify-between gap-3 pt-2">
+      <div class="flex flex-wrap items-center justify-between gap-3 pt-2">
         <button class="standard-button" data-action="close-modal" type="button">Cancel</button>
         <button class="signature-button" type="submit" ${modal.submitting ? 'disabled' : ''}>
-          <span class="material-symbols-outlined text-sm">save</span>
+          <span class="material-symbols-outlined text-sm" aria-hidden="true">save</span>
           ${modal.submitting ? 'Saving...' : 'Save backup'}
         </button>
       </div>
@@ -602,7 +597,7 @@ function renderEditBackupForm(modal) {
 
 function renderTransactionSwitchModal(modal, sqlBusy) {
     const closing = modal.operation === 'remove';
-    const action = closing ? 'Close' : 'Switch';
+    const action = closing ? 'close' : 'switch';
     const destination = closing
         ? 'closing this connection'
         : `switching to <strong>${escapeHtml(modal.targetName || 'another database')}</strong>`;
@@ -618,7 +613,7 @@ function renderTransactionSwitchModal(modal, sqlBusy) {
         Commit saves all pending changes. Rollback discards them. Cancel keeps the transaction open.
       </p>
       ${renderError(modal.error)}
-      <div class="flex flex-wrap items-center gap-2 pt-2">
+      <div class="flex flex-col gap-2 pt-2 sm:flex-row sm:flex-wrap sm:items-center">
         <button class="standard-button" data-action="close-modal" type="button" autofocus ${modal.submitting ? 'disabled' : ''}>
           Cancel
         </button>
@@ -665,15 +660,15 @@ function renderBackupSafetyForm(modal) {
 
     return `
     <div class="space-y-5">
-      <p ${restore ? 'id="restore-description"' : 'class="text-sm leading-7 text-on-surface-variant/70"'}>
+      <p ${restore ? 'id="restore-description"' : 'class="text-sm leading-6 text-on-surface-variant"'}>
         ${escapeHtml(description)}
       </p>
       ${restore ? renderRestoreSource(modal) : ''}
       ${renderBackupAge(modal)}
       ${restore ? '' : `
         <div class="border border-outline-variant/10 bg-surface-container-lowest px-4 py-3">
-          <div class="font-mono text-[10px] uppercase tracking-[0.18em] text-on-surface-variant/55">Safety Backup</div>
-          <div class="mt-2 font-body text-sm font-black uppercase text-on-surface">${escapeHtml(
+          <div class="app-modal-label">Safety backup</div>
+          <div class="mt-1 text-sm font-semibold text-on-surface">${escapeHtml(
               modal.backupNameBeforeOperation ?? modal.backupName ?? 'Before operation',
           )}</div>
         </div>
@@ -686,10 +681,10 @@ function renderBackupSafetyForm(modal) {
           Cancel
         </button>
         <button class="delete-button" data-action="backup-safety-continue" type="button" ${modal.submitting ? 'disabled' : ''}>
-          ${restore ? continueLabel : '<span class="material-symbols-outlined text-sm">warning</span> Continue without backup'}
+          ${restore ? continueLabel : '<span class="material-symbols-outlined text-sm" aria-hidden="true">warning</span> Continue without backup'}
         </button>
         <button class="signature-button" data-action="backup-safety-create" type="button" ${modal.submitting ? 'disabled' : ''}>
-          ${restore ? '' : '<span class="material-symbols-outlined text-sm">inventory_2</span>'}
+          ${restore ? '' : '<span class="material-symbols-outlined text-sm" aria-hidden="true">inventory_2</span>'}
           ${modal.submitting && !restoringWithoutBackup ? 'Working...' : createLabel}
         </button>
       </div>
@@ -744,15 +739,15 @@ export function renderGenerateTypesForm(modal) {
     const target = modal.target ?? 'typescript';
     const isAllTables = modal.scope === 'all';
     const fileCount = result.files?.length ?? modal.tableNames?.length ?? 0;
-    const subjectLabel = isAllTables
-        ? `all ${fileCount || ''} tables`.replace(/\s+/g, ' ').trim()
-        : `the schema of "${modal.tableName ?? ''}"`;
-    const downloadLabel = result.files?.length ? 'Download Files' : 'Download';
+    const subject = isAllTables
+        ? `all ${escapeHtml(fileCount || '')} tables`.replace(/\s+/g, ' ')
+        : `the schema of "<code class="font-mono">${escapeHtml(modal.tableName ?? '')}</code>"`;
+    const downloadLabel = result.files?.length ? 'Download files' : 'Download';
 
     return `
     <div class="space-y-5">
-      <p class="text-sm leading-6 text-on-surface-variant/70">
-        Generate application types from ${escapeHtml(subjectLabel)}.
+      <p class="text-sm leading-6 text-on-surface-variant">
+        Generate application types from ${subject}.
       </p>
       <div class="grid gap-5 xl:grid-cols-[24rem_minmax(0,1fr)]">
         <div class="min-w-0 space-y-4">
@@ -828,9 +823,9 @@ export function renderGenerateTypesForm(modal) {
           </div>
         </div>
         <div class="min-w-0 space-y-3">
-          <div class="flex items-center justify-between gap-3">
-            <div class="font-mono text-[10px] uppercase tracking-[0.18em] text-primary-container">Code Preview</div>
-            <div class="truncate font-mono text-[10px] uppercase tracking-[0.16em] text-on-surface-variant/45">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="app-modal-label">Code preview</div>
+            <div class="min-w-0 font-mono text-[13px] text-on-surface-variant">
               ${escapeHtml(result.fileName ?? '')}
             </div>
           </div>
@@ -839,32 +834,32 @@ export function renderGenerateTypesForm(modal) {
                   ? `<div class="flex flex-wrap gap-2">${result.files
                         .map(
                             file =>
-                                `<span class="border border-outline-variant/20 bg-surface-highest px-2 py-1 font-mono text-[10px] uppercase tracking-[0.14em] text-on-surface-variant/70">${escapeHtml(
+                                `<span class="border border-outline-variant/20 bg-surface-highest px-2 py-1 font-mono text-[13px] text-on-surface-variant">${escapeHtml(
                                     file.fileName ?? file.tableName ?? 'types',
                                 )}</span>`,
                         )
                         .join('')}</div>`
                   : ''
           }
-          <pre class="type-generation-code-preview custom-scrollbar border border-outline-variant/10 bg-surface-container-lowest px-4 py-4 font-mono text-xs leading-6 text-on-surface"><code>${renderTypeGenerationCodePreview(
+          <pre class="type-generation-code-preview custom-scrollbar border border-outline-variant/10 bg-surface-container-lowest px-4 py-4 font-mono text-[13px] leading-6 text-on-surface"><code>${renderTypeGenerationCodePreview(
               modal.loading ? 'Generating...' : (result.code ?? ''),
           )}</code></pre>
           ${renderError(modal.error)}
         </div>
       </div>
-      <div class="flex items-center justify-between gap-3 pt-2">
+      <div class="flex flex-wrap items-center justify-between gap-3 pt-2">
         <button class="standard-button" data-action="close-modal" type="button">Cancel</button>
-        <div class="flex items-center gap-2">
+        <div class="ml-auto flex flex-wrap items-center justify-end gap-2">
           <button class="standard-button" data-action="copy-generated-types" type="button" ${
               result.code ? '' : 'disabled'
           }>
-            <span class="material-symbols-outlined text-sm">content_copy</span>
-            Copy Code
+            <span class="material-symbols-outlined text-sm" aria-hidden="true">content_copy</span>
+            Copy code
           </button>
           <button class="signature-button" data-action="download-generated-types" type="button" ${
               result.code ? '' : 'disabled'
           }>
-            <span class="material-symbols-outlined text-sm">download</span>
+            <span class="material-symbols-outlined text-sm" aria-hidden="true">download</span>
             ${escapeHtml(downloadLabel)}
           </button>
         </div>
@@ -1159,7 +1154,7 @@ export function renderGenerateDataForm(modal, connection) {
       <div class="synthetic-generator-grid custom-scrollbar" ${modal.submitting ? 'inert' : ''}>
         <div class="synthetic-generator-grid__header">
           <div>Column</div>
-          <div>SQLite Type</div>
+          <div>SQLite type</div>
           <div>Generator</div>
           <div>Options</div>
         </div>
@@ -1227,7 +1222,7 @@ function renderDeleteRowConfirmForm(modal) {
     const rowPreview = modal.rowPreview ?? [];
     const rowLabelMarkup = modal.rowLabel
         ? [
-              '<div class="border border-outline-variant/10 bg-surface-container-lowest px-4 py-3 text-[10px] font-mono uppercase tracking-[0.18em] text-on-surface-variant/55">',
+              '<div class="border border-outline-variant/10 bg-surface-container-lowest px-4 py-3 font-mono text-sm text-on-surface">',
               escapeHtml(modal.rowLabel),
               '</div>',
           ].join('')
@@ -1239,7 +1234,7 @@ function renderDeleteRowConfirmForm(modal) {
                   .map(field =>
                       [
                           '<div class="border border-outline-variant/10 bg-surface-container-lowest px-4 py-3">',
-                          '<div class="text-[10px] font-mono uppercase tracking-[0.18em] text-on-surface-variant/55">',
+                          '<div class="font-mono text-[13px] text-on-surface-variant">',
                           escapeHtml(field.label),
                           '</div>',
                           '<div class="mt-2 text-sm text-on-surface" title="',
@@ -1256,18 +1251,19 @@ function renderDeleteRowConfirmForm(modal) {
 
     return [
         '<form class="space-y-5" data-form="delete-row-confirm"><div class="space-y-3">',
-        '<p class="text-sm leading-7 text-on-surface">Delete this row from <span class="font-bold text-primary-container">',
+        '<p class="text-sm leading-7 text-on-surface">Delete this row from <span class="font-mono font-bold text-primary-container">',
         escapeHtml(modal.tableName ?? 'the current table'),
         '</span>?</p>',
-        '<p class="text-sm leading-7 text-on-surface-variant/65">This action cannot be undone.</p>',
+        '<p class="text-sm leading-7 text-on-surface-variant">This action cannot be undone.</p>',
         rowLabelMarkup,
         rowPreviewMarkup,
         '</div>',
         renderError(modal.error),
-        '<div class="flex items-center justify-between gap-3 pt-2">',
+        '<div class="flex flex-wrap items-center justify-between gap-3 pt-2">',
         '<button class="standard-button" data-action="close-modal" type="button">Cancel</button>',
         '<button class="delete-button" type="submit">',
-        modal.submitting ? 'Deleting...' : 'Delete Row',
+        '<span class="material-symbols-outlined text-sm" aria-hidden="true">delete</span>',
+        modal.submitting ? 'Deleting...' : 'Delete row',
         '</button></div></form>',
     ].join('');
 }
@@ -1290,7 +1286,7 @@ function renderRenameDataSheetColumnForm(modal) {
       <form class="space-y-5" data-form="rename-data-sheet-column">
         <p id="rename-column-scope" class="text-sm text-on-surface-variant">This changes the database schema.</p>
         <div class="space-y-2">
-          <label for="rename-column-name" class="block text-sm font-semibold">New column name</label>
+          <label for="rename-column-name" class="app-modal-label">New column name</label>
           <input
             class="control-input w-full border border-outline-variant/20 bg-surface-container-lowest font-mono text-sm text-on-surface outline-none"
             id="rename-column-name" name="columnName" value="${escapeHtml(modal.newColumnName)}"
@@ -1299,7 +1295,7 @@ function renderRenameDataSheetColumnForm(modal) {
           />
           <p id="rename-column-feedback" role="status" class="${feedback.preview ? 'font-mono' : ''}">${escapeHtml(feedback.text)}</p>
         </div>
-        <div class="flex items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
           <button class="standard-button" data-action="close-modal" type="button" ${modal.submitting ? 'disabled' : ''}>Cancel</button>
           <button class="signature-button" type="submit" ${feedback.disabled ? 'disabled' : ''}>
             ${modal.submitting ? 'Renaming…' : 'Rename column'}
@@ -1322,9 +1318,10 @@ function renderDeleteDataSheetColumnForm(modal) {
           ${targets ? `<p>References ${targets}.</p>` : ''}
         </div>
         ${modal.error ? `<p role="alert" class="text-sm text-error">${escapeHtml(modal.error.message)}</p>` : ''}
-        <div class="flex items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
           <button class="standard-button" data-action="close-modal" type="button" autofocus ${modal.submitting ? 'disabled' : ''}>Cancel</button>
           <button class="delete-button" type="submit" ${modal.submitting ? 'disabled' : ''}>
+            <span class="material-symbols-outlined text-sm" aria-hidden="true">delete</span>
             ${modal.submitting ? 'Deleting…' : 'Delete column'}
           </button>
         </div>
@@ -1341,15 +1338,15 @@ function renderRowUpdatePreviewDetails(preview) {
         ? [
               '<div class="overflow-hidden border border-outline-variant/10">',
               '<table class="w-full text-left text-sm">',
-              '<thead class="bg-surface-container-highest text-[10px] font-mono uppercase tracking-[0.16em] text-on-surface-variant/55">',
+              '<thead class="bg-surface-container-highest text-[13px] text-on-surface-variant">',
               '<tr><th class="px-3 py-2">Column</th><th class="px-3 py-2">Old</th><th class="px-3 py-2">New</th></tr>',
               '</thead><tbody class="divide-y divide-outline-variant/10">',
               changes
                   .map(
                       change => `
               <tr>
-                <td class="px-3 py-2 font-mono text-xs text-primary-container">${escapeHtml(change.column)}</td>
-                <td class="px-3 py-2 text-on-surface-variant/70">${renderValue(change.oldValue)}</td>
+                <td class="px-3 py-2 font-mono text-[13px] text-primary-container">${escapeHtml(change.column)}</td>
+                <td class="px-3 py-2 text-on-surface-variant">${renderValue(change.oldValue)}</td>
                 <td class="px-3 py-2 text-on-surface">${renderValue(change.newValue)}</td>
               </tr>
             `,
@@ -1357,16 +1354,16 @@ function renderRowUpdatePreviewDetails(preview) {
                   .join(''),
               '</tbody></table></div>',
           ].join('')
-        : '<div class="border border-outline-variant/10 bg-surface-container-low px-4 py-3 text-sm text-on-surface-variant/65">No changed values were detected.</div>';
+        : '<div class="border border-outline-variant/10 bg-surface-container-low px-4 py-3 text-sm text-on-surface-variant">No changed values were detected.</div>';
     const paramsMarkup = params.length
         ? `
         <div class="space-y-2">
-          <div class="text-[10px] font-mono uppercase tracking-[0.18em] text-on-surface-variant/55">Parameters</div>
+          <div class="app-modal-label">Parameters</div>
           <div class="space-y-2">
             ${params
                 .map(
                     param => `
-                  <div class="flex gap-3 border border-outline-variant/10 bg-surface-container-low px-3 py-2 text-xs">
+                  <div class="flex gap-3 border border-outline-variant/10 bg-surface-container-low px-3 py-2 text-[13px]">
                     <span class="font-mono text-primary-container">$${escapeHtml(param.index)}</span>
                     <span class="min-w-0 break-words text-on-surface">${renderValue(param.value)}</span>
                   </div>
@@ -1396,11 +1393,11 @@ function renderRowUpdatePreviewDetails(preview) {
     return `
       ${warningsMarkup}
       <div class="space-y-2">
-        <div class="text-[10px] font-mono uppercase tracking-[0.18em] text-on-surface-variant/55">SQL Preview</div>
+        <div class="app-modal-label">SQL preview</div>
         ${renderSqlPreviewField(preview.sql ?? '')}
       </div>
       <div class="space-y-2">
-        <div class="text-[10px] font-mono uppercase tracking-[0.18em] text-on-surface-variant/55">Changed Values</div>
+        <div class="app-modal-label">Changed values</div>
         ${changesMarkup}
       </div>
       ${paramsMarkup}
@@ -1416,12 +1413,12 @@ function renderRowUpdatePreviewForm(modal) {
     return `
     <form class="space-y-5" data-form="apply-row-update-preview">
       <div class="space-y-2">
-        <div class="text-[10px] font-mono uppercase tracking-[0.18em] text-on-surface-variant/55">
-          ${escapeHtml(modal.tableName ?? 'Table Row')}
+        <div class="font-mono text-sm text-on-surface">
+          ${escapeHtml(modal.tableName ?? 'Table row')}
         </div>
         ${modal.loading ? '<p class="text-sm text-on-surface-variant" role="status" data-row-update-preview-loading>Loading preview...</p>' : ''}
         ${preview ? `
-          <p class="text-sm leading-7 text-on-surface-variant/70">
+          <p class="text-sm leading-7 text-on-surface-variant">
             Review the SQL and changed values before applying this row update.
           </p>
         ` : ''}
@@ -1430,11 +1427,11 @@ function renderRowUpdatePreviewForm(modal) {
       ${preview ? renderRowUpdatePreviewDetails(preview) : ''}
       <div class="flex flex-wrap items-center justify-between gap-3 pt-2">
         <button class="standard-button" data-action="close-modal" type="button" autofocus ${disabled}>
-          Back to Edit
+          Back to edit
         </button>
         ${preview ? `
           <button class="signature-button" type="submit" ${disabled}>
-            ${modal.submitting ? 'Applying...' : 'Apply Changes'}
+            ${modal.submitting ? 'Applying...' : 'Apply changes'}
           </button>
         ` : ''}
       </div>
@@ -1468,21 +1465,21 @@ function renderChartEditorForm(modal, state) {
         chartSpecificFields = `
       <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
         ${renderSelectField({
-            label: 'X Column',
+            label: 'X column',
             value: draft.config?.x_column ?? '',
             options: columnOptions,
             bind: 'query-chart-draft-config:x_column',
         })}
         ${renderSelectField({
-            label: 'Y Column',
+            label: 'Y column',
             value: draft.config?.y_column ?? '',
             options: columnOptions,
             bind: 'query-chart-draft-config:y_column',
         })}
       </div>
-      <div class="grid grid-cols-1 gap-4 md:grid-cols-4">
+      <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
         ${renderSelectField({
-            label: 'Sort By',
+            label: 'Sort by',
             value: draft.config?.sort_by ?? 'y',
             options: [
                 { value: 'x', label: 'X column' },
@@ -1491,7 +1488,7 @@ function renderChartEditorForm(modal, state) {
             bind: 'query-chart-draft-config:sort_by',
         })}
         ${renderSelectField({
-            label: 'Sort Direction',
+            label: 'Sort direction',
             value: draft.config?.sort_direction ?? 'desc',
             options: [
                 { value: 'asc', label: 'Ascending / smallest first' },
@@ -1503,13 +1500,11 @@ function renderChartEditorForm(modal, state) {
             label: 'Show legend',
             name: '',
             checked: Boolean(draft.config?.show_legend),
-            text: 'Show legend',
         }).replace('<input', '<input data-bind="query-chart-draft-config:show_legend"')}
         ${renderCheckboxField({
             label: 'Show labels',
             name: '',
             checked: Boolean(draft.config?.show_labels),
-            text: 'Show labels',
         }).replace('<input', '<input data-bind="query-chart-draft-config:show_labels"')}
       </div>
     `;
@@ -1517,13 +1512,13 @@ function renderChartEditorForm(modal, state) {
         chartSpecificFields = `
       <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
         ${renderSelectField({
-            label: 'X Column',
+            label: 'X column',
             value: draft.config?.x_column ?? '',
             options: columnOptions,
             bind: 'query-chart-draft-config:x_column',
         })}
         ${renderSelectField({
-            label: 'Y Column',
+            label: 'Y column',
             value: draft.config?.y_column ?? '',
             options: columnOptions,
             bind: 'query-chart-draft-config:y_column',
@@ -1531,7 +1526,7 @@ function renderChartEditorForm(modal, state) {
       </div>
       <div class="grid grid-cols-1 gap-4 md:grid-cols-4">
         ${renderSelectField({
-            label: 'Sort Direction',
+            label: 'Sort direction',
             value: draft.config?.sort_direction ?? 'asc',
             options: [
                 { value: 'asc', label: 'Ascending' },
@@ -1543,19 +1538,16 @@ function renderChartEditorForm(modal, state) {
             label: 'Smooth line',
             name: '',
             checked: Boolean(draft.config?.smooth),
-            text: 'Smooth line',
         }).replace('<input', '<input data-bind="query-chart-draft-config:smooth"')}
         ${renderCheckboxField({
             label: 'Show legend',
             name: '',
             checked: Boolean(draft.config?.show_legend),
-            text: 'Show legend',
         }).replace('<input', '<input data-bind="query-chart-draft-config:show_legend"')}
         ${renderCheckboxField({
             label: 'Show labels',
             name: '',
             checked: Boolean(draft.config?.show_labels),
-            text: 'Show labels',
         }).replace('<input', '<input data-bind="query-chart-draft-config:show_labels"')}
       </div>
     `;
@@ -1570,13 +1562,13 @@ function renderChartEditorForm(modal, state) {
             : `
       <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
         ${renderSelectField({
-            label: 'Label Column',
+            label: 'Label column',
             value: draft.config?.label_column ?? '',
             options: columnOptions,
             bind: 'query-chart-draft-config:label_column',
         })}
         ${renderSelectField({
-            label: 'Value Column',
+            label: 'Value column',
             value: draft.config?.value_column ?? '',
             options: columnOptions,
             bind: 'query-chart-draft-config:value_column',
@@ -1587,22 +1579,19 @@ function renderChartEditorForm(modal, state) {
       ${pieColumnMappingFields}
       <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
         ${renderCheckboxField({
-            label: 'Donut',
+            label: 'Render as donut',
             name: '',
             checked: Boolean(draft.config?.donut),
-            text: 'Render as donut',
         }).replace('<input', '<input data-bind="query-chart-draft-config:donut"')}
         ${renderCheckboxField({
             label: 'Show legend',
             name: '',
             checked: Boolean(draft.config?.show_legend),
-            text: 'Show legend',
         }).replace('<input', '<input data-bind="query-chart-draft-config:show_legend"')}
         ${renderCheckboxField({
             label: 'Show labels',
             name: '',
             checked: Boolean(draft.config?.show_labels),
-            text: 'Show labels',
         }).replace('<input', '<input data-bind="query-chart-draft-config:show_labels"')}
       </div>
     `;
@@ -1610,13 +1599,13 @@ function renderChartEditorForm(modal, state) {
         chartSpecificFields = `
       <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
         ${renderSelectField({
-            label: 'X Column',
+            label: 'X column',
             value: draft.config?.x_column ?? '',
             options: columnOptions,
             bind: 'query-chart-draft-config:x_column',
         })}
         ${renderSelectField({
-            label: 'Y Column',
+            label: 'Y column',
             value: draft.config?.y_column ?? '',
             options: columnOptions,
             bind: 'query-chart-draft-config:y_column',
@@ -1624,13 +1613,13 @@ function renderChartEditorForm(modal, state) {
       </div>
       <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
         ${renderSelectField({
-            label: 'Size Column',
+            label: 'Size column',
             value: draft.config?.size_column ?? '',
             options: optionalColumnOptions,
             bind: 'query-chart-draft-config:size_column',
         })}
         ${renderSelectField({
-            label: 'Series Column',
+            label: 'Series column',
             value: draft.config?.series_column ?? '',
             options: optionalColumnOptions,
             bind: 'query-chart-draft-config:series_column',
@@ -1639,7 +1628,6 @@ function renderChartEditorForm(modal, state) {
             label: 'Show legend',
             name: '',
             checked: Boolean(draft.config?.show_legend),
-            text: 'Show legend',
         }).replace('<input', '<input data-bind="query-chart-draft-config:show_legend"')}
       </div>
     `;
@@ -1648,12 +1636,12 @@ function renderChartEditorForm(modal, state) {
     return `
     <form class="space-y-5" data-form="save-query-chart">
       ${renderField({
-          label: 'Chart Name',
+          label: 'Chart name',
           name: 'chartName',
           value: draft.name ?? '',
       }).replace('<input', '<input data-bind="query-chart-draft:name"')}
       ${renderSelectField({
-          label: 'Chart Type',
+          label: 'Chart type',
           value: draft.chartType ?? 'bar',
           options: chartTypeOptions,
           bind: 'query-chart-draft:chartType',
@@ -1663,14 +1651,14 @@ function renderChartEditorForm(modal, state) {
           analysis
               ? `
             <div class="border border-outline-variant/10 bg-surface-container-lowest px-4 py-4">
-              <div class="text-[10px] font-mono uppercase tracking-[0.16em] text-on-surface-variant/55">
-                Result Columns
+              <div class="app-modal-label">
+                Result columns
               </div>
               <div class="mt-3 flex flex-wrap gap-2">
                 ${analysis.columns
                     .map(
                         column => `
-                      <span class="border border-outline-variant/15 bg-surface-container px-2 py-1 text-[10px] font-mono uppercase tracking-[0.12em] text-on-surface-variant/70">
+                      <span class="border border-outline-variant/15 bg-surface-container px-2 py-1 font-mono text-[13px] text-on-surface-variant">
                         ${escapeHtml(column.name)} • ${escapeHtml(column.type)}
                       </span>
                     `,
@@ -1682,7 +1670,7 @@ function renderChartEditorForm(modal, state) {
               : ''
       }
       ${renderError(modal.error)}
-      <div class="flex items-center justify-between gap-3 pt-2">
+      <div class="flex flex-wrap items-center justify-between gap-3 pt-2">
         <button
           class="standard-button"
           data-action="close-modal"
@@ -1691,10 +1679,10 @@ function renderChartEditorForm(modal, state) {
           Cancel
         </button>
         <button
-          class="standard-button"
+          class="signature-button"
           type="submit"
         >
-          ${modal.submitting ? 'Saving...' : draft.mode === 'edit' ? 'Save Chart' : 'Create Chart'}
+          ${modal.submitting ? 'Saving...' : draft.mode === 'edit' ? 'Save chart' : 'Create chart'}
         </button>
       </div>
     </form>
@@ -1756,7 +1744,7 @@ function renderDeleteChartForm(modal) {
         question: 'Delete chart',
         target: modal.chartName ?? 'Chart',
         description: 'The linked query and its recorded runs are kept.',
-        submit: 'Delete Chart',
+        submit: 'Delete chart',
     });
 }
 
@@ -1767,7 +1755,7 @@ function renderDeleteQueryHistoryForm(modal) {
         question: 'Delete query',
         target: modal.queryTitle ?? 'SQL query',
         description: 'This permanently deletes the query-history entry and all its recorded runs.',
-        submit: 'Delete Query',
+        submit: 'Delete query',
     });
 }
 
@@ -1818,10 +1806,10 @@ function renderDiscardTableDraftModal(modal) {
           <p class="text-on-surface-variant">The database will remain unchanged.</p>
         </div>
         <div class="flex flex-wrap items-center justify-between gap-3 pt-2">
-          <button class="standard-button" data-action="close-modal" type="button" autofocus>Keep Draft</button>
+          <button class="standard-button" data-action="close-modal" type="button" autofocus>Keep draft</button>
           <button class="delete-button" data-action="confirm-discard-table-draft" type="button">
             <span class="material-symbols-outlined text-sm" aria-hidden="true">delete</span>
-            Discard Draft
+            Discard draft
           </button>
         </div>
       </div>
@@ -1834,18 +1822,19 @@ export function renderDeleteApiTokenForm(modal) {
         '<p class="text-sm leading-7 text-on-surface">Delete API token <span class="font-bold text-primary-container">',
         escapeHtml(modal.tokenName ?? 'API token'),
         '</span>?</p>',
-        '<p class="text-sm leading-7 text-on-surface-variant/65">Requests using this token will immediately lose access to <span class="font-semibold text-on-surface">',
+        '<p class="text-sm leading-7 text-on-surface-variant">Requests using this token will immediately lose access to <span class="font-semibold text-on-surface">',
         escapeHtml(modal.databaseLabel ?? 'the active database'),
         '.</span></p>',
-        '<div class="border border-outline-variant/10 bg-surface-container-lowest px-4 py-3 font-mono text-[10px] text-on-surface-variant/55">',
+        '<div class="border border-outline-variant/10 bg-surface-container-lowest px-4 py-3 font-mono text-sm text-on-surface-variant">',
         escapeHtml(modal.tokenPrefix ?? ''),
         '...</div>',
         '</div>',
         renderError(modal.error),
-        '<div class="flex items-center justify-between gap-3 pt-2">',
+        '<div class="flex flex-wrap items-center justify-between gap-3 pt-2">',
         '<button class="standard-button" data-action="close-modal" type="button">Cancel</button>',
         '<button class="delete-button" type="submit">',
-        modal.submitting ? 'Deleting...' : 'Delete Token',
+        '<span class="material-symbols-outlined text-sm" aria-hidden="true">delete</span>',
+        modal.submitting ? 'Deleting...' : 'Delete token',
         '</button></div></form>',
     ].join('');
 }
@@ -1870,7 +1859,7 @@ export function renderQueryExportExample(format, csvDelimiter) {
         csvDelimiter,
     });
     return `
-      <figcaption>${schema ? 'Example schema' : 'Format example'}</figcaption>
+      <figcaption class="app-modal-label">${schema ? 'Example schema' : 'Format example'}</figcaption>
       <pre class="min-h-28 flex-1 whitespace-pre-wrap break-words bg-surface-container-low px-3 py-2 font-mono text-[13px] leading-4 text-on-surface-variant">${escapeHtml(example)}</pre>
     `;
 }
@@ -1886,7 +1875,7 @@ function renderFileExportForm(modal, { transactionOpen, sqlBusy }, { context, un
       ${context}
       <div class="${example ? 'query-export-fields grid gap-x-2 gap-y-3 sm:gap-x-4 sm:gap-y-5' : 'space-y-5'}">
         <label class="block min-w-0 space-y-2">
-          <span class="block">Format</span>
+          <span class="app-modal-label">Format</span>
           <select class="control-select w-full border border-outline-variant/20 bg-surface-container-lowest text-on-surface"
                   name="format" data-bind="export-format" ${disabled}>
             ${Object.entries(TEXT_EXPORT_FORMAT_LABELS).map(([value, label]) =>
@@ -1899,7 +1888,7 @@ function renderFileExportForm(modal, { transactionOpen, sqlBusy }, { context, un
                   data-query-export-example aria-live="polite" aria-atomic="true">${example}</figure>
         ` : ''}
         <label class="block min-w-0 space-y-2">
-          <span class="block">File name</span>
+          <span class="app-modal-label">File name</span>
           <input class="control-input w-full border border-outline-variant/20 bg-surface-container-lowest font-mono text-on-surface"
                  name="filename" data-bind="export-filename" type="text" autocomplete="off" spellcheck="false"
                  value="${escapeHtml(modal.filename ?? '')}" ${disabled} />
@@ -2034,8 +2023,8 @@ function renderCopyColumnPreview(modal, state) {
     if (isMarkdownTodo) {
         return `
       <label class="block space-y-2">
-        <span class="text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">
-          Editable Preview
+        <span class="app-modal-label">
+          Editable preview
         </span>
         <textarea
           class="copy-column-preview copy-column-preview--editable custom-scrollbar"
@@ -2048,7 +2037,7 @@ function renderCopyColumnPreview(modal, state) {
 
     return `
     <div class="space-y-2">
-      <div class="text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">
+      <div class="app-modal-label">
         Preview
       </div>
       <pre class="copy-column-preview custom-scrollbar">${escapeHtml(preview)}</pre>
@@ -2059,7 +2048,7 @@ function renderCopyColumnPreview(modal, state) {
 function renderCopyColumnLineBreaksField({ checked = false, disabled = false } = {}) {
     return `
     <label class="block space-y-2">
-      <span class="text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">
+      <span class="app-modal-label">
         Format
       </span>
       <span class="standard-checkbox ${disabled ? 'is-disabled' : ''}">
@@ -2080,7 +2069,7 @@ function renderCopyColumnLineBreaksField({ checked = false, disabled = false } =
 function renderCopyColumnFormatField({ label, name, value = '' }) {
     return `
     <label class="block space-y-2">
-      <span class="text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">
+      <span class="app-modal-label">
         ${escapeHtml(label)}
       </span>
       <input
@@ -2132,14 +2121,14 @@ export function renderCopyColumnModal(modal, state) {
       <input name="columnName" type="hidden" value="${escapeHtml(modal.columnName ?? '')}" />
       <input name="copyMode" type="hidden" value="${escapeHtml(modal.copyMode ?? 'column')}" />
       <div class="border border-outline-variant/10 bg-surface-container-lowest px-4 py-3">
-        <div class="text-[10px] font-mono uppercase tracking-[0.22em] text-on-surface-variant/60">
+        <div class="app-modal-label">
           Column
         </div>
-        <div class="mt-2 flex min-w-0 items-center justify-between gap-4">
-          <code class="min-w-0 truncate font-mono text-sm text-primary-container" title="${escapeHtml(
+        <div class="mt-2 flex min-w-0 flex-wrap items-center justify-between gap-2">
+          <code class="min-w-0 whitespace-pre-wrap font-mono text-sm text-primary-container" title="${escapeHtml(
               modal.columnName ?? '',
           )}">${escapeHtml(modal.columnName ?? '')}</code>
-          <span class="shrink-0 font-mono text-[10px] uppercase tracking-[0.18em] text-on-surface-variant/50">
+          <span class="text-sm text-on-surface-variant">
             ${escapeHtml(getCopyColumnActionLabel(modal.copyMode))} · ${formatNumber(valueCount)}
           </span>
         </div>
@@ -2156,7 +2145,7 @@ export function renderCopyColumnModal(modal, state) {
         >
           Cancel
         </button>
-        <div class="flex flex-wrap items-center justify-end gap-3">
+        <div class="ml-auto flex flex-wrap items-center justify-end gap-3">
           <button
             class="standard-button"
             name="intent"
@@ -2193,23 +2182,19 @@ export function renderModal(state) {
     const restore = modal.kind === 'backup-safety' && modal.operation === 'restore';
     const contentByKind = {
         'open-connection': {
-            eyebrow: 'Filesystem // Open existing SQLite database',
-            title: databaseActions.open.label,
+            title: openDatabaseLabel,
             body: renderOpenConnectionForm(modal),
         },
         'create-connection': {
-            eyebrow: 'Filesystem // Create a new SQLite database',
-            title: databaseActions.create.label,
+            title: createDatabaseLabel,
             body: renderCreateDatabaseForm(modal),
         },
         'import-sql': {
-            eyebrow: 'Import // Execute SQL dump into SQLite',
-            title: 'Import SQL Dump',
+            title: 'Import SQL dump',
             body: renderImportSqlForm(modal, state),
         },
         'create-backup': {
-            eyebrow: modal.backupDatabase ? '' : 'Backups // Managed SQLite snapshot',
-            title: modal.backupDatabase ? 'Create backup' : 'Create Backup',
+            title: 'Create backup',
             identifier: modal.backupDatabase ? [modal.backupDatabase] : null,
             body: renderCreateBackupForm(modal),
         },
@@ -2219,12 +2204,10 @@ export function renderModal(state) {
             body: renderDeleteBackupForm(modal),
         },
         'edit-backup': {
-            eyebrow: 'Backups // Edit',
-            title: 'Edit Backup',
+            title: 'Edit backup',
             body: renderEditBackupForm(modal),
         },
         'backup-safety': {
-            eyebrow: restore ? '' : 'Backups // Safety check',
             title: restore ? 'Restore' : 'Create a safety backup?',
             identifier: restore ? [modal.restoreTargetLabel] : null,
             question: restore,
@@ -2232,33 +2215,27 @@ export function renderModal(state) {
             body: renderBackupSafetyForm(modal),
         },
         'backup-restore-preview': {
-            eyebrow: 'Backups // Read only',
             title: 'Restore preview',
             body: modal.kind === 'backup-restore-preview' ? renderRestorePreview(state.backups.diff) : '',
         },
         'transaction-switch': {
-            eyebrow: modal.operation === 'remove' ? 'Connections // Close database' : 'Connections // Switch database',
             title: 'Transaction open',
             body: renderTransactionSwitchModal(modal, sqlBusy),
         },
         'generate-types': {
-            eyebrow: 'Structure // Type generation',
-            title: 'Generate Types',
+            title: 'Generate types',
             body: renderGenerateTypesForm(modal),
         },
         'generate-data': {
-            eyebrow: 'Tables',
             title: 'Generate test data',
             body: modal.kind === 'generate-data' ? renderGenerateDataForm(modal, state.connections?.active) : '',
         },
         'edit-connection': {
-            eyebrow: 'Registry // Update saved SQLite target',
-            title: 'Edit Connection',
+            title: 'Edit connection',
             body: renderEditConnectionForm(modal, state),
         },
         'delete-row': {
-            eyebrow: 'Mutation // Confirm row deletion',
-            title: 'Delete Row',
+            title: 'Delete row',
             body: renderDeleteRowConfirmForm(modal),
         },
         'rename-data-sheet-column': {
@@ -2274,34 +2251,28 @@ export function renderModal(state) {
             body: modal.kind === 'delete-data-sheet-column' ? renderDeleteDataSheetColumnForm(modal) : '',
         },
         'row-update-preview': {
-            eyebrow: 'Mutation // Review row update',
-            title: 'Review Changes',
+            title: 'Review changes',
             body: renderRowUpdatePreviewForm(modal),
         },
         'chart-editor': {
-            eyebrow: 'Charts // Configure query-based ECharts panel',
-            title: modal.draft?.mode === 'edit' ? 'Edit Chart' : 'New Chart',
+            title: modal.draft?.mode === 'edit' ? 'Edit chart' : 'New chart',
             body: renderChartEditorForm(modal, state),
         },
         'delete-chart': {
-            eyebrow: 'Charts // Confirm chart deletion',
-            title: 'Delete Chart',
+            title: 'Delete chart',
             body: renderDeleteChartForm(modal),
         },
         'delete-query-history': {
-            eyebrow: 'History // Confirm query deletion',
-            title: 'Delete Query',
+            title: 'Delete query',
             body: renderDeleteQueryHistoryForm(modal),
         },
         'clear-query-history': modal.kind === 'clear-query-history' ? renderClearQueryHistoryModal(modal) : null,
         'discard-table-draft': {
-            eyebrow: 'Table Designer // Unsaved changes',
-            title: modal.replacementName ? 'Replace Draft?' : 'Discard Draft?',
+            title: modal.replacementName ? 'Replace draft?' : 'Discard draft?',
             body: renderDiscardTableDraftModal(modal),
         },
         'delete-api-token': {
-            eyebrow: 'Settings // Confirm token deletion',
-            title: 'Delete API Token',
+            title: 'Delete API token',
             body: renderDeleteApiTokenForm(modal),
         },
         'query-export': {
@@ -2313,7 +2284,6 @@ export function renderModal(state) {
             body: modal.kind === 'data-export' ? renderDataExportModal(modal, exportOptions, state.dataBrowser) : '',
         },
         'copy-column': {
-            eyebrow: 'Results // Copy or export column values',
             title: isMarkdownTodoCopyColumnMode(modal.copyMode) ? 'Export Markdown Todo' : 'Copy column',
             body: renderCopyColumnModal(modal, state),
         },
@@ -2351,17 +2321,12 @@ export function renderModal(state) {
            role="dialog" aria-modal="true" aria-labelledby="app-modal-title"
            ${config.descriptionId ? `aria-describedby="${config.descriptionId}"` : ''}
            tabindex="-1" data-modal-kind="${escapeHtml(modal.kind)}"${restore ? ' data-restore-confirmation' : ''}>
-        <div class="shrink-0 flex items-start justify-between gap-4 border-b border-outline-variant/10 bg-surface-container-low px-6 py-5">
-          <div>
-            ${config.eyebrow ? `<div class="text-[10px] font-mono uppercase tracking-[0.26em] text-primary-container/70">
-              ${escapeHtml(config.eyebrow)}
-            </div>` : ''}
-            <h2 id="app-modal-title" class="mt-2 font-body text-3xl font-black uppercase tracking-tight text-primary-container">
-              ${escapeHtml(config.title)}${identifier}
-            </h2>
-          </div>
+        <div class="shrink-0 flex items-center justify-between gap-4 border-b border-outline-variant/10 bg-surface-container-low px-6 py-5">
+          <h2 id="app-modal-title" class="min-w-0 tracking-tight text-primary-container">
+            ${escapeHtml(config.title)}${identifier}
+          </h2>
           <button
-            class="control-icon-button border border-outline-variant/20 text-on-surface-variant hover:bg-surface-container-highest hover:text-primary-container"
+            class="control-icon-button shrink-0 border border-outline-variant/20 text-on-surface-variant hover:bg-surface-container-highest hover:text-primary-container"
             data-action="close-modal"
             aria-label="Close dialog"
             type="button"

@@ -90,6 +90,8 @@ Follow these rules exactly when creating or modifying UI controls.
 
 ## Modal Inventory
 
+Use one sentence-case heading (22px) without a technical subtitle. Use 14px field labels and 13px actions. Keep the original casing of paths, filenames, tags and SQL identifiers. Allow hints and actions to wrap on narrow screens.
+
 Give the shared dialog an accessible name from its heading. Focus the first editable field or the safe action for a confirmation. Honor explicit focus targets for validation errors. During updates, preserve the current control and text selection when possible.
 
 Keep Tab and Shift+Tab inside the dialog and suspend workspace shortcuts. When all controls are disabled, focus the dialog itself. When the dialog closes, restore focus to the opener in the same view and database. For actions in a closed menu, focus its summary.
@@ -102,7 +104,7 @@ All app modals use the shared shell in `frontend/js/components/modal.js` through
 | `create-connection`                  | Connections header or empty state in `frontend/js/views/connections.js`                                                 | Generic `openModal()` with `data-modal="create-connection"`                                                                                                                                | `renderCreateDatabaseForm()`                 |
 | `import-sql`                         | Existing import modal path; no current visible opener found                                                            | Generic `openModal('import-sql')` if a trigger is added; submitted by `submitImportSql()` in `frontend/js/store.js`                                                                        | `renderImportSqlForm()`                      |
 | `edit-connection`                    | Connection cards in `frontend/js/components/connectionCard.js`                                                         | `openEditConnectionModal()` in `frontend/js/store.js`; `edit-connection` action in `frontend/js/app.js`                                                                                    | `renderEditConnectionForm()`                 |
-| `create-backup`                      | Backups route actions in `frontend/js/views/backups.js`                                                                | `openCreateBackupModal()` in `frontend/js/store.js`; `open-create-backup-modal` action in `frontend/js/app.js`                                                                             | `renderCreateBackupForm()`                   |
+| `create-backup`                      | Backups and Connections actions                                                                                       | `openCreateBackupModal()` in `frontend/js/store.js` handles both `open-create-backup-modal` and `create-backup` via `frontend/js/app.js`                                                   | `renderCreateBackupForm()`                   |
 | `edit-backup`                        | Backup row actions in `frontend/js/views/backups.js`                                                                   | `openEditBackupModal()` in `frontend/js/store.js`; `open-edit-backup-modal` action in `frontend/js/app.js`                                                                                 | `renderEditBackupForm()`                     |
 | `delete-backup`                      | Backup row actions in `frontend/js/views/backups.js`                                                                   | `openDeleteBackupModal()` in `frontend/js/store.js`; `open-delete-backup-modal` action in `frontend/js/app.js`                                                                             | `renderDeleteBackupForm()`                   |
 | `backup-safety`                      | Restore, SQL execution, and import safety flows                                                                        | `openRestoreBackupModal()` plus safety branches in `frontend/js/store.js`; `backup-safety-create`, `backup-safety-continue`, and `backup-safety-cancel` actions in `frontend/js/app.js`    | `renderBackupSafetyForm()`                   |
@@ -125,7 +127,7 @@ All app modals use the shared shell in `frontend/js/components/modal.js` through
 ## Row Editor
 
 - In Browse and SQL results, use **Review Changes** for the preview and **Apply Changes** for the write.
-- Keep the edit form mounted while the preview loads and while applying. **Back to Edit**, the close button and Escape return to the same draft, including any text hidden by **Set NULL**.
+- Keep the edit form mounted while the preview loads and while applying. **Back to edit**, the close button and Escape return to the same draft, including any text hidden by **Set NULL**.
 - Keep Apply unavailable until the preview is ready. During the write, prevent duplicate submissions and closing the confirmation.
 
 ## Open Database

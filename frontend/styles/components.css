@@ -495,6 +495,7 @@
 .app-modal-body {
     flex: 1 1 auto;
     min-height: 0;
+    overflow-wrap: anywhere;
     overflow-y: auto;
 }
 
@@ -505,67 +506,66 @@
 .type-generation-code-preview {
     display: block;
     height: clamp(20rem, 50vh, 32rem);
-    overflow-x: hidden;
+    overflow-x: auto;
     overflow-y: scroll;
     scrollbar-gutter: stable;
 }
 
-[data-modal-kind="delete-backup"] #app-modal-title,
-[data-modal-kind="create-backup"]:has(.sheet-column-title) #app-modal-title,
-[data-restore-confirmation] #app-modal-title,
-[data-modal-kind$="-data-sheet-column"] #app-modal-title,
-[data-modal-kind="clear-query-history"] #app-modal-title,
-[data-modal-kind="query-export"] #app-modal-title,
-[data-modal-kind="data-export"] #app-modal-title,
-[data-modal-kind="generate-data"] #app-modal-title {
+#app-modal-title {
     font-size: 22px;
     font-weight: 700;
     line-height: 1.2;
-    margin-top: var(--spacing-1);
-    text-transform: none;
+    overflow-wrap: anywhere;
 }
 
 [data-modal-kind="clear-query-history"] #app-modal-title {
     text-wrap: balance;
 }
 
-[data-form="delete-backup-confirm"] .standard-button:focus,
-[data-form="clear-query-history-confirm"] .standard-button:focus {
+.app-modal-body .standard-button:focus {
     box-shadow: var(--focus-ring);
+}
+
+.app-modal-body .signature-button {
+    box-shadow: none;
+}
+
+/* The clipped corner hides a focus ring drawn outside the button. */
+.app-modal-body .signature-button:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: -5px;
+}
+
+.app-modal-label {
+    color: var(--color-on-surface-variant);
+    display: block;
+    font: 500 0.875rem/1.4 var(--font-family-body);
+}
+
+.app-modal-body :is(.control-input, .control-select, .standard-checkbox) {
+    font-size: 0.875rem;
+}
+
+.app-modal-body .control-input::placeholder {
+    color: rgb(var(--rgb-on-surface-variant) / 0.7);
+}
+
+.app-modal-body input[name$="path" i],
+[data-discard-table-draft] strong {
+    font-family: var(--font-family-mono);
 }
 
 [data-restore-confirmation] {
     max-width: 38rem;
-    overflow-wrap: anywhere;
 }
 
-[data-modal-kind="create-backup"]:has(.sheet-column-title),
-[data-restore-confirmation],
-[data-modal-kind$="-data-sheet-column"] {
+/* A long database or column name can make the heading taller than the viewport. */
+.app-modal-shell:has(.sheet-column-title) {
     overflow-y: auto;
 }
 
-[data-modal-kind="create-backup"]:has(.sheet-column-title) .app-modal-body,
-[data-restore-confirmation] .app-modal-body,
-[data-modal-kind$="-data-sheet-column"] .app-modal-body {
+.app-modal-shell:has(.sheet-column-title) .app-modal-body {
     flex-shrink: 0;
-}
-
-[data-restore-confirmation] > div:first-child,
-[data-modal-kind$="-data-sheet-column"] > div:first-child {
-    align-items: center;
-}
-
-[data-modal-kind="create-backup"]:has(.sheet-column-title) .control-icon-button,
-[data-restore-confirmation] .control-icon-button,
-[data-modal-kind$="-data-sheet-column"] .control-icon-button {
-    flex-shrink: 0;
-}
-
-[data-restore-confirmation] #app-modal-title,
-[data-modal-kind$="-data-sheet-column"] #app-modal-title {
-    margin-top: 0;
-    overflow-wrap: anywhere;
 }
 
 .sheet-column-title {
@@ -587,15 +587,7 @@
     overflow-wrap: anywhere;
 }
 
-[data-modal-kind="create-backup"]:has(.sheet-column-title) label > span {
-    color: var(--color-on-surface-variant);
-    display: block;
-    font: 500 0.875rem/1.4 var(--font-family-body);
-    letter-spacing: normal;
-    text-transform: none;
-}
-
-[data-modal-kind="create-backup"]:has(.sheet-column-title) textarea {
+[data-modal-kind="create-backup"] textarea {
     min-height: 4rem;
     padding-block: var(--spacing-2);
 }
@@ -607,11 +599,6 @@
 #delete-backup-description {
     min-height: 4rem;
     overflow-y: auto;
-}
-
-[data-form="delete-backup-confirm"],
-[data-form="delete-data-sheet-column"] {
-    overflow-wrap: anywhere;
 }
 
 #delete-column-scope code {
@@ -678,16 +665,11 @@
     border-color: var(--color-error);
 }
 
-[data-restore-confirmation] :is(.standard-button, .delete-button, .signature-button),
-[data-form="delete-backup-confirm"] :is(.standard-button, .delete-button),
-[data-form="delete-data-sheet-column"] :is(.standard-button, .delete-button),
-[data-form="clear-query-history-confirm"] :is(.standard-button, .delete-button),
-[data-form="rename-data-sheet-column"] :is(.standard-button, .signature-button),
-[data-export-modal] :is(.standard-button, .signature-button),
-.generate-data-modal-form :is(.standard-button, .signature-button) {
+.app-modal-body :is(.standard-button, .delete-button, .signature-button) {
     font: 600 13px/1.25 var(--font-family-body);
     height: auto;
     letter-spacing: 0;
+    min-width: 0;
     overflow-wrap: anywhere;
     padding-block: var(--spacing-2);
     text-transform: none;
@@ -808,8 +790,6 @@
 
 .synthetic-generator-sqlite-type span {
     color: rgb(var(--rgb-primary) / 0.78);
-    font-size: 10px;
-    letter-spacing: 0.14em;
 }
 
 .synthetic-generator-options-grid {
@@ -896,12 +876,7 @@
         font-size: 16px;
     }
 
-    [data-restore-confirmation] > div,
-    [data-modal-kind$="-data-sheet-column"] > div,
-    [data-modal-kind="clear-query-history"] > div,
-    [data-modal-kind="query-export"] > div,
-    [data-modal-kind="data-export"] > div,
-    [data-modal-kind="generate-data"] > div {
+    .app-modal-shell > div {
         padding: var(--spacing-4);
     }
 
@@ -1044,14 +1019,8 @@
 .backup-safety-actions {
     align-items: center;
     display: flex;
-    flex-wrap: nowrap;
-    gap: var(--spacing-4);
-    overflow-x: auto;
-}
-
-.backup-safety-actions > button {
-    flex: 0 0 auto;
-    white-space: nowrap;
+    flex-wrap: wrap;
+    gap: var(--spacing-2);
 }
 
 .backup-safety-actions > .standard-button {
@@ -1098,25 +1067,27 @@
     font-size: 1.125rem;
 }
 
-[data-restore-confirmation] .backup-safety-actions {
-    flex-wrap: wrap;
-    gap: var(--spacing-2);
-    overflow: visible;
+/* The comparison content is also rendered outside the modal in the Backups drawer. */
+[data-modal-kind="backup-restore-preview"] .whitespace-pre-wrap {
+    font-size: 0.8125rem;
+    overflow-wrap: anywhere;
 }
 
-[data-restore-confirmation] .signature-button {
-    box-shadow: none;
+[data-modal-kind="backup-restore-preview"] .uppercase {
+    color: var(--color-on-surface-variant);
+    font: 500 13px/1.4 var(--font-family-body);
+    letter-spacing: normal;
+    text-transform: none;
 }
 
-@media (width < 560px) {
-    [data-restore-confirmation] .backup-safety-actions {
+@media (width < 660px) {
+    .backup-safety-actions {
         align-items: stretch;
         flex-direction: column;
     }
 
-    [data-restore-confirmation] .backup-safety-actions > button {
+    .backup-safety-actions > .standard-button {
         margin: 0;
-        white-space: normal;
     }
 }
 
@@ -2248,16 +2219,6 @@
     gap: var(--spacing-3);
 }
 
-.connection-edit-tags__label,
-.connection-edit-tag-options__section {
-    color: rgb(var(--rgb-on-surface-variant) / 0.6);
-    font-family: var(--font-family-mono);
-    font-size: 0.625rem;
-    font-weight: 700;
-    letter-spacing: 0.22em;
-    text-transform: uppercase;
-}
-
 .connection-edit-tags__assigned {
     align-items: center;
     background: var(--color-surface-container-lowest);
@@ -2275,9 +2236,8 @@
 }
 
 .connection-edit-tags__empty {
-    color: rgb(var(--rgb-on-surface-variant) / 0.4);
-    font-family: var(--font-family-mono);
-    font-size: 0.6875rem;
+    color: var(--color-on-surface-variant);
+    font-size: 0.8125rem;
 }
 
 .connection-edit-tag-chip {
@@ -2286,20 +2246,14 @@
     border: 1px solid rgb(var(--rgb-outline) / 0.16);
     color: rgb(var(--rgb-on-surface-variant) / 0.82);
     display: inline-flex;
-    font-family: var(--font-family-mono);
-    font-size: 0.6875rem;
-    font-weight: 700;
-    letter-spacing: 0.12em;
+    font-size: 0.8125rem;
+    font-weight: 600;
     max-width: 100%;
     min-height: 1.75rem;
-    text-transform: uppercase;
 }
 
 .connection-edit-tag-chip__label {
-    overflow: hidden;
     padding: 0 var(--spacing-2);
-    text-overflow: ellipsis;
-    white-space: nowrap;
 }
 
 .connection-edit-tag-chip__remove {
@@ -2307,6 +2261,7 @@
     border-left: 1px solid rgb(var(--rgb-outline) / 0.14);
     color: rgb(var(--rgb-on-surface-variant) / 0.7);
     display: inline-flex;
+    flex-shrink: 0;
     height: 1.75rem;
     justify-content: center;
     width: 1.75rem;
@@ -2324,16 +2279,9 @@
     border-radius: 0;
     box-shadow: none;
     color: var(--color-on-surface);
-    font-family: var(--font-family-mono);
-    font-size: 0.875rem;
     outline: none;
     padding-inline: var(--spacing-4);
-    text-transform: uppercase;
     width: 100%;
-}
-
-.connection-edit-tags__input::placeholder {
-    color: rgb(var(--rgb-on-surface-variant) / 0.38);
 }
 
 .connection-edit-tags__input:focus {
@@ -2363,7 +2311,7 @@
     color: var(--color-on-surface);
     display: flex;
     font-family: var(--font-family-body);
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
     justify-content: space-between;
     min-height: var(--control-height);
     padding-block: 0;
